@@ -1,0 +1,162 @@
+package com.guardianai.app.network
+
+import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import com.guardianai.app.BuildConfig
+import com.guardianai.app.data.AuditEntryDto
+import com.guardianai.app.data.AuthResponse
+import com.guardianai.app.data.ConsentPermissionDto
+import com.guardianai.app.data.ConsentUpdateRequest
+import com.guardianai.app.data.FamilyDetailsDto
+import com.guardianai.app.data.LocationUpdateRequest
+import com.guardianai.app.data.LocationUpdateResponse
+import com.guardianai.app.data.LiveLocationDto
+import com.guardianai.app.data.LoginRequest
+import com.guardianai.app.data.PairDeviceRequest
+import com.guardianai.app.data.PairDeviceResponse
+import com.guardianai.app.data.PairingCodeDto
+import com.guardianai.app.data.RefreshRequest
+import com.guardianai.app.data.RegisterRequest
+import com.guardianai.app.data.TokenStore
+import com.guardianai.app.data.UsageSummaryDto
+import com.guardianai.app.data.UsageSyncRequest
+import com.guardianai.app.data.UsageSyncResponse
+import kotlinx.serialization.json.Json
+import okhttp3.Authenticator
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Route
+import retrofit2.Retrofit
+import retrofit2.http.Body
+import retrofit2.http.GET
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Path
+
+interface ApiService {
+    @POST("auth/login")
+    suspend fun login(@Body request: LoginRequest): AuthResponse
+
+    @POST("auth/register")
+    suspend fun register(@Body request: RegisterRequest): AuthResponse
+
+    @POST("family/pair")
+    suspend fun pairDevice(@Body request: PairDeviceRequest): PairDeviceResponse
+
+    @POST("family/pairing-code")
+    suspend fun generatePairingCode(): PairingCodeDto
+
+    @GET("family")
+    suspend fun getFamily(): FamilyDetailsDto
+
+    @GET("consent")
+    suspend fun getConsents(): List<ConsentPermissionDto>
+
+    @PUT("consent/{permission}")
+    suspend fun updateConsent(
+        @Path("permission") permission: String,
+        @Body request: ConsentUpdateRequest,
+    ): ConsentPermissionDto
+
+    @GET("consent/audit-log")
+    suspend fun getAuditLog(): List<AuditEntryDto>
+
+    @GET("usage/{childUserId}")
+    suspend fun getUsage(@Path("childUserId") childUserId: Int): UsageSummaryDto
+
+    @GET("location/{childUserId}/live")
+    suspend fun getLiveLocation(@Path("childUserId") childUserId: Int): LiveLocationDto
+
+    @POST("usage/sync")
+    suspend fun syncUsage(@Body request: UsageSyncRequest): UsageSyncResponse
+
+    @POST("location/update")
+    suspend fun updateLocation(@Body request: LocationUpdateRequest): LocationUpdateResponse
+}
+
+class ApiClient(tokenStore: TokenStore) {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
+    private val baseUrl = BuildConfig.API_BASE_URL.toHttpUrl()
+    private val mediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val refreshClient = OkHttpClient()
+    private val authenticator = object : Authenticator {
+        override fun authenticate(route: Route?, response: okhttp3.Response): Request? {
+            if (responseCount(response) >= 2) return null
+            synchronized(tokenStore) {
+                val latestToken = tokenStore.accessToken()
+                val failedToken = response.request.header("Authorization")
+                    ?.removePrefix("Bearer ")
+                if (latestToken != null && latestToken != failedToken) {
+                    return response.request.newBuilder()
+                        .header("Authorization", "Bearer $latestToken")
+                        .build()
+                }
+
+                val refreshToken = tokenStore.refreshToken() ?: return null
+                val refreshUrl = baseUrl.resolve("auth/refresh") ?: return null
+                val refreshBody = json.encodeToString(
+                    RefreshRequest.serializer(),
+                    RefreshRequest(refreshToken),
+                ).toRequestBody(mediaType)
+                val refreshRequest = Request.Builder()
+                    .url(refreshUrl)
+                    .post(refreshBody)
+                    .build()
+                val refreshResponse = refreshClient.newCall(refreshRequest).execute()
+                if (!refreshResponse.isSuccessful) {
+                    if (refreshResponse.code == 401) tokenStore.clearSession()
+                    refreshResponse.close()
+                    return null
+                }
+                val responseBody = refreshResponse.body?.string()
+                refreshResponse.close()
+                if (responseBody.isNullOrBlank()) return null
+
+                val authResponse = json.decodeFromString(
+                    AuthResponse.serializer(),
+                    responseBody,
+                )
+                tokenStore.saveRefreshedTokens(authResponse)
+                return response.request.newBuilder()
+                    .header("Authorization", "Bearer ${authResponse.access_token}")
+                    .build()
+            }
+        }
+    }
+
+    private val client = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val request = chain.request().newBuilder()
+            tokenStore.accessToken()?.let {
+                request.header("Authorization", "Bearer $it")
+            }
+            chain.proceed(request.build())
+        }
+        .authenticator(authenticator)
+        .build()
+
+    val service: ApiService = Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .client(client)
+        .addConverterFactory(json.asConverterFactory(mediaType))
+        .build()
+        .create(ApiService::class.java)
+
+    private fun responseCount(response: okhttp3.Response): Int {
+        var count = 1
+        var prior = response.priorResponse
+        while (prior != null) {
+            count += 1
+            prior = prior.priorResponse
+        }
+        return count
+    }
+}
+

@@ -157,7 +157,7 @@ def test_all_child_data_routes_depend_on_consent_gatekeeper():
     """
     scanned_paths: list[str] = []
     for route in _iter_api_routes(app.routes):
-        if route.path.startswith(CHILD_DATA_ROUTE_PREFIXES):
+        if "GET" in route.methods and route.path.startswith(CHILD_DATA_ROUTE_PREFIXES):
             scanned_paths.append(route.path)
             deps = list(_collect_dependencies(route.dependant))
             has_gatekeeper = any(

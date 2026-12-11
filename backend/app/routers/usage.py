@@ -3,9 +3,10 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlmodel import Session, select
 
+from app.core.security import require_roles
 from app.db.models import (
     Device,
     FlaggedContentLog,
@@ -13,8 +14,10 @@ from app.db.models import (
     PermissionType,
     UsageLog,
     User,
+    UserRole,
 )
 from app.db.session import get_session
+from app.services.device_telemetry import get_owned_device, require_child_consent
 from app.services.consent_gatekeeper import require_consent
 
 router = APIRouter(prefix="/usage", tags=["usage"])
@@ -48,6 +51,67 @@ class FlaggedEntryRead(BaseModel):
 class FlaggedContentResponse(BaseModel):
     child_user_id: int
     entries: list[FlaggedEntryRead]
+
+
+class UsageSyncEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    app_name: str = Field(min_length=1, max_length=200)
+    package_name: str = Field(min_length=1, max_length=255)
+    category: str = Field(min_length=1, max_length=50)
+    duration_mins: int = Field(ge=0)
+    recorded_at: AwareDatetime
+
+    @field_validator("recorded_at", mode="before")
+    @classmethod
+    def parse_recorded_at(cls, value: object) -> object:
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("recorded_at must be an ISO 8601 timestamp") from exc
+        return value
+
+
+class UsageSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    device_id: int = Field(gt=0)
+    entries: list[UsageSyncEntry] = Field(min_length=1, max_length=500)
+
+
+class UsageSyncResponse(BaseModel):
+    device_id: int
+    accepted_count: int
+
+
+@router.post("/sync", response_model=UsageSyncResponse, status_code=201)
+def sync_child_usage(
+    payload: UsageSyncRequest,
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> UsageSyncResponse:
+    get_owned_device(session, current_user, payload.device_id)
+    require_child_consent(session, current_user, PermissionType.usage_summary)
+
+    session.add_all(
+        [
+            UsageLog(
+                device_id=payload.device_id,
+                app_name=entry.app_name,
+                package_name=entry.package_name,
+                category=entry.category,
+                duration_mins=entry.duration_mins,
+                recorded_at=entry.recorded_at,
+            )
+            for entry in payload.entries
+        ]
+    )
+    session.commit()
+    return UsageSyncResponse(
+        device_id=payload.device_id,
+        accepted_count=len(payload.entries),
+    )
 
 
 @router.get("/{child_user_id}", response_model=UsageSummaryResponse)

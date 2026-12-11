@@ -35,3 +35,15 @@ backend/.env
 backend/.venv/
 __pycache__/
 *.pyc
+
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+*.apk
+*.aab
+
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+*.apk
+*.aab
