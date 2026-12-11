@@ -1,12 +1,19 @@
 package com.guardianai.app.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.BatteryManager
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Looper
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
@@ -42,9 +49,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+
+private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
 
 data class GuardianUiState(
     val session: UserSession? = null,
@@ -128,6 +144,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             TelemetryWork.syncNow(getApplication())
         }
         fetchChildData()
+        if (permission == ConsentType.LIVE_LOCATION && granted &&
+            hasLocationPermission(getApplication())
+        ) {
+            shareCurrentLocation(getApplication())
+        }
     }
 
     fun refreshChildData() = runAction {
@@ -181,30 +202,41 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateCurrentLocation(context: Context) = runAction {
+        shareCurrentLocation(context)
+    }
+
+    private suspend fun shareCurrentLocation(context: Context) {
         if (!hasGrantedConsent(_state.value.consents, ConsentType.LIVE_LOCATION)) {
             _state.update {
                 it.copy(message = "Grant Live Location consent before sharing a location.")
             }
-            return@runAction
+            return
         }
         val session = _state.value.session
         val deviceId = session?.deviceId
         if (deviceId == null) {
             _state.update { it.copy(message = "Pair this device before sharing a location.") }
-            return@runAction
+            return
         }
 
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        if (!LocationManagerCompat.isLocationEnabled(manager)) {
+            _state.update {
+                it.copy(message = "Turn on Location in your phone settings to share your location.")
+            }
+            return
+        }
         val location = withContext(Dispatchers.IO) {
-            val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             manager.getProviders(true)
                 .mapNotNull(manager::getLastKnownLocation)
                 .maxByOrNull { it.time }
+                ?: requestFreshLocation(manager)
         }
         if (location == null) {
             _state.update {
-                it.copy(message = "No recent device location is available.")
+                it.copy(message = "Could not get a location fix. Check your signal and try again.")
             }
-            return@runAction
+            return
         }
         val batteryManager = context.getSystemService(BatteryManager::class.java)
         val batteryLevel = batteryManager
@@ -219,6 +251,128 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             ),
         )
         _state.update { it.copy(message = "Latest available location shared with your family.") }
+    }
+
+    private fun hasLocationPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+
+    private suspend fun requestFreshLocation(manager: LocationManager): Location? =
+        withTimeoutOrNull(LOCATION_FIX_TIMEOUT_MILLIS) {
+            val enabledProviders = manager.getProviders(true).toSet()
+            val providers = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                addAll(
+                    listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                        .filter { it in enabledProviders },
+                )
+            }.distinct()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                requestCurrentLocation(manager, providers)
+            } else {
+                requestLocationUpdates(manager, providers)
+            }
+        }
+
+    private suspend fun requestCurrentLocation(
+        manager: LocationManager,
+        providers: List<String>,
+    ): Location? = suspendCancellableCoroutine { continuation ->
+        if (providers.isEmpty()) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
+
+        val completed = AtomicBoolean(false)
+        val remaining = AtomicInteger(providers.size)
+        val cancellationSignals = CopyOnWriteArrayList<CancellationSignal>()
+        val executor = Executor { command -> command.run() }
+
+        fun finish(location: Location?) {
+            if (location != null) {
+                if (completed.compareAndSet(false, true)) {
+                    cancellationSignals.forEach(CancellationSignal::cancel)
+                    continuation.resume(location)
+                }
+            } else if (remaining.decrementAndGet() == 0 &&
+                completed.compareAndSet(false, true)
+            ) {
+                continuation.resume(null)
+            }
+        }
+
+        continuation.invokeOnCancellation {
+            completed.set(true)
+            cancellationSignals.forEach(CancellationSignal::cancel)
+        }
+        providers.forEach { provider ->
+            if (!completed.get()) {
+                val cancellationSignal = CancellationSignal()
+                cancellationSignals.add(cancellationSignal)
+                try {
+                    manager.getCurrentLocation(provider, cancellationSignal, executor, ::finish)
+                } catch (_: IllegalArgumentException) {
+                    finish(null)
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun requestLocationUpdates(
+        manager: LocationManager,
+        providers: List<String>,
+    ): Location? = suspendCancellableCoroutine { continuation ->
+        if (providers.isEmpty()) {
+            continuation.resume(null)
+            return@suspendCancellableCoroutine
+        }
+
+        val completed = AtomicBoolean(false)
+        lateinit var listener: LocationListener
+        fun finish(location: Location?) {
+            if (completed.compareAndSet(false, true)) {
+                manager.removeUpdates(listener)
+                continuation.resume(location)
+            }
+        }
+        listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) = finish(location)
+            override fun onProviderEnabled(provider: String) = Unit
+            override fun onProviderDisabled(provider: String) = Unit
+        }
+        continuation.invokeOnCancellation {
+            if (completed.compareAndSet(false, true)) {
+                manager.removeUpdates(listener)
+            }
+        }
+
+        var registered = false
+        providers.forEach { provider ->
+            if (!completed.get()) {
+                try {
+                    manager.requestLocationUpdates(
+                        provider,
+                        0L,
+                        0f,
+                        listener,
+                        Looper.getMainLooper(),
+                    )
+                    registered = true
+                } catch (_: IllegalArgumentException) {
+                    Unit
+                }
+            }
+        }
+        if (!registered) finish(null)
     }
 
     fun signOut() {

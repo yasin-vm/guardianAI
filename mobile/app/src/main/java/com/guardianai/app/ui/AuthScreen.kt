@@ -77,6 +77,13 @@ fun AuthScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             modifier = Modifier.fillMaxWidth(),
         )
         if (registering) {
+            Text(
+                "Minimum 10 characters required",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (registering) {
             Text("Choose your role", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(

@@ -117,12 +117,19 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 .padding(contentPadding),
         ) {
             state.message?.let { message ->
-                Text(
-                    text = message,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                )
+                GuardianCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
             when (selectedTab) {
                 0 -> MyUsageScreen(state, viewModel)
