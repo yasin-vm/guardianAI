@@ -1,0 +1,357 @@
+"""GuardianAI database models (Milestone 1: tables 1-15).
+
+Design notes
+* Enums are stored as VARCHAR (not native PostgreSQL ENUM types), which keeps
+  migrations simple and portable.
+* Consent defaults to REVOKED: nothing is shared with a Parent until the Child
+  explicitly grants it (Child-Controlled Consent Model).
+* Tables 16-22 (schedules, requests, web filter, ...) are added in later
+  milestones through new Alembic migrations.
+"""
+
+from datetime import datetime, timezone
+from enum import Enum
+
+import sqlalchemy as sa
+from sqlmodel import Field, SQLModel
+
+# --------------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------------
+
+DateTimeTZ = sa.DateTime(timezone=True)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def enum_type(enum_cls: type[Enum]) -> sa.Enum:
+    return sa.Enum(enum_cls, native_enum=False, length=32, validate_strings=True)
+
+
+# --------------------------------------------------------------------------
+# Enums
+# --------------------------------------------------------------------------
+
+
+class UserRole(str, Enum):
+    PARENT = "PARENT"
+    CHILD = "CHILD"
+    ADMIN = "ADMIN"
+
+
+class PermissionType(str, Enum):
+    usage_summary = "usage_summary"
+    flagged_searches = "flagged_searches"
+    live_location = "live_location"
+    location_history = "location_history"
+    notifications = "notifications"
+
+
+class ConsentStatus(str, Enum):
+    GRANTED = "GRANTED"
+    REVOKED = "REVOKED"
+
+
+class FlaggedSourceType(str, Enum):
+    search = "search"
+    notification = "notification"
+    purchase_alert = "purchase_alert"
+
+
+class SOSStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    RESOLVED = "RESOLVED"
+    CANCELLED = "CANCELLED"
+
+
+class AlertSeverity(str, Enum):
+    INFO = "INFO"
+    WARNING = "WARNING"
+    CRITICAL = "CRITICAL"
+
+
+class AuditResult(str, Enum):
+    ALLOWED = "ALLOWED"
+    DENIED = "DENIED"
+
+
+# --------------------------------------------------------------------------
+# 1. families
+# --------------------------------------------------------------------------
+
+
+class Family(SQLModel, table=True):
+    __tablename__ = "families"
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_name: str = Field(max_length=120)
+    # Not unique: 6-digit codes are short-lived and reused. Uniqueness among
+    # *active* codes is enforced in application logic (Milestone 2).
+    pairing_code: str | None = Field(default=None, max_length=6, index=True)
+    pairing_expires_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 2. users
+# --------------------------------------------------------------------------
+
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int | None = Field(default=None, foreign_key="families.id", index=True)
+    role: UserRole = Field(sa_type=enum_type(UserRole), index=True)
+    name: str = Field(max_length=120)
+    email: str = Field(max_length=254, unique=True, index=True)
+    password_hash: str = Field(max_length=255)
+    emergency_pin_hash: str | None = Field(default=None, max_length=255)
+    pin_failed_attempts: int = Field(default=0)
+    pin_locked_until: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 3. devices
+# --------------------------------------------------------------------------
+
+
+class Device(SQLModel, table=True):
+    __tablename__ = "devices"
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    device_name: str = Field(max_length=120)
+    os_type: str = Field(default="android", max_length=30)
+    fcm_token: str | None = Field(default=None, max_length=4096)
+    latest_lat: float | None = Field(default=None)
+    latest_lng: float | None = Field(default=None)
+    battery_level: int | None = Field(default=None)
+    last_seen_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 4. consent_permissions
+# --------------------------------------------------------------------------
+
+
+class ConsentPermission(SQLModel, table=True):
+    __tablename__ = "consent_permissions"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "child_user_id", "permission_type", name="uq_consent_child_permission"
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    permission_type: PermissionType = Field(sa_type=enum_type(PermissionType))
+    status: ConsentStatus = Field(
+        default=ConsentStatus.REVOKED, sa_type=enum_type(ConsentStatus)
+    )
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 5. consent_history
+# --------------------------------------------------------------------------
+
+
+class ConsentHistory(SQLModel, table=True):
+    __tablename__ = "consent_history"
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    permission_type: PermissionType = Field(sa_type=enum_type(PermissionType))
+    old_status: ConsentStatus | None = Field(
+        default=None, sa_type=enum_type(ConsentStatus)
+    )
+    new_status: ConsentStatus = Field(sa_type=enum_type(ConsentStatus))
+    changed_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 6. usage_logs
+# --------------------------------------------------------------------------
+
+
+class UsageLog(SQLModel, table=True):
+    __tablename__ = "usage_logs"
+    __table_args__ = (sa.CheckConstraint("duration_mins >= 0", name="ck_usage_duration"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    device_id: int = Field(foreign_key="devices.id", index=True)
+    app_name: str = Field(max_length=200)
+    package_name: str = Field(max_length=255, index=True)
+    category: str = Field(default="other", max_length=50)
+    duration_mins: int = Field(default=0)
+    recorded_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+
+
+# --------------------------------------------------------------------------
+# 7. app_restriction_policies
+# --------------------------------------------------------------------------
+
+
+class AppRestrictionPolicy(SQLModel, table=True):
+    __tablename__ = "app_restriction_policies"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "child_user_id", "package_name", name="uq_policy_child_package"
+        ),
+        sa.CheckConstraint(
+            "time_limit_mins IS NULL OR time_limit_mins >= 0", name="ck_policy_limit"
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    app_name: str = Field(max_length=200)
+    package_name: str = Field(max_length=255)
+    time_limit_mins: int | None = Field(default=None)
+    is_blocked: bool = Field(default=False)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 8. flagged_content_logs
+# --------------------------------------------------------------------------
+
+
+class FlaggedContentLog(SQLModel, table=True):
+    __tablename__ = "flagged_content_logs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    device_id: int = Field(foreign_key="devices.id", index=True)
+    source_type: FlaggedSourceType = Field(sa_type=enum_type(FlaggedSourceType))
+    snippet: str = Field(sa_type=sa.Text)
+    risk_label: str = Field(max_length=80)
+    detected_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 9. ai_insights
+# --------------------------------------------------------------------------
+
+
+class AIInsight(SQLModel, table=True):
+    __tablename__ = "ai_insights"
+    __table_args__ = (
+        sa.CheckConstraint("risk_score BETWEEN 0 AND 100", name="ck_insight_risk"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    risk_score: int
+    predicted_next_day_mins: int | None = Field(default=None)
+    summary_text: str = Field(sa_type=sa.Text)
+    recommendation: str = Field(sa_type=sa.Text)
+    generated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 10. safe_zones
+# --------------------------------------------------------------------------
+
+
+class SafeZone(SQLModel, table=True):
+    __tablename__ = "safe_zones"
+    __table_args__ = (sa.CheckConstraint("radius_meters > 0", name="ck_zone_radius"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    zone_name: str = Field(max_length=120)
+    latitude: float
+    longitude: float
+    radius_meters: int
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 11. emergency_sos
+# --------------------------------------------------------------------------
+
+
+class EmergencySOS(SQLModel, table=True):
+    __tablename__ = "emergency_sos"
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    device_id: int | None = Field(default=None, foreign_key="devices.id")
+    latitude: float | None = Field(default=None)
+    longitude: float | None = Field(default=None)
+    status: SOSStatus = Field(default=SOSStatus.ACTIVE, sa_type=enum_type(SOSStatus))
+    triggered_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 12. alerts
+# --------------------------------------------------------------------------
+
+
+class Alert(SQLModel, table=True):
+    __tablename__ = "alerts"
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    alert_type: str = Field(max_length=60)
+    severity: AlertSeverity = Field(
+        default=AlertSeverity.INFO, sa_type=enum_type(AlertSeverity)
+    )
+    message: str = Field(sa_type=sa.Text)
+    is_read: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 13. system_logs_and_config
+# --------------------------------------------------------------------------
+
+
+class SystemLogAndConfig(SQLModel, table=True):
+    __tablename__ = "system_logs_and_config"
+
+    id: int | None = Field(default=None, primary_key=True)
+    ai_service_enabled: bool = Field(default=True)
+    event_type: str | None = Field(default=None, max_length=80)
+    details: str | None = Field(default=None, sa_type=sa.Text)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 14. refresh_tokens
+# --------------------------------------------------------------------------
+
+
+class RefreshToken(SQLModel, table=True):
+    __tablename__ = "refresh_tokens"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    token_hash: str = Field(max_length=255, unique=True, index=True)
+    expires_at: datetime = Field(sa_type=DateTimeTZ)
+    revoked_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# 15. audit_log
+# --------------------------------------------------------------------------
+
+
+class AuditLog(SQLModel, table=True):
+    __tablename__ = "audit_log"
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    actor_user_id: int = Field(foreign_key="users.id", index=True)
+    child_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    action: str = Field(max_length=80)
+    resource: str = Field(max_length=120)
+    result: AuditResult = Field(sa_type=enum_type(AuditResult))
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)

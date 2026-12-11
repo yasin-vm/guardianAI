@@ -1,0 +1,162 @@
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import SQLModel
+
+from app.db.models import (
+    AIInsight,
+    ConsentPermission,
+    ConsentStatus,
+    Family,
+    PermissionType,
+    User,
+    UserRole,
+)
+
+EXPECTED_TABLES = {
+    "families",
+    "users",
+    "devices",
+    "consent_permissions",
+    "consent_history",
+    "usage_logs",
+    "app_restriction_policies",
+    "flagged_content_logs",
+    "ai_insights",
+    "safe_zones",
+    "emergency_sos",
+    "alerts",
+    "system_logs_and_config",
+    "refresh_tokens",
+    "audit_log",
+}
+
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+
+def _alembic_config(db_url: str) -> Config:
+    cfg = Config(str(ALEMBIC_INI))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+    return cfg
+
+
+def test_models_define_all_15_tables():
+    assert set(SQLModel.metadata.tables) == EXPECTED_TABLES
+
+
+def test_migration_applies_on_empty_database(tmp_path):
+    url = f"sqlite:///{tmp_path / 'migrated.db'}"
+    command.upgrade(_alembic_config(url), "head")
+    tables = set(inspect(create_engine(url)).get_table_names())
+    assert EXPECTED_TABLES <= tables
+
+
+def test_migration_matches_models_no_drift(tmp_path):
+    """If someone edits models.py without a new migration, this fails."""
+    url = f"sqlite:///{tmp_path / 'drift.db'}"
+    command.upgrade(_alembic_config(url), "head")
+    engine = create_engine(url)
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(conn, opts={"compare_type": True})
+        diff = compare_metadata(ctx, SQLModel.metadata)
+    assert diff == []
+
+
+def test_migration_downgrade_removes_everything(tmp_path):
+    url = f"sqlite:///{tmp_path / 'down.db'}"
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "base")
+    tables = set(inspect(create_engine(url)).get_table_names())
+    assert tables <= {"alembic_version"}
+
+
+def test_consent_defaults_to_revoked(session):
+    """Privacy by default: nothing is shared until the child grants it."""
+    family = Family(family_name="Test")
+    session.add(family)
+    session.commit()
+    child = User(
+        family_id=family.id,
+        role=UserRole.CHILD,
+        name="Kid",
+        email="kid@example.com",
+        password_hash="x",
+    )
+    session.add(child)
+    session.commit()
+    perm = ConsentPermission(
+        child_user_id=child.id, permission_type=PermissionType.live_location
+    )
+    session.add(perm)
+    session.commit()
+    session.refresh(perm)
+    assert perm.status == ConsentStatus.REVOKED
+
+
+def test_duplicate_consent_row_rejected(session):
+    family = Family(family_name="Test")
+    session.add(family)
+    session.commit()
+    child = User(
+        family_id=family.id,
+        role=UserRole.CHILD,
+        name="Kid",
+        email="kid2@example.com",
+        password_hash="x",
+    )
+    session.add(child)
+    session.commit()
+    session.add(
+        ConsentPermission(
+            child_user_id=child.id, permission_type=PermissionType.usage_summary
+        )
+    )
+    session.commit()
+    session.add(
+        ConsentPermission(
+            child_user_id=child.id, permission_type=PermissionType.usage_summary
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()
+
+
+def test_email_must_be_unique(session):
+    for _ in range(2):
+        session.add(
+            User(role=UserRole.PARENT, name="P", email="same@example.com", password_hash="x")
+        )
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()
+
+
+def test_risk_score_must_be_0_to_100(session):
+    family = Family(family_name="Test")
+    session.add(family)
+    session.commit()
+    child = User(
+        family_id=family.id,
+        role=UserRole.CHILD,
+        name="Kid",
+        email="kid3@example.com",
+        password_hash="x",
+    )
+    session.add(child)
+    session.commit()
+    session.add(
+        AIInsight(
+            child_user_id=child.id, risk_score=150, summary_text="s", recommendation="r"
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()

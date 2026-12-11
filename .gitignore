@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Secrets and local config
+.env
+*.key
+
+# Databases
+*.db
+*.sqlite3
+
+# Android
+mobile/**/build/
+mobile/**/.gradle/
+mobile/**/local.properties
+*.apk
+
+# Node
+node_modules/
+admin-web/dist/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+.env
+backend/.env
+.venv/
+backend/.venv/
+__pycache__/
+*.pyc

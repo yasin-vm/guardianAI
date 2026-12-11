@@ -1,0 +1,26 @@
+# GuardianAI - local infrastructure (Milestone 1)
+# Start:  docker compose up -d
+# Stop:   docker compose down        (add -v to also delete the data volume)
+services:
+  db:
+    image: postgres:16
+    container_name: guardianai-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-guardian}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-guardian_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-guardian}
+    ports:
+      # Bound to localhost only, so other devices on your Wi-Fi cannot reach
+      # the database (the default dev password is weak).
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - guardian_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-guardian} -d ${POSTGRES_DB:-guardian}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  guardian_pgdata:

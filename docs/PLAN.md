@@ -1,0 +1,250 @@
+# GuardianAI: Privacy-First Parental Guidance & Digital Wellbeing System
+
+## 1. Project Goal
+
+Build GuardianAI, a parental control and digital wellbeing system that is
+effective but not invasive. It combines a Family Agreement Model with
+Privacy-Bounded AI.
+
+### 1.1 Family Agreement Model
+
+| Group        | Who controls it                   | Examples                                      |
+|--------------|-----------------------------------|-----------------------------------------------|
+| Rules        | Parent sets; child sees them      | Time limits, app blocks, bedtime, web filter  |
+| Data Sharing | Child consents; revocable anytime | Usage details, location, flagged content      |
+| Safety Net   | Neither side can disable silently | SOS, tamper alerts, "protection disabled"     |
+
+### 1.2 Core Principles
+
+* The Child app collects usage telemetry locally at all times, so the child's
+  own dashboard and enforcement work even when Parent sharing is OFF.
+* Rules (limits, blocks, schedules, web filter) stay enforced regardless of
+  data-sharing consent.
+* A zero-bypass ConsentGatekeeper in the backend guards every Parent data
+  endpoint. Consent not GRANTED => HTTP 403.
+* Gemini receives ONLY anonymized, bucketed aggregates. Never PII, names,
+  raw timestamps, or raw logs. Every outgoing AI payload is logged.
+* Every Parent access to child data (allowed or denied) is audit-logged and
+  visible to the child.
+* The child can export or delete their own data.
+* Out of scope by design: call/SMS reading, screenshots, keylogging, iOS.
+
+## 2. Technology Stack
+
+Mobile (single Android app, Parent Mode + Child Mode)
+* Kotlin, Jetpack Compose (Material 3), MVVM + StateFlow + Coroutines
+* Room (encrypted with SQLCipher), Retrofit + OkHttp + Kotlinx Serialization
+* WorkManager + ForegroundService
+* UsageStatsManager, AccessibilityService, FusedLocationProviderClient,
+  DevicePolicyManager (Device Admin), VpnService (local DNS filter),
+  NotificationListenerService (optional, consented)
+* Android Studio + Gradle (Kotlin DSL)
+
+Backend
+* Python 3.11+, FastAPI, Uvicorn, Pydantic v2
+* SQLModel (built on SQLAlchemy) + Alembic
+* PyJWT (access + refresh tokens), pwdlib[argon2] for password hashing
+  (Passlib is unmaintained), rate limiting
+* pandas, scikit-learn
+* google-genai SDK (Gemini Flash, key via GEMINI_API_KEY)
+* reportlab (PDF) + csv, pytest + httpx
+
+Infrastructure
+* PostgreSQL 16 via Docker Compose (SQLite allowed for fast tests)
+* Firebase Cloud Messaging (push), TLS in production, secrets via env only
+
+Admin Web
+* React + Vite + Tailwind CSS
+
+## 3. Reuse Policy (free code)
+
+* Backend conventions: fastapi/full-stack-fastapi-template (MIT).
+* Web filter reference: Acutis Firewall (MIT).
+* Official Google libraries/samples (Apache 2.0): Room, WorkManager, Compose.
+* GPL code (e.g. Nudge): learn from it, do NOT copy.
+* Repos with no visible LICENSE file: do NOT copy. Ideas only.
+* Keep THIRD_PARTY_NOTICES.md updated.
+
+## 4. Monorepo Structure
+
+    guardian-ai/
+    ├── GEMINI.md
+    ├── THIRD_PARTY_NOTICES.md
+    ├── .agents/rules/core-rules.md
+    ├── docker-compose.yml
+    ├── docs/PLAN.md
+    ├── backend/
+    │   ├── app/
+    │   │   ├── main.py
+    │   │   ├── core/       (config, security, rate limiting)
+    │   │   ├── db/         (models, session)
+    │   │   ├── routers/    (auth, family, consent, usage, policies, schedules,
+    │   │   │                requests, location, ai, reports, admin)
+    │   │   └── services/   (consent_gatekeeper, anonymizer, habit_engine,
+    │   │                    content_classifier, gemini_service, geofence,
+    │   │                    fcm_service, audit_service, report_service)
+    │   ├── alembic/
+    │   ├── tests/
+    │   ├── requirements.txt
+    │   └── .env.example
+    ├── mobile/
+    └── admin-web/
+
+## 5. Database Schema
+
+### 5.1 Created in Milestone 1 (tables 1-15)
+
+1.  families: id, family_name, pairing_code, pairing_expires_at, created_at
+2.  users: id, family_id, role (PARENT|CHILD|ADMIN), name, email, password_hash,
+    emergency_pin_hash, pin_failed_attempts, pin_locked_until, created_at
+3.  devices: id, child_user_id, device_name, os_type, fcm_token, latest_lat,
+    latest_lng, battery_level, last_seen_at
+4.  consent_permissions: id, child_user_id, permission_type (usage_summary |
+    flagged_searches | live_location | location_history | notifications),
+    status (GRANTED|REVOKED), updated_at
+5.  consent_history: id, child_user_id, permission_type, old_status, new_status,
+    changed_at
+6.  usage_logs: id, device_id, app_name, package_name, category, duration_mins,
+    recorded_at
+7.  app_restriction_policies: id, family_id, child_user_id, app_name,
+    package_name, time_limit_mins, is_blocked, updated_at
+8.  flagged_content_logs: id, device_id, source_type (search|notification|
+    purchase_alert), snippet, risk_label, detected_at
+9.  ai_insights: id, child_user_id, risk_score (0-100), predicted_next_day_mins,
+    summary_text, recommendation, generated_at
+10. safe_zones: id, family_id, zone_name, latitude, longitude, radius_meters,
+    created_at
+11. emergency_sos: id, child_user_id, device_id, latitude, longitude, status,
+    triggered_at
+12. alerts: id, family_id, child_user_id, alert_type, severity, message,
+    is_read, created_at
+13. system_logs_and_config: id, ai_service_enabled, event_type, details,
+    created_at
+14. refresh_tokens: id, user_id, token_hash, expires_at, revoked_at
+15. audit_log: id, family_id, actor_user_id, child_user_id, action, resource,
+    result (ALLOWED|DENIED), created_at
+
+### 5.2 Added later via Alembic (tables 16-22)
+
+16. schedules: id, child_user_id, schedule_type (BEDTIME|SCHOOL|CUSTOM),
+    days_of_week, start_time, end_time, allowed_packages, is_active
+17. requests: id, child_user_id, request_type (MORE_TIME|UNBLOCK_APP|
+    INSTALL_APP), package_name, minutes_requested, status (PENDING|APPROVED|
+    DENIED), decided_by, created_at, decided_at
+18. web_filter_policies: id, child_user_id, blocked_categories,
+    safesearch_enforced, custom_blocklist, custom_allowlist, updated_at
+19. location_history: id, device_id, latitude, longitude, recorded_at
+    (consent-gated, auto-deleted after 24h)
+20. focus_sessions: id, child_user_id, duration_mins, blocked_packages,
+    started_at, ended_at, completed
+21. rewards: id, child_user_id, reason, bonus_mins, granted_by, created_at
+22. family_agreement_rules: id, family_id, rule_text, linked_policy_type,
+    linked_policy_id, agreed_by_child, created_at
+
+## 6. Implementation Plan
+
+### Phase 1: MVP Core
+
+Milestone 1: Infrastructure & Database Foundation   [DONE]
+* docker-compose.yml (PostgreSQL 16).
+* FastAPI skeleton, Alembic migration for tables 1-15, CORS, /health,
+  OpenAPI docs at /docs.
+* .env.example, requirements.txt, pytest setup.
+
+Milestone 2: Auth, Pairing & Zero-Bypass Consent Gatekeeper
+* JWT register/login (access + refresh) for PARENT, CHILD, ADMIN; login rate limit.
+* Multiple parents and children per family.
+* Parent generates a 6-digit pairing code (expires in 10 min); Child redeems
+  it and registers a device.
+* Child toggles consent; every toggle writes consent_history.
+* ConsentGatekeeper dependency on ALL parent read endpoints (usage, flagged
+  content, live location, location history): not GRANTED => 403.
+* Audit log entry for every Parent access; Child can read it.
+* Full pytest suite: revoked, expired code, wrong family, wrong role.
+
+Milestone 3: Android Core & Continuous Local Telemetry
+* Login, Role Selection, Pairing UI.
+* Child Mode: UsageStatsManager collector, WorkManager sync, ForegroundService,
+  encrypted Room storage (collects even when consent is REVOKED), sync only
+  consented data, My Usage screen, Privacy Consent screen, "Who viewed my
+  data" screen, onboarding for Usage Access + battery optimization
+  (with OEM guidance for Xiaomi/Samsung/Oppo).
+* Parent Mode: Wellbeing Dashboard; "Access Paused by Child Consent" on 403.
+
+Milestone 4: App Blocking & Permission Watchdog
+* Policy CRUD + Child sync endpoint.
+* Parent UI for daily limits and blocks (apps, games, payment apps).
+* Child AccessibilityService: detect foreground app, compare to cached
+  policies, show full-screen overlay. Works offline.
+* Watchdog: detect disabled Usage Access / Accessibility / Device Admin
+  (including after force-stop), warn the child, send a non-invasive alert
+  to the Parent.
+* Tamper detection: missing heartbeat, clock/time zone change.
+
+### Phase 2: Control Features
+
+Milestone 5: Schedules & Request Flow
+* Bedtime and school-hours schedules (essential apps stay allowed).
+* Child requests (more time, unblock, install); Parent approves in one tap;
+  FCM push both ways; approvals apply immediately.
+
+Milestone 6: Uninstall Protection & Web Filter
+* Device Admin: uninstall requires Parent PIN; deactivation alerts Parent.
+* VpnService local DNS filter (adult, gambling, malware), SafeSearch,
+  custom lists. Runs on-device; browsing history is never uploaded.
+
+### Phase 3: Intelligence
+
+Milestone 7: AI Analytics, Content Classifier & Gemini Assistant
+* seed_demo_data.py: 30 days of realistic usage data.
+* Anonymizer: strips IDs, names, emails; buckets values; no raw timestamps;
+  logs every Gemini payload.
+* Habit Engine: late-night ratio, gaming spikes, category breakdown,
+  risk_score (0-100), next-day prediction, gentle anomaly detection.
+* Content classifier for risky searches/purchase alerts (only with consent).
+* Gemini: parenting recommendations, /ai/chat Parent Assistant, private
+  Child AI Coach.
+* Respect ai_service_enabled (clear "AI disabled" response).
+
+### Phase 4: Safety, Wellbeing & Admin
+
+Milestone 8: Safety Features
+* GPS updates, Live Location, Safe Zones (consent-gated).
+* Geofence alerts + FCM on enter/exit, "I arrived safely" button, low-battery
+  alerts, 24h location history (consent-gated).
+* Emergency SOS + PIN verification with 5-attempt lockout. SOS works even
+  when location sharing is OFF (Safety Net).
+
+Milestone 9: Wellbeing & Family Features
+* Focus Mode, Reward system, Family Digital Contract, weekly goals,
+  child data export/delete.
+
+Milestone 10: Reports, Admin Portal & E2E Verification
+* Weekly Wellbeing Report (PDF + CSV), consent-aware.
+* admin-web: ADMIN login, user overview, system logs, ai_service_enabled
+  toggle. Admins never see child usage content.
+* End-to-end tests: consent revoke/grant, offline blocking, bedtime,
+  geofence, SOS, anonymizer leak test, security checklist.
+
+## 7. Definition of Done (every milestone)
+
+* All pytest tests pass; endpoints appear in /docs.
+* Alembic migration applies cleanly on an empty database.
+* Zero-bypass consent tests still pass.
+* No PII in any Gemini request (automated test).
+* Android features tested on a real device.
+* THIRD_PARTY_NOTICES.md updated.
+
+## 8. Known Risks
+
+* AccessibilityService, VpnService, Device Admin and Usage Access are
+  tightly controlled by Google Play policy. Sideloaded APK/demo is fine;
+  public release needs a written policy justification.
+* Google Play expects narrower APIs than AccessibilityService where possible.
+  Design Milestone 4 so blocking can fall back to UsageStatsManager +
+  overlay permission, and keep AccessibilityService as the stronger mode for
+  sideloaded/demo builds.
+* OEM battery optimizers can kill background services.
+* A child can disable OS permissions; the Watchdog and tamper alerts handle
+  this transparently.
+* Reused code must match its license (see section 3).

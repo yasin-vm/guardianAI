@@ -1,0 +1,485 @@
+import logging
+
+import pytest
+from fastapi.routing import APIRoute
+from sqlmodel import select
+
+from app.core.security import create_access_token, hash_password
+from app.db.models import (
+    AuditLog,
+    AuditResult,
+    ConsentStatus,
+    Device,
+    FlaggedContentLog,
+    FlaggedSourceType,
+    UsageLog,
+    User,
+    UserRole,
+)
+from app.main import app
+
+CHILD_DATA_ROUTE_PREFIXES = ("/usage", "/location")
+
+
+def _iter_api_routes(routes):
+    """Yield every APIRoute reachable from app.routes.
+
+    Newer FastAPI versions mount included routers as wrapper objects rather
+    than flattening them into app.routes, so unwrap router containers while
+    still scanning the actual route table of the application.
+    """
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route
+            continue
+        nested = getattr(route, "routes", None)
+        if nested is None:
+            original_router = getattr(route, "original_router", None)
+            nested = getattr(original_router, "routes", None)
+        if nested is not None:
+            yield from _iter_api_routes(nested)
+
+
+def _collect_dependencies(dependant):
+    for dep in dependant.dependencies:
+        yield dep
+        yield from _collect_dependencies(dep)
+
+
+def _setup_family_with_child_data(client, session, *, suffix: str):
+    p_res = client.post(
+        "/auth/register",
+        json={
+            "name": f"Parent {suffix}",
+            "email": f"parent_{suffix}@example.com",
+            "password": "StrongPassword123",
+            "role": "PARENT",
+            "family_name": f"Family {suffix}",
+        },
+    )
+    assert p_res.status_code == 201
+    parent_user = p_res.json()["user"]
+    parent_headers = {"Authorization": f"Bearer {p_res.json()['access_token']}"}
+
+    c_res = client.post(
+        "/auth/register",
+        json={
+            "name": f"Child {suffix}",
+            "email": f"child_{suffix}@example.com",
+            "password": "StrongPassword123",
+            "role": "CHILD",
+        },
+    )
+    assert c_res.status_code == 201
+    child_user = c_res.json()["user"]
+    child_headers = {"Authorization": f"Bearer {c_res.json()['access_token']}"}
+
+    code = client.post("/family/pairing-code", headers=parent_headers).json()["pairing_code"]
+    pair_res = client.post(
+        "/family/pair",
+        json={"pairing_code": code, "device_name": f"Device {suffix}"},
+        headers=child_headers,
+    )
+    assert pair_res.status_code == 201
+    device_id = pair_res.json()["device_id"]
+
+    # Seed sample telemetry on child's device
+    device = session.get(Device, device_id)
+    assert device is not None
+    device.latest_lat = 12.9716
+    device.latest_lng = 77.5946
+    device.battery_level = 85
+    session.add(device)
+    session.add(
+        UsageLog(
+            device_id=device_id,
+            app_name="StudyApp",
+            package_name="com.example.study",
+            category="education",
+            duration_mins=45,
+        )
+    )
+    session.add(
+        FlaggedContentLog(
+            device_id=device_id,
+            source_type=FlaggedSourceType.search,
+            snippet="flagged query sample",
+            risk_label="self_harm",
+        )
+    )
+    session.commit()
+
+    return {
+        "parent": parent_user,
+        "parent_headers": parent_headers,
+        "child": child_user,
+        "child_headers": child_headers,
+        "device_id": device_id,
+    }
+
+
+def _create_admin_headers(session, *, email: str = "sysadmin@example.com"):
+    admin = User(
+        family_id=None,
+        role=UserRole.ADMIN,
+        name="SysAdmin",
+        email=email,
+        password_hash=hash_password("AdminPassword123"),
+    )
+    session.add(admin)
+    session.commit()
+    session.refresh(admin)
+    assert admin.id is not None
+    token = create_access_token(
+        user_id=admin.id, role=admin.role, family_id=admin.family_id
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _assert_no_sensitive_keys(payload):
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            lowered = str(key).lower()
+            assert "hash" not in lowered, f"Sensitive key leaked: {key}"
+            assert "password" not in lowered, f"Sensitive key leaked: {key}"
+            assert "pin" not in lowered, f"Sensitive key leaked: {key}"
+            _assert_no_sensitive_keys(value)
+    elif isinstance(payload, list):
+        for item in payload:
+            _assert_no_sensitive_keys(item)
+
+
+def test_all_child_data_routes_depend_on_consent_gatekeeper():
+    """Structural test: scan app.routes for the exact prefixes '/usage' and
+    '/location' (every route that returns child usage, flagged-content, live
+    location, or location-history data) and fail if any such APIRoute lacks the
+    require_consent ConsentGatekeeper dependency.
+    """
+    scanned_paths: list[str] = []
+    for route in _iter_api_routes(app.routes):
+        if route.path.startswith(CHILD_DATA_ROUTE_PREFIXES):
+            scanned_paths.append(route.path)
+            deps = list(_collect_dependencies(route.dependant))
+            has_gatekeeper = any(
+                getattr(dep.call, "_is_consent_gatekeeper", False) for dep in deps
+            )
+            assert has_gatekeeper, (
+                f"Route {route.path} returns child data without require_consent gatekeeper"
+            )
+
+    assert set(scanned_paths) == {
+        "/usage/{child_user_id}",
+        "/usage/{child_user_id}/flagged",
+        "/location/{child_user_id}/live",
+        "/location/{child_user_id}/history",
+    }
+
+
+def test_consent_defaults_to_revoked_and_blocks_all_parent_reads(client, session):
+    fam = _setup_family_with_child_data(client, session, suffix="a")
+    child_id = fam["child"]["id"]
+
+    # Child sees all 5 permissions defaulting to REVOKED
+    consents = client.get("/consent", headers=fam["child_headers"])
+    assert consents.status_code == 200
+    rows = consents.json()
+    assert len(rows) == 5
+    assert all(r["status"] == "REVOKED" for r in rows)
+
+    # All 4 parent read endpoints return 403 while REVOKED
+    endpoints = [
+        f"/usage/{child_id}",
+        f"/usage/{child_id}/flagged",
+        f"/location/{child_id}/live",
+        f"/location/{child_id}/history",
+    ]
+    for path in endpoints:
+        res = client.get(path, headers=fam["parent_headers"])
+        assert res.status_code == 403
+
+    # Every denied access attempt is audit-logged and visible to the child
+    audit_res = client.get("/consent/audit-log", headers=fam["child_headers"])
+    assert audit_res.status_code == 200
+    logs = audit_res.json()
+    assert len(logs) == 4
+    assert all(entry["result"] == "DENIED" for entry in logs)
+    assert all(entry["actor_user_id"] == fam["parent"]["id"] for entry in logs)
+
+
+def test_child_grant_and_revoke_controls_access_and_writes_history(client, session):
+    fam = _setup_family_with_child_data(client, session, suffix="b")
+    child_id = fam["child"]["id"]
+
+    # Parent cannot modify child consent
+    assert (
+        client.put(
+            "/consent/usage_summary",
+            json={"status": "GRANTED"},
+            headers=fam["parent_headers"],
+        ).status_code
+        == 403
+    )
+
+    # Grant each of the 4 permissions and verify access transitions from 403 -> 200 -> 403
+    perm_to_endpoint = [
+        ("usage_summary", f"/usage/{child_id}"),
+        ("flagged_searches", f"/usage/{child_id}/flagged"),
+        ("live_location", f"/location/{child_id}/live"),
+        ("location_history", f"/location/{child_id}/history"),
+    ]
+    for perm, path in perm_to_endpoint:
+        assert (
+            client.put(
+                f"/consent/{perm}",
+                json={"status": "GRANTED"},
+                headers=fam["child_headers"],
+            ).status_code
+            == 200
+        )
+        ok_res = client.get(path, headers=fam["parent_headers"])
+        assert ok_res.status_code == 200
+
+        # Revoke immediately re-blocks with 403
+        assert (
+            client.put(
+                f"/consent/{perm}",
+                json={"status": "REVOKED"},
+                headers=fam["child_headers"],
+            ).status_code
+            == 200
+        )
+        blocked_res = client.get(path, headers=fam["parent_headers"])
+        assert blocked_res.status_code == 403
+
+    # Verify consent_history has 8 transitions (4 grants + 4 revokes)
+    hist_res = client.get("/consent/history", headers=fam["child_headers"])
+    assert hist_res.status_code == 200
+    assert len(hist_res.json()) == 8
+
+    # Verify audit_log has 4 ALLOWED and 4 DENIED entries
+    audit_logs = client.get("/consent/audit-log", headers=fam["child_headers"]).json()
+    assert len(audit_logs) == 8
+    assert sum(1 for row in audit_logs if row["result"] == "ALLOWED") == 4
+    assert sum(1 for row in audit_logs if row["result"] == "DENIED") == 4
+
+
+def test_unchanged_consent_status_writes_no_history(client, session):
+    fam = _setup_family_with_child_data(client, session, suffix="unchanged")
+
+    # Already REVOKED -> sending REVOKED writes no history row
+    assert (
+        client.put(
+            "/consent/usage_summary",
+            json={"status": "REVOKED"},
+            headers=fam["child_headers"],
+        ).status_code
+        == 200
+    )
+    assert client.get("/consent/history", headers=fam["child_headers"]).json() == []
+
+    # REVOKED -> GRANTED writes 1 history row
+    assert (
+        client.put(
+            "/consent/usage_summary",
+            json={"status": "GRANTED"},
+            headers=fam["child_headers"],
+        ).status_code
+        == 200
+    )
+    assert len(client.get("/consent/history", headers=fam["child_headers"]).json()) == 1
+
+    # GRANTED -> GRANTED again writes no additional history row
+    assert (
+        client.put(
+            "/consent/usage_summary",
+            json={"status": "GRANTED"},
+            headers=fam["child_headers"],
+        ).status_code
+        == 200
+    )
+    assert len(client.get("/consent/history", headers=fam["child_headers"]).json()) == 1
+
+
+@pytest.mark.parametrize(
+    "route_template",
+    [
+        "/usage/{child_id}",
+        "/usage/{child_id}/flagged",
+        "/location/{child_id}/live",
+        "/location/{child_id}/history",
+    ],
+)
+def test_cross_family_parent_gets_404_on_every_consent_gated_route(
+    client, session, route_template
+):
+    fam_a = _setup_family_with_child_data(client, session, suffix="fa")
+    fam_b = _setup_family_with_child_data(client, session, suffix="fb")
+    child_b_id = fam_b["child"]["id"]
+
+    # Child B grants ALL permissions to their own family
+    for perm in ["usage_summary", "flagged_searches", "live_location", "location_history"]:
+        assert (
+            client.put(
+                f"/consent/{perm}",
+                json={"status": "GRANTED"},
+                headers=fam_b["child_headers"],
+            ).status_code
+            == 200
+        )
+
+    # Cross-family Parent A gets 404 (not 403) on every consent-gated route
+    path = route_template.format(child_id=child_b_id)
+    assert client.get(path, headers=fam_a["parent_headers"]).status_code == 404
+
+    # Cross-family Parent A also gets 404 on /consent?child_user_id=...
+    assert (
+        client.get(
+            f"/consent?child_user_id={child_b_id}", headers=fam_a["parent_headers"]
+        ).status_code
+        == 404
+    )
+
+    fa_logs = session.exec(
+        select(AuditLog).where(AuditLog.family_id == fam_a["parent"]["family_id"])
+    ).all()
+    assert len(fa_logs) == 1
+    assert fa_logs[0].result == AuditResult.DENIED
+    assert client.get("/consent/audit-log", headers=fam_b["child_headers"]).json() == []
+
+
+def test_wrong_role_cannot_access_parent_endpoints_or_child_audit_log(client, session):
+    fam = _setup_family_with_child_data(client, session, suffix="wr")
+    child_id = fam["child"]["id"]
+    admin_headers = _create_admin_headers(session)
+
+    for perm in ["usage_summary", "flagged_searches", "live_location", "location_history"]:
+        client.put(
+            f"/consent/{perm}",
+            json={"status": ConsentStatus.GRANTED.value},
+            headers=fam["child_headers"],
+        )
+
+    for caller_headers in [fam["child_headers"], admin_headers]:
+        for path in [
+            f"/usage/{child_id}",
+            f"/usage/{child_id}/flagged",
+            f"/location/{child_id}/live",
+            f"/location/{child_id}/history",
+        ]:
+            assert client.get(path, headers=caller_headers).status_code == 403
+
+    for caller_headers in [fam["parent_headers"], admin_headers]:
+        assert client.get("/consent/audit-log", headers=caller_headers).status_code == 403
+        assert client.get("/consent/history", headers=caller_headers).status_code == 403
+
+    assert (
+        client.get(
+            f"/consent?child_user_id={child_id}", headers=fam["parent_headers"]
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(f"/consent?child_user_id={child_id}", headers=admin_headers).status_code
+        == 403
+    )
+
+
+def test_no_sensitive_keys_in_responses_and_no_secrets_in_logs(client, caplog):
+    caplog.set_level(logging.DEBUG)
+    secret_pw = "SuperSecretLeakCheck123!"
+
+    reg_p = client.post(
+        "/auth/register",
+        json={
+            "name": "Leak Parent",
+            "email": "leak_p@example.com",
+            "password": secret_pw,
+            "role": "PARENT",
+        },
+    )
+    assert reg_p.status_code == 201
+    _assert_no_sensitive_keys(reg_p.json())
+
+    login_p = client.post(
+        "/auth/login",
+        json={"email": "leak_p@example.com", "password": secret_pw},
+    )
+    assert login_p.status_code == 200
+    _assert_no_sensitive_keys(login_p.json())
+    p_token = login_p.json()["access_token"]
+    p_refresh = login_p.json()["refresh_token"]
+    p_headers = {"Authorization": f"Bearer {p_token}"}
+
+    refresh_p = client.post("/auth/refresh", json={"refresh_token": p_refresh})
+    assert refresh_p.status_code == 200
+    _assert_no_sensitive_keys(refresh_p.json())
+    p_token = refresh_p.json()["access_token"]
+    p_headers = {"Authorization": f"Bearer {p_token}"}
+
+    me_p = client.get("/auth/me", headers=p_headers)
+    assert me_p.status_code == 200
+    _assert_no_sensitive_keys(me_p.json())
+
+    fam_create = client.post(
+        "/family", json={"family_name": "LeakFamily"}, headers=p_headers
+    )
+    assert fam_create.status_code == 201
+    _assert_no_sensitive_keys(fam_create.json())
+
+    code_res = client.post("/family/pairing-code", headers=p_headers)
+    assert code_res.status_code == 200
+    _assert_no_sensitive_keys(code_res.json())
+    code = code_res.json()["pairing_code"]
+
+    reg_c = client.post(
+        "/auth/register",
+        json={
+            "name": "Leak Child",
+            "email": "leak_c@example.com",
+            "password": secret_pw,
+            "role": "CHILD",
+        },
+    )
+    assert reg_c.status_code == 201
+    _assert_no_sensitive_keys(reg_c.json())
+    c_token = reg_c.json()["access_token"]
+    c_headers = {"Authorization": f"Bearer {c_token}"}
+
+    pair_c = client.post(
+        "/family/pair",
+        json={"pairing_code": code, "device_name": "Pixel"},
+        headers=c_headers,
+    )
+    assert pair_c.status_code == 201
+    _assert_no_sensitive_keys(pair_c.json())
+
+    fam_get = client.get("/family", headers=p_headers)
+    assert fam_get.status_code == 200
+    _assert_no_sensitive_keys(fam_get.json())
+
+    c_list = client.get("/consent", headers=c_headers)
+    assert c_list.status_code == 200
+    _assert_no_sensitive_keys(c_list.json())
+
+    c_put = client.put(
+        "/consent/usage_summary",
+        json={"status": "GRANTED"},
+        headers=c_headers,
+    )
+    assert c_put.status_code == 200
+    _assert_no_sensitive_keys(c_put.json())
+
+    c_hist = client.get("/consent/history", headers=c_headers)
+    assert c_hist.status_code == 200
+    _assert_no_sensitive_keys(c_hist.json())
+
+    c_audit = client.get("/consent/audit-log", headers=c_headers)
+    assert c_audit.status_code == 200
+    _assert_no_sensitive_keys(c_audit.json())
+
+    # Logs must never contain Authorization headers, bearer tokens, or passwords
+    log_text = caplog.text
+    assert secret_pw not in log_text
+    assert p_token not in log_text
+    assert c_token not in log_text
+    assert "authorization" not in log_text.lower()
