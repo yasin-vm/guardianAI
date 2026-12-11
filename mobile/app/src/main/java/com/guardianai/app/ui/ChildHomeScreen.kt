@@ -16,15 +16,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,85 +44,210 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.guardianai.app.data.ConsentStatus
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.UsageAccess
+import com.guardianai.app.data.hasGrantedConsent
+import com.guardianai.app.ui.theme.GuardianCard
+import com.guardianai.app.ui.theme.StatusPill
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
+private data class ChildDestination(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+)
+
+private val childDestinations = listOf(
+    ChildDestination("Usage", Icons.Default.BarChart),
+    ChildDestination("Privacy", Icons.Default.PrivacyTip),
+    ChildDestination("Access Log", Icons.Default.History),
+    ChildDestination("Setup", Icons.Default.Settings),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("My Usage", "Privacy Consent", "Who Viewed My Data", "Permissions")
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text("Child Mode", style = MaterialTheme.typography.titleLarge)
-                Text(state.session?.name.orEmpty())
-            }
-            OutlinedButton(onClick = viewModel::signOut) {
-                Text("Sign out")
-            }
-        }
-        state.message?.let {
-            Text(
-                it,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Child wellbeing")
+                        Text(
+                            state.session?.name.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    StatusPill(
+                        label = "Private by default",
+                        active = true,
+                        modifier = Modifier.padding(end = 16.dp),
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
             )
-        }
-        ScrollableTabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { selectedTab = index },
-                    text = { Text(title) },
+        },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                childDestinations.forEachIndexed { index, destination ->
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        icon = { Icon(destination.icon, contentDescription = null) },
+                        label = { Text(destination.label) },
+                    )
+                }
+            }
+        },
+    ) { contentPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(contentPadding),
+        ) {
+            state.message?.let { message ->
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 )
             }
-        }
-        when (selectedTab) {
-            0 -> MyUsageScreen(state, viewModel)
-            1 -> PrivacyConsentScreen(state, viewModel)
-            2 -> AuditHistoryScreen(state)
-            else -> PermissionsOnboardingScreen(state, viewModel)
+            when (selectedTab) {
+                0 -> MyUsageScreen(state, viewModel)
+                1 -> PrivacyConsentScreen(state, viewModel)
+                2 -> AuditHistoryScreen(state)
+                else -> PermissionsOnboardingScreen(state, viewModel)
+            }
         }
     }
 }
 
 @Composable
 private fun MyUsageScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            "Usage is collected and stored on this device. Sharing is sent only after you grant consent.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Button(onClick = viewModel::syncUsageNow) {
-            Text("Sync consented usage")
+    val zone = remember { ZoneId.systemDefault() }
+    val today = remember { LocalDate.now(zone) }
+    val todayEvents = state.localUsage.filter { event ->
+        Instant.ofEpochMilli(event.recordedAt).atZone(zone).toLocalDate() == today
+    }
+    val totalMinutes = todayEvents.sumOf { it.durationMins }
+    val appUsage = todayEvents
+        .groupBy { it.packageName }
+        .map { (_, events) ->
+            events.first().appName to events.sumOf { it.durationMins }
         }
-        if (state.localUsage.isEmpty()) {
-            Text("No local usage summaries yet. Enable Usage Access to begin.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.localUsage, key = { it.id }) { event ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(event.appName, style = MaterialTheme.typography.titleMedium)
-                            Text("${event.durationMins} min · ${event.category}")
-                            Text(event.packageName, style = MaterialTheme.typography.bodySmall)
+        .sortedByDescending { it.second }
+    val peakMinutes = appUsage.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+    val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            GuardianCard(
+                tonal = false,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "TODAY · ON THIS DEVICE",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                formatMinutes(totalMinutes),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Total app time",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
+                        StatusPill(
+                            label = if (sharingEnabled) "Sync enabled" else "Device only",
+                            active = sharingEnabled,
+                        )
                     }
                 }
+            }
+        }
+        item {
+            Text("App activity", style = MaterialTheme.typography.titleLarge)
+        }
+        if (appUsage.isEmpty()) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("No activity recorded today.")
+                        Text(
+                            "Enable Usage Access in Setup to start saving your usage privately on this device.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(appUsage, key = { it.first }) { (appName, minutes) ->
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(appName, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                formatMinutes(minutes),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (minutes.toFloat() / peakMinutes).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.secondary,
+                            trackColor = MaterialTheme.colorScheme.secondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Button(
+                onClick = viewModel::syncUsageNow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (sharingEnabled) "Sync consented usage" else "Keep usage on this device")
             }
         }
     }
@@ -121,42 +255,59 @@ private fun MyUsageScreen(state: GuardianUiState, viewModel: GuardianViewModel) 
 
 @Composable
 private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    val descriptions = mapOf(
+        ConsentType.USAGE_SUMMARY to "Let your parent see app names and time spent.",
+        ConsentType.FLAGGED_SEARCHES to "Let your parent see content you choose to share for safety.",
+        ConsentType.LIVE_LOCATION to "Share your device's latest available location.",
+        ConsentType.LOCATION_HISTORY to "Share saved location history when available.",
+        ConsentType.NOTIFICATIONS to "Share notification information when supported.",
+    )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            "Sharing is off unless you turn it on. You can revoke any choice here.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        ConsentType.values().forEach { permission ->
-            val current = state.consents.firstOrNull {
+        item {
+            Text(
+                "You are in control. Sharing starts only when you choose it, and you can change your mind at any time.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        items(ConsentType.values().toList(), key = { it.name }) { permission ->
+            val status = state.consents.firstOrNull {
                 it.permission_type == permission
             }?.status ?: ConsentStatus.REVOKED
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(permission.displayName(), style = MaterialTheme.typography.titleMedium)
-                    Text(if (current == ConsentStatus.GRANTED) "Shared" else "Not shared")
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(permission.displayName(), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            descriptions.getValue(permission),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        StatusPill(
+                            label = if (status == ConsentStatus.GRANTED) "Sharing on" else "Not shared",
+                            active = status == ConsentStatus.GRANTED,
+                        )
+                    }
+                    Switch(
+                        checked = status == ConsentStatus.GRANTED,
+                        onCheckedChange = { viewModel.updateConsent(permission, it) },
+                        enabled = !state.busy,
+                    )
                 }
-                Switch(
-                    checked = current == ConsentStatus.GRANTED,
-                    onCheckedChange = { viewModel.updateConsent(permission, it) },
-                    enabled = !state.busy,
-                )
             }
-        }
-        Button(
-            onClick = viewModel::refreshChildData,
-            enabled = !state.busy,
-        ) {
-            Text("Refresh consent status")
         }
     }
 }
@@ -164,24 +315,57 @@ private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianView
 @Composable
 private fun AuditHistoryScreen(state: GuardianUiState) {
     if (state.auditEntries.isEmpty()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("No parent data access has been recorded.")
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
         ) {
-            items(state.auditEntries, key = { it.id }) { entry ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            "${entry.actor_name} (${entry.actor_role})",
-                            style = MaterialTheme.typography.titleMedium,
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Your access log", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Parent access attempts will appear here, including when consent pauses access.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(state.auditEntries, key = { it.id }) { entry ->
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(entry.actor_name, style = MaterialTheme.typography.titleMedium)
+                        StatusPill(
+                            label = entry.result.name,
+                            active = entry.result.name == "ALLOWED",
                         )
-                        Text("${entry.result} · ${entry.resource}")
-                        Text(entry.created_at, style = MaterialTheme.typography.bodySmall)
                     }
+                    Text(
+                        "${entry.actor_role.name.lowercase().replaceFirstChar(Char::uppercase)} accessed ${entry.resource}.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        entry.created_at,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -212,77 +396,119 @@ private fun PermissionsOnboardingScreen(
             viewModel.showMessage("Location permission was not granted.")
         }
     }
-    val liveLocationGranted = state.consents.any {
-        it.permission_type == ConsentType.LIVE_LOCATION &&
-            it.status == ConsentStatus.GRANTED
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+    val liveLocationGranted = hasGrantedConsent(state.consents, ConsentType.LIVE_LOCATION)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Permissions & Battery Onboarding", style = MaterialTheme.typography.titleLarge)
-        Text("Usage Access: ${if (usageAccessEnabled) "enabled" else "not enabled"}")
-        Button(
-            onClick = {
-                usageSettingsLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-            },
-        ) {
-            Text("Open Usage Access settings")
-        }
-        OutlinedButton(
-            onClick = {
-                viewModel.startUsageCollection(context)
-            },
-            enabled = usageAccessEnabled,
-        ) {
-            Text("Start on-device collection")
-        }
-        Text(
-            "Battery optimization is controlled by Android and your device manufacturer. " +
-                "You can review it in system settings.",
-        )
-        OutlinedButton(
-            onClick = {
-                context.startActivity(
-                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                )
-            },
-        ) {
-            Text("Review battery optimization")
-        }
-        Text("If collection pauses, review background settings for your device:")
-        Text("Xiaomi: enable Autostart and allow background activity in Battery settings.")
-        Text("Samsung: remove GuardianAI from Sleeping apps.")
-        Text("Oppo: allow Auto-launch and background activity in App management.")
-        Text("Live Location sharing is ${if (liveLocationGranted) "on" else "off"}.")
-        Button(
-            onClick = {
-                val fineGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                ) == PackageManager.PERMISSION_GRANTED
-                val coarseGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                ) == PackageManager.PERMISSION_GRANTED
-                if (fineGranted || coarseGranted) {
-                    viewModel.updateCurrentLocation(context)
-                } else {
-                    locationPermissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        ),
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Usage Access", style = MaterialTheme.typography.titleMedium)
+                    StatusPill(
+                        label = if (usageAccessEnabled) "Enabled" else "Needs setup",
+                        active = usageAccessEnabled,
                     )
+                    Text(
+                        "Usage is collected locally for your own dashboard. Sharing is a separate, optional consent.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            usageSettingsLauncher.launch(
+                                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                            )
+                        },
+                    ) {
+                        Text("Open Usage Access settings")
+                    }
                 }
-            },
-            enabled = liveLocationGranted && !state.busy,
-        ) {
-            Text("Share latest available location")
+            }
         }
-        if (state.busy) CircularProgressIndicator()
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Background & battery", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "If collection pauses, review your device's battery settings. You can use GuardianAI without disabling battery protection.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("Xiaomi: review Autostart and background activity settings.")
+                    Text("Samsung: check whether GuardianAI is in Sleeping apps.")
+                    Text("Oppo: review Auto-launch and background activity.")
+                    Button(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                            )
+                        },
+                    ) {
+                        Text("Review battery settings")
+                    }
+                }
+            }
+        }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Live location", style = MaterialTheme.typography.titleMedium)
+                    StatusPill(
+                        label = if (liveLocationGranted) "Sharing enabled" else "Not shared",
+                        active = liveLocationGranted,
+                    )
+                    Text(
+                        "Location is shared only after you grant consent and choose to send the latest available location.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            val fineGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val coarseGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (fineGranted || coarseGranted) {
+                                viewModel.updateCurrentLocation(context)
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ),
+                                )
+                            }
+                        },
+                        enabled = liveLocationGranted && !state.busy,
+                    ) {
+                        Text("Share latest available location")
+                    }
+                }
+            }
+        }
+        if (state.busy) {
+            item {
+                CircularProgressIndicator()
+            }
+        }
     }
+}
+
+private fun formatMinutes(minutes: Int): String {
+    val hours = minutes / 60
+    val remainder = minutes % 60
+    return if (hours > 0) "${hours}h ${remainder}m" else "${remainder}m"
 }

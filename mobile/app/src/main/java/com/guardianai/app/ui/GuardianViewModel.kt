@@ -58,6 +58,8 @@ data class GuardianUiState(
     val selectedChild: FamilyMemberDto? = null,
     val childUsage: UsageSummaryDto? = null,
     val childLocation: LiveLocationDto? = null,
+    val usagePausedByConsent: Boolean = false,
+    val locationPausedByConsent: Boolean = false,
 )
 
 class GuardianViewModel(application: Application) : AndroidViewModel(application) {
@@ -283,29 +285,42 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun loadParentChildData(child: FamilyMemberDto) {
+        var usage: UsageSummaryDto? = null
+        var location: LiveLocationDto? = null
+        var usageError: Throwable? = null
+        var locationError: Throwable? = null
+
         try {
-            val usage = container.api.getUsage(child.id)
-            val location = container.api.getLiveLocation(child.id)
-            _state.update {
-                it.copy(
-                    childUsage = usage,
-                    childLocation = location,
-                    message = null,
-                )
-            }
+            usage = container.api.getUsage(child.id)
         } catch (error: HttpException) {
-            if (error.code() == 403) {
-                _state.update {
-                    it.copy(
-                        childUsage = null,
-                        childLocation = null,
-                        message = "Access Paused by Child Consent",
-                    )
-                }
-            } else {
-                throw error
-            }
+            if (error.code() != 403) usageError = error
+        } catch (error: IOException) {
+            usageError = error
+        } catch (error: SerializationException) {
+            usageError = error
         }
+
+        try {
+            location = container.api.getLiveLocation(child.id)
+        } catch (error: HttpException) {
+            if (error.code() != 403) locationError = error
+        } catch (error: IOException) {
+            locationError = error
+        } catch (error: SerializationException) {
+            locationError = error
+        }
+
+        _state.update {
+            it.copy(
+                childUsage = usage,
+                childLocation = location,
+                usagePausedByConsent = usage == null && usageError == null,
+                locationPausedByConsent = location == null && locationError == null,
+                message = null,
+            )
+        }
+        usageError?.let { throw it }
+        locationError?.let { throw it }
     }
 
     private fun runAction(block: suspend () -> Unit) {

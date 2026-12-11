@@ -5,14 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.guardianai.app.data.UserRole
+import com.guardianai.app.ui.theme.GuardianTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,10 +29,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GuardianApp(viewModel: GuardianViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    MaterialTheme(colorScheme = lightColorScheme()) {
+    GuardianTheme {
         Surface(
-            modifier = androidx.compose.ui.Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize(),
         ) {
             val session = state.session
             when {
@@ -43,7 +42,7 @@ private fun GuardianApp(viewModel: GuardianViewModel) {
                     ChildHomeScreen(state, viewModel)
                 session.role == UserRole.PARENT ->
                     ParentHomeScreen(state, viewModel)
-                else -> Box(modifier = androidx.compose.ui.Modifier.fillMaxSize())
+                else -> Box(modifier = Modifier.fillMaxSize())
             }
         }
     }
