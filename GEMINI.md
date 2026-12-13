@@ -8,7 +8,8 @@ digital wellbeing system. Read `docs/PLAN.md` for the full plan and
 
 * `backend/`   FastAPI + SQLModel + Alembic + PostgreSQL 16 (Python 3.11+)
 * `mobile/`    Single Android app (Kotlin, Compose), Parent Mode + Child Mode
-* `admin-web/` React + Vite + Tailwind admin portal
+* `web/` React + TypeScript + Vite + Tailwind role-based portal (Parent now,
+  aggregate-only Admin in Milestone 10)
 
 ## Core model (Family Agreement)
 

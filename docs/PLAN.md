@@ -57,7 +57,9 @@ Infrastructure
   `firebase-admin` (no Cloud Functions); TLS in production, secrets via env only.
 
 Admin Web
-* React + Vite + Tailwind CSS
+* `web/`: unified React + TypeScript + Vite + Tailwind role-based portal.
+  Parent Portal is delivered first; Milestone 10 adds the aggregate-only Admin
+  Portal.
 
 ## 3. Reuse Policy (free code)
 
@@ -91,7 +93,7 @@ Admin Web
     │   ├── requirements.txt
     │   └── .env.example
     ├── mobile/
-    └── admin-web/
+    └── web/
 
 ## 5. Database Schema
 
@@ -243,7 +245,7 @@ Milestone 9: Wellbeing & Family Features
 
 Milestone 10: Reports, Admin Portal & E2E Verification
 * Weekly Wellbeing Report (PDF + CSV), consent-aware.
-* admin-web: ADMIN login and ONLY system-wide aggregate totals (total users by
+* `web/` Admin Portal: ADMIN login and ONLY system-wide aggregate totals (total users by
   role, AI calls today), system logs, and the `ai_service_enabled` toggle.
   Admins NEVER see per-child rows, even anonymized, or child usage content.
 * End-to-end tests: consent revoke/grant, offline blocking, bedtime,

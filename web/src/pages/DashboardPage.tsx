@@ -1,0 +1,193 @@
+import { Battery, Clock3, ExternalLink, MapPin, ShieldAlert } from 'lucide-react'
+import type { LiveLocation, UsageSummary } from '../api/client'
+
+export type LoadState = 'idle' | 'loading' | 'ready' | 'paused' | 'error'
+
+interface DashboardPageProps {
+  childName: string
+  usage: UsageSummary | null
+  usageState: LoadState
+  usageError: string | null
+  location: LiveLocation | null
+  locationState: LoadState
+  locationError: string | null
+}
+
+function formatMinutes(minutes: number): string {
+  const hours = Math.floor(minutes / 60)
+  const remainder = minutes % 60
+  if (hours === 0) return `${remainder} min`
+  if (remainder === 0) return `${hours} hr`
+  return `${hours} hr ${remainder} min`
+}
+
+function formatTimestamp(timestamp: string | null): string {
+  if (!timestamp) return 'Not available'
+  const date = new Date(timestamp)
+  return Number.isNaN(date.getTime())
+    ? 'Not available'
+    : new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date)
+}
+
+function AccessPaused() {
+  return (
+    <div className="consent-notice">
+      <ShieldAlert size={19} />
+      <div>
+        <strong>Access Paused by Child Consent</strong>
+        <span>Your child has paused sharing. No details are shown.</span>
+      </div>
+    </div>
+  )
+}
+
+function LoadingCard() {
+  return <div className="loading-skeleton" aria-label="Loading data" />
+}
+
+export function DashboardPage({
+  childName,
+  usage,
+  usageState,
+  usageError,
+  location,
+  locationState,
+  locationError,
+}: DashboardPageProps) {
+  const usageEntries = [...(usage?.entries ?? [])]
+    .sort((left, right) => right.duration_mins - left.duration_mins)
+  const maxDuration = Math.max(1, ...usageEntries.map((entry) => entry.duration_mins))
+  const primaryLocation = location?.devices.find(
+    (device) => device.latest_lat !== null && device.latest_lng !== null,
+  )
+  const openStreetMapUrl = primaryLocation
+    ? `https://www.openstreetmap.org/?mlat=${primaryLocation.latest_lat}&mlon=${primaryLocation.latest_lng}#map=15/${primaryLocation.latest_lat}/${primaryLocation.latest_lng}`
+    : null
+
+  return (
+    <div className="page-stack">
+      <section className="welcome-strip">
+        <div>
+          <span className="eyebrow">Family wellbeing</span>
+          <h1>Good to see you, {childName}.</h1>
+          <p>Here&apos;s a gentle snapshot of what your child has chosen to share.</p>
+        </div>
+        <div className="privacy-chip">
+          <span className="privacy-dot" />
+          Consent-aware by design
+        </div>
+      </section>
+
+      <div className="dashboard-grid">
+        <section className="panel usage-panel">
+          <div className="panel-heading">
+            <div className="panel-icon teal-icon"><Clock3 size={19} /></div>
+            <div>
+              <h2>Screen time</h2>
+              <p>Today&apos;s shared app activity</p>
+            </div>
+          </div>
+
+          {usageState === 'loading' && <LoadingCard />}
+          {usageState === 'paused' && <AccessPaused />}
+          {usageState === 'error' && <div className="inline-error">{usageError}</div>}
+          {usageState === 'ready' && usage && (
+            <>
+              <div className="usage-total">
+                <strong>{formatMinutes(usage.total_mins)}</strong>
+                <span>total shared today</span>
+              </div>
+              {usageEntries.length === 0 ? (
+                <div className="empty-inline">No app activity has been shared today.</div>
+              ) : (
+                <div className="usage-list">
+                  {usageEntries.slice(0, 6).map((entry) => (
+                    <div className="usage-row" key={entry.id}>
+                      <div className="usage-row-top">
+                        <span className="usage-app-name">{entry.app_name}</span>
+                        <span>{formatMinutes(entry.duration_mins)}</span>
+                      </div>
+                      <div className="usage-track">
+                        <span
+                          className="usage-fill"
+                          style={{
+                            width: `${Math.max(4, (entry.duration_mins / maxDuration) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+          {usageState === 'idle' && <div className="empty-inline">Select a child to view shared screen time.</div>}
+        </section>
+
+        <section className="panel location-panel">
+          <div className="panel-heading">
+            <div className="panel-icon amber-icon"><MapPin size={19} /></div>
+            <div>
+              <h2>Live location &amp; battery</h2>
+              <p>Only available while location sharing is on</p>
+            </div>
+          </div>
+
+          {locationState === 'loading' && <LoadingCard />}
+          {locationState === 'paused' && <AccessPaused />}
+          {locationState === 'error' && <div className="inline-error">{locationError}</div>}
+          {locationState === 'ready' && location && (
+            primaryLocation ? (
+              <div className="location-details">
+                <div className="coordinate-box">
+                  <span className="detail-label">Latest coordinates</span>
+                  <strong>
+                    {primaryLocation.latest_lat?.toFixed(5)}, {primaryLocation.latest_lng?.toFixed(5)}
+                  </strong>
+                  <span className="detail-muted">{primaryLocation.device_name}</span>
+                </div>
+                <div className="location-meta">
+                  <div className="meta-item">
+                    <Battery size={17} />
+                    <span>{primaryLocation.battery_level ?? '—'}% battery</span>
+                  </div>
+                  <div className="meta-item">
+                    <Clock3 size={17} />
+                    <span>Updated {formatTimestamp(primaryLocation.last_seen_at)}</span>
+                  </div>
+                </div>
+                {openStreetMapUrl && (
+                  <a
+                    className="map-link"
+                    href={openStreetMapUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open in OpenStreetMap <ExternalLink size={15} />
+                  </a>
+                )}
+              </div>
+            ) : (
+              <div className="empty-location">
+                <MapPin size={23} />
+                <span>No shared location is available right now.</span>
+              </div>
+            )
+          )}
+          {locationState === 'idle' && <div className="empty-inline">Select a child to view shared location.</div>}
+        </section>
+      </div>
+
+      <section className="agreement-banner">
+        <div className="agreement-mark"><ShieldAlert size={20} /></div>
+        <div>
+          <strong>Family agreement, built on trust</strong>
+          <p>Rules are parent-set. Usage and location sharing can be paused by your child at any time.</p>
+        </div>
+      </section>
+    </div>
+  )
+}

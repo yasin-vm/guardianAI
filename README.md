@@ -18,6 +18,7 @@ Child-Controlled Consent + Privacy-Bounded AI. Full plan: `docs/PLAN.md`.
 * Python 3.11+
 * Docker Desktop (for PostgreSQL 16)
 * Android Studio (from Milestone 3 onward)
+* Node.js and npm (for the Parent Web Portal)
 
 ## Run the backend (Milestone 1)
 
@@ -57,6 +58,20 @@ pytest
 Tests use in-memory SQLite, so Docker is not required. They also verify that
 the Alembic migration applies, matches the models exactly (no drift), and
 downgrades cleanly.
+
+## Run the Parent Web Portal
+
+```bash
+cd web
+npm install
+cp .env.example .env                 # Windows: copy .env.example .env
+npm run dev
+```
+
+The portal uses `VITE_API_BASE_URL` to connect to the FastAPI backend (default
+`http://localhost:8000`). Parent, Child, and Admin accounts are routed to their
+role-specific web experience; the Admin system-totals portal is planned for
+Milestone 10.
 
 ## Changing the database later
 

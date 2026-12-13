@@ -22,7 +22,7 @@ mobile/**/local.properties
 
 # Node
 node_modules/
-admin-web/dist/
+web/dist/
 
 # IDE / OS
 .idea/
