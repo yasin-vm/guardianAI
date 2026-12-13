@@ -48,6 +48,8 @@ ROUTE_ALLOWLIST = {
     ("GET", "/policies/{child_user_id}"): "Returns parent-managed family rules, not consented telemetry.",
     ("PUT", "/policies/{child_user_id}"): "Writes parent-managed family rules, not consented telemetry.",
     ("DELETE", "/policies/{child_user_id}/{package_name}"): "Deletes parent-managed family rules.",
+    ("PUT", "/policies/my/installed-apps"): "Syncs the child's launchable app catalog without usage details.",
+    ("GET", "/policies/{child_user_id}/apps"): "Returns family-scoped app rules and catalog, not usage telemetry.",
     ("POST", "/alerts/watchdog"): "Reports a child Safety Net event regardless of sharing consent.",
     ("GET", "/alerts"): "Returns Safety Net alerts to an authenticated family parent.",
     ("POST", "/alerts/{alert_id}/read"): "Acknowledges a Safety Net alert in the caller's family.",

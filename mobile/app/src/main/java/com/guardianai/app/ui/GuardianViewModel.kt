@@ -28,12 +28,15 @@ import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.ConsentUpdateRequest
 import com.guardianai.app.data.FamilyDetailsDto
 import com.guardianai.app.data.FamilyMemberDto
+import com.guardianai.app.data.InstalledAppCatalog
+import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.LocalUsageEvent
 import com.guardianai.app.data.LocationUpdateRequest
 import com.guardianai.app.data.LiveLocationDto
 import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairingCodeDto
+import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
@@ -80,6 +83,7 @@ data class GuardianUiState(
     val childUsage: UsageSummaryDto? = null,
     val childLocation: LiveLocationDto? = null,
     val policies: List<AppPolicyDto> = emptyList(),
+    val childApps: List<ParentInstalledAppDto> = emptyList(),
     val alerts: List<AlertDto> = emptyList(),
     val watchdogMessage: String? = null,
     val usagePausedByConsent: Boolean = false,
@@ -222,13 +226,46 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             ),
         )
         val policies = container.api.getChildPolicies(childUserId)
-        _state.update { it.copy(policies = policies, message = "Family rule saved.") }
+        val childApps = container.api.getChildApps(childUserId)
+        _state.update {
+            it.copy(
+                policies = policies,
+                childApps = childApps,
+                message = "Family rule saved.",
+            )
+        }
     }
 
     fun removePolicy(childUserId: Int, packageName: String) = runAction {
         container.api.deletePolicy(childUserId, packageName)
         val policies = container.api.getChildPolicies(childUserId)
-        _state.update { it.copy(policies = policies, message = "Family rule removed.") }
+        val childApps = container.api.getChildApps(childUserId)
+        _state.update {
+            it.copy(
+                policies = policies,
+                childApps = childApps,
+                message = "Family rule removed.",
+            )
+        }
+    }
+
+    fun refreshSelectedChildApps() = runAction {
+        val child = _state.value.selectedChild
+        if (child == null) {
+            _state.update {
+                it.copy(childApps = emptyList(), message = "Select a child to refresh apps.")
+            }
+            return@runAction
+        }
+        val childApps = container.api.getChildApps(child.id)
+        val policies = container.api.getChildPolicies(child.id)
+        _state.update {
+            it.copy(
+                childApps = childApps,
+                policies = policies,
+                message = "Installed apps refreshed.",
+            )
+        }
     }
 
     fun refreshAlerts() = runAction {
@@ -471,6 +508,13 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private fun activateChildTelemetry(session: UserSession) {
         if (session.role != UserRole.CHILD || session.deviceId == null) return
         TelemetryWork.schedule(getApplication())
+        runAction {
+            container.api.syncInstalledApps(
+                InstalledAppsSyncRequest(
+                    apps = InstalledAppCatalog.collect(getApplication()),
+                ),
+            )
+        }
         if (UsageAccess.isGranted(getApplication())) {
             ContextCompat.startForegroundService(
                 getApplication(),
@@ -548,6 +592,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun loadParentChildData(child: FamilyMemberDto) {
         val policies = container.api.getChildPolicies(child.id)
+        val childApps = container.api.getChildApps(child.id)
         var usage: UsageSummaryDto? = null
         var location: LiveLocationDto? = null
         var usageError: Throwable? = null
@@ -578,6 +623,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childUsage = usage,
                 childLocation = location,
                 policies = policies,
+                childApps = childApps,
                 usagePausedByConsent = usage == null && usageError == null,
                 locationPausedByConsent = location == null && locationError == null,
                 message = null,

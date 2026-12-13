@@ -27,6 +27,7 @@ EXPECTED_TABLES = {
     "consent_history",
     "usage_logs",
     "app_restriction_policies",
+    "child_installed_apps",
     "flagged_content_logs",
     "ai_insights",
     "safe_zones",
@@ -46,7 +47,7 @@ def _alembic_config(db_url: str) -> Config:
     return cfg
 
 
-def test_models_define_all_15_tables():
+def test_models_define_all_expected_tables():
     assert set(SQLModel.metadata.tables) == EXPECTED_TABLES
 
 

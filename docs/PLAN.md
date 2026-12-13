@@ -39,19 +39,22 @@ Mobile (single Android app, Parent Mode + Child Mode)
   DevicePolicyManager (Device Admin), VpnService (local DNS filter),
   NotificationListenerService (optional, consented)
 * Android Studio + Gradle (Kotlin DSL)
+* Maps: OpenStreetMap via `osmdroid` (Apache-2.0); no paid map SDK or billing
+  card is required.
 
 Backend
 * Python 3.11+, FastAPI, Uvicorn, Pydantic v2
 * SQLModel (built on SQLAlchemy) + Alembic
 * PyJWT (access + refresh tokens), pwdlib[argon2] for password hashing
   (Passlib is unmaintained), rate limiting
-* pandas, scikit-learn
-* google-genai SDK (Gemini Flash, key via GEMINI_API_KEY)
+* Transparent statistical analytics with `pandas`; `google-genai` SDK
+  (Gemini Flash, key via GEMINI_API_KEY)
 * reportlab (PDF) + csv, pytest + httpx
 
 Infrastructure
-* PostgreSQL 16 via Docker Compose (SQLite allowed for fast tests)
-* Firebase Cloud Messaging (push), TLS in production, secrets via env only
+* Local PostgreSQL 16/18; SQLite for fast tests.
+* Firebase Cloud Messaging Spark free plan, sent from FastAPI via
+  `firebase-admin` (no Cloud Functions); TLS in production, secrets via env only.
 
 Admin Web
 * React + Vite + Tailwind CSS
@@ -143,6 +146,9 @@ Admin Web
 
 ## 6. Implementation Plan
 
+Milestone execution order for the February deadline:
+**M4 -> M5 -> M7 -> M8 -> M9 -> M10 -> M6 LAST**
+
 ### Phase 1: MVP Core
 
 Milestone 1: Infrastructure & Database Foundation   [DONE]
@@ -178,18 +184,19 @@ Milestone 4: App Blocking & Permission Watchdog   [IMPLEMENTED; PHONE TEST PENDI
   fallback evaluate cached rules offline and show a full-screen restriction.
 * Watchdog reports disabled Usage Access / Accessibility and clock or time
   zone changes, warns the Child, and sends a non-invasive Parent alert.
+* Child device syncs its launchable installed app catalog (app name, package
+  name, and category only; never usage duration) so Parent Rules can show a
+  searchable, filterable list of installed apps with one-tap block or daily
+  time-limit editing.
 
-### Phase 2: Control Features
+### Phase 2: Smart Exceptions
 
 Milestone 5: Schedules & Request Flow
 * Bedtime and school-hours schedules (essential apps stay allowed).
 * Child requests (more time, unblock, install); Parent approves in one tap;
   FCM push both ways; approvals apply immediately.
-
-Milestone 6: Uninstall Protection & Web Filter
-* Device Admin: uninstall requires Parent PIN; deactivation alerts Parent.
-* VpnService local DNS filter (adult, gambling, malware), SafeSearch,
-  custom lists. Runs on-device; browsing history is never uploaded.
+* Time-boxed Smart Exceptions (for example, +15 minutes for homework)
+  automatically re-lock when the approved exception expires.
 
 ### Phase 3: Intelligence
 
@@ -200,36 +207,54 @@ Milestone 7: AI Analytics, Content Classifier & Gemini Assistant
 * Habit Engine: late-night ratio, gaming spikes, category breakdown,
   app-hopping (rapid app-switching bursts), digital-fatigue indicators,
   risk_score (0-100), next-day prediction, gentle anomaly detection.
+* Digital Biomarkers compare the child's late-night ratio, circadian drift,
+  app-hopping, and digital-fatigue index against the child's own rolling
+  14-day baseline, with an explainable risk breakdown.
 * Consent fallback: when `flagged_searches` or `notifications` consent is
   REVOKED, sensitive content is never analyzed or stored; AI warnings and
   recommendations use only anonymized aggregate habit metrics.
 * Content classifier for risky searches/purchase alerts (only with consent).
-* Gemini: parenting recommendations, /ai/chat Parent Assistant, private
-  Child AI Coach.
+* AI Glassbox screen: "See exact anonymized JSON sent to AI", demonstrating
+  that zero PII leaves the device/system boundary.
+* Actionable Parent AI Assistant suggests one-tap rule or schedule changes;
+  every change ALWAYS requires explicit Parent confirmation.
+* Private Child AI Coach and Study Planner explain the child's own habits and
+  generate personalized study/focus plans; their content is strictly
+  unreadable by parents.
 * Respect ai_service_enabled (clear "AI disabled" response).
 
 ### Phase 4: Safety, Wellbeing & Admin
 
 Milestone 8: Safety Features
-* GPS updates, Live Location, Safe Zones (consent-gated).
-* Restricted / Off-Limits Zones (`zone_type: RESTRICTED`) alert the Parent on
-  entry; `SAFE` zones alert on enter/exit (consent-gated). "I arrived safely"
-  button, low-battery alerts, and 24h location history (consent-gated).
-* Mock-GPS / fake-location and GPS-disabled tamper detection alerts (Safety
-  Net).
-* Emergency SOS + PIN verification with 5-attempt lockout. SOS works even
-  when location sharing is OFF (Safety Net).
+* Core deliverables first: automatic GPS updates; consent-gated Live Location
+  and Safe Zones using OpenStreetMap `osmdroid`, backend Haversine geofencing,
+  and FCM enter/exit alerts; "I arrived safely", low-battery alerts, and
+  consent-gated 24h location history.
+* Safety Net Emergency SOS with PIN verification and 5-attempt lockout; SOS
+  works even when location sharing is OFF.
+* Phase 2 extras, only after core deliverables pass: Restricted / Off-Limits
+  Zones (`zone_type: RESTRICTED`) and Mock-GPS / fake-location detection.
 
 Milestone 9: Wellbeing & Family Features
 * Focus Mode, Reward system, Family Digital Contract, weekly goals,
   child data export/delete.
+* Trust Score / Graduated Autonomy: healthy focus and sleep streaks unlock
+  agreed perks cleanly.
 
 Milestone 10: Reports, Admin Portal & E2E Verification
 * Weekly Wellbeing Report (PDF + CSV), consent-aware.
-* admin-web: ADMIN login, user overview, system logs, ai_service_enabled
-  toggle. Admins never see child usage content.
+* admin-web: ADMIN login and ONLY system-wide aggregate totals (total users by
+  role, AI calls today), system logs, and the `ai_service_enabled` toggle.
+  Admins NEVER see per-child rows, even anonymized, or child usage content.
 * End-to-end tests: consent revoke/grant, offline blocking, bedtime,
   geofence, SOS, anonymizer leak test, security checklist.
+
+### Final Phase: OS-Sensitive Hardening (execute last)
+
+Milestone 6: Uninstall Protection & On-Device Web Filter
+* Device Admin: uninstall requires Parent PIN; deactivation alerts Parent.
+* On-device `VpnService` local DNS filter (adult, gambling, malware),
+  SafeSearch, and custom lists. Browsing history is never uploaded.
 
 ## 7. Definition of Done (every milestone)
 

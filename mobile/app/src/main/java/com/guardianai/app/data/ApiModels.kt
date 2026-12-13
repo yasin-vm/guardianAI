@@ -238,6 +238,32 @@ data class AppPolicyDto(
 )
 
 @Serializable
+data class InstalledAppDto(
+    val package_name: String,
+    val app_name: String,
+    val category: String,
+)
+
+@Serializable
+data class InstalledAppsSyncRequest(
+    val apps: List<InstalledAppDto>,
+)
+
+@Serializable
+data class InstalledAppsSyncResponse(
+    val synced_count: Int,
+)
+
+@Serializable
+data class ParentInstalledAppDto(
+    val package_name: String,
+    val app_name: String,
+    val category: String,
+    val is_blocked: Boolean,
+    val time_limit_mins: Int? = null,
+)
+
+@Serializable
 data class PolicyWriteRequest(
     val package_name: String,
     val app_name: String,

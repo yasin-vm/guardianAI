@@ -13,6 +13,8 @@ import com.guardianai.app.GuardianApplication
 import com.guardianai.app.R
 import com.guardianai.app.data.AccessibilityMonitor
 import com.guardianai.app.data.AppPolicyEnforcement
+import com.guardianai.app.data.InstalledAppCatalog
+import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.TelemetryDatabase
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UsageCollector
@@ -43,10 +45,27 @@ class UsageCollectionService : Service() {
         collectionJob = serviceScope.launch {
             var lastCollectionAt = 0L
             var lastWatchdogReportAt = 0L
+            var lastInstalledAppsSyncAt = 0L
             var blockedPackage: String? = null
             while (isActive) {
                 DeviceWatchdog.inspect(this@UsageCollectionService)
                 val now = System.currentTimeMillis()
+                if (now - lastInstalledAppsSyncAt >= INSTALLED_APPS_SYNC_INTERVAL_MS) {
+                    try {
+                        container.api.syncInstalledApps(
+                            InstalledAppsSyncRequest(
+                                apps = InstalledAppCatalog.collect(this@UsageCollectionService),
+                            ),
+                        )
+                    } catch (error: HttpException) {
+                        Log.w(TAG, "Installed app catalog sync failed with HTTP ${error.code()}.")
+                    } catch (error: IOException) {
+                        Log.w(TAG, "Installed app catalog sync is waiting for network access.")
+                    } catch (_: SerializationException) {
+                        Log.w(TAG, "Installed app catalog sync returned an unexpected response.")
+                    }
+                    lastInstalledAppsSyncAt = now
+                }
                 if (now - lastWatchdogReportAt >= WATCHDOG_REPORT_INTERVAL_MS) {
                     try {
                         DeviceWatchdog.reportPending(this@UsageCollectionService, container.api)
@@ -139,6 +158,7 @@ class UsageCollectionService : Service() {
         const val CHANNEL_ID = "guardian-usage-collection"
         const val NOTIFICATION_ID = 2701
         const val COLLECTION_INTERVAL_MS = 60 * 1000L
+        const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
         const val POLICY_POLL_INTERVAL_MS = 5 * 1000L
         const val WATCHDOG_REPORT_INTERVAL_MS = 60 * 1000L
     }

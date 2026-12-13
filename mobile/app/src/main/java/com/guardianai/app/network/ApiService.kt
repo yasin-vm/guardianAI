@@ -9,6 +9,8 @@ import com.guardianai.app.data.AuthResponse
 import com.guardianai.app.data.ConsentPermissionDto
 import com.guardianai.app.data.ConsentUpdateRequest
 import com.guardianai.app.data.FamilyDetailsDto
+import com.guardianai.app.data.InstalledAppsSyncRequest
+import com.guardianai.app.data.InstalledAppsSyncResponse
 import com.guardianai.app.data.LocationUpdateRequest
 import com.guardianai.app.data.LocationUpdateResponse
 import com.guardianai.app.data.LiveLocationDto
@@ -16,6 +18,7 @@ import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairDeviceResponse
 import com.guardianai.app.data.PairingCodeDto
+import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.TokenStore
@@ -83,6 +86,16 @@ interface ApiService {
 
     @GET("policies/my")
     suspend fun getMyPolicies(): List<AppPolicyDto>
+
+    @PUT("policies/my/installed-apps")
+    suspend fun syncInstalledApps(
+        @Body request: InstalledAppsSyncRequest,
+    ): InstalledAppsSyncResponse
+
+    @GET("policies/{childUserId}/apps")
+    suspend fun getChildApps(
+        @Path("childUserId") childUserId: Int,
+    ): List<ParentInstalledAppDto>
 
     @GET("policies/{childUserId}")
     suspend fun getChildPolicies(@Path("childUserId") childUserId: Int): List<AppPolicyDto>

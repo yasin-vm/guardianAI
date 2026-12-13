@@ -1,5 +1,7 @@
 package com.guardianai.app.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,30 +11,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,9 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.FamilyMemberDto
+import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
@@ -121,167 +133,340 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     }
 }
 
-private data class QuickRule(val label: String, val packageName: String)
-
-private val quickRules = listOf(
-    QuickRule("YouTube", "com.google.android.youtube"),
-    QuickRule("Instagram", "com.instagram.android"),
-    QuickRule("Games", "com.supercell.clashofclans"),
-)
+private enum class RuleEditorChoice {
+    ALLOWED,
+    DAILY_LIMIT,
+    BLOCKED,
+}
 
 @Composable
 private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD }
-    var appName by rememberSaveable { mutableStateOf("") }
-    var packageName by rememberSaveable { mutableStateOf("") }
+    val selectedChild = state.selectedChild
+    var searchText by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable { mutableStateOf("All") }
+    var editorApp by remember { mutableStateOf<ParentInstalledAppDto?>(null) }
+    var editorChoice by rememberSaveable { mutableStateOf(RuleEditorChoice.ALLOWED) }
     var timeLimitText by rememberSaveable { mutableStateOf("") }
-    var blocked by rememberSaveable { mutableStateOf(false) }
-    val timeLimit = timeLimitText.takeIf(String::isNotBlank)?.toIntOrNull()
+    var showManualEntry by rememberSaveable { mutableStateOf(false) }
+    var manualAppName by rememberSaveable { mutableStateOf("") }
+    var manualPackageName by rememberSaveable { mutableStateOf("") }
+    val filteredApps = state.childApps.filter { app ->
+        val matchesSearch = searchText.isBlank() ||
+            app.app_name.contains(searchText, ignoreCase = true) ||
+            app.category.contains(searchText, ignoreCase = true)
+        val matchesFilter = when (selectedFilter) {
+            "With rules" -> app.is_blocked || app.time_limit_mins != null
+            "Games" -> app.category == "game"
+            "Social" -> app.category == "social"
+            "Entertainment" -> app.category == "entertainment"
+            else -> true
+        }
+        matchesSearch && matchesFilter
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("Family app rules", style = MaterialTheme.typography.headlineSmall)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("App rules", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "Set clear limits for ${selectedChild?.name ?: "your child"}’s apps.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = viewModel::refreshSelectedChildApps,
+                    enabled = selectedChild != null && !state.busy,
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh installed apps")
+                }
+            }
         }
         item {
             ChildSelector(
                 children = children,
-                selectedChild = state.selectedChild,
+                selectedChild = selectedChild,
                 onSelect = viewModel::selectChild,
             )
         }
         item {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("Add or update a rule", style = MaterialTheme.typography.titleLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        quickRules.forEach { quickRule ->
-                            FilterChip(
-                                selected = packageName == quickRule.packageName,
-                                onClick = {
-                                    appName = quickRule.label
-                                    packageName = quickRule.packageName
-                                },
-                                label = { Text(quickRule.label) },
-                            )
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { searchText = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Search apps or categories") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchText.isNotEmpty()) {
+                        IconButton(onClick = { searchText = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
                         }
                     }
-                    OutlinedTextField(
-                        value = appName,
-                        onValueChange = { appName = it },
-                        label = { Text("App name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                },
+            )
+        }
+        item {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("All", "With rules", "Games", "Social", "Entertainment").forEach { filter ->
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { selectedFilter = filter },
+                        label = { Text(filter) },
                     )
-                    OutlinedTextField(
-                        value = packageName,
-                        onValueChange = { packageName = it },
-                        label = { Text("Android package name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = timeLimitText,
-                        onValueChange = { value ->
-                            timeLimitText = value.filter(Char::isDigit)
-                        },
-                        label = { Text("Daily time limit in minutes (optional)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Block app completely", modifier = Modifier.weight(1f))
-                        Switch(checked = blocked, onCheckedChange = { blocked = it })
-                    }
-                    Button(
-                        onClick = {
-                            state.selectedChild?.let { child ->
-                                viewModel.savePolicy(
-                                    childUserId = child.id,
-                                    packageName = packageName.trim(),
-                                    appName = appName.trim(),
-                                    timeLimitMins = timeLimit,
-                                    isBlocked = blocked,
-                                )
-                            }
-                        },
-                        enabled = state.selectedChild != null &&
-                            packageName.isNotBlank() &&
-                            appName.isNotBlank() &&
-                            (timeLimitText.isBlank() || timeLimit != null) &&
-                            (blocked || timeLimit != null),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Save rule")
-                    }
                 }
             }
         }
-        if (state.selectedChild == null) {
+
+        if (selectedChild == null) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Pair a child device to create app rules.",
+                        "Pair a child device to manage installed apps.",
                         modifier = Modifier.padding(18.dp),
                     )
                 }
             }
-        } else if (state.policies.isEmpty()) {
+        } else if (state.childApps.isEmpty()) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "No rules are set for ${state.selectedChild.name}.",
+                    Column(
                         modifier = Modifier.padding(18.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("No installed apps synced yet.")
+                        Text(
+                            "Refresh after the child’s device has connected to GuardianAI.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         } else {
             item {
-                Text("Current rules", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "${filteredApps.size} apps",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            items(state.policies, key = { it.id }) { policy ->
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+            items(filteredApps, key = ParentInstalledAppDto::package_name) { app ->
+                GuardianCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            editorChoice = when {
+                                app.is_blocked -> RuleEditorChoice.BLOCKED
+                                app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
+                                else -> RuleEditorChoice.ALLOWED
+                            }
+                            timeLimitText = app.time_limit_mins?.toString().orEmpty()
+                            editorApp = app
+                        },
+                    tonal = false,
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(policy.app_name, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                if (policy.is_blocked) "Fully blocked"
-                                else policy.time_limit_mins?.let { "$it minutes per day" }
-                                    ?: "No limit",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Text(app.app_name, style = MaterialTheme.typography.titleMedium)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ) {
+                                Text(
+                                    app.category.replaceFirstChar(Char::uppercase),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
-                        OutlinedButton(
-                            onClick = {
-                                state.selectedChild?.let { child ->
-                                    viewModel.removePolicy(child.id, policy.package_name)
-                                }
+                        StatusPill(
+                            label = when {
+                                app.is_blocked -> "Blocked"
+                                app.time_limit_mins != null -> "${app.time_limit_mins} min/day"
+                                else -> "Allowed"
                             },
-                        ) {
-                            Text("Remove")
-                        }
+                            active = app.is_blocked || app.time_limit_mins != null,
+                        )
                     }
                 }
             }
+            if (filteredApps.isEmpty()) {
+                item {
+                    Text(
+                        "No apps match this search or filter.",
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
+        item {
+            TextButton(
+                onClick = { showManualEntry = true },
+                enabled = selectedChild != null,
+            ) {
+                Text("App not listed? Add package manually")
+            }
+        }
+    }
+
+    editorApp?.let { app ->
+        val parsedTimeLimit = timeLimitText.toIntOrNull()
+        AlertDialog(
+            onDismissRequest = { editorApp = null },
+            title = { Text("Rule for ${app.app_name}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RuleEditorChoice.entries.forEach { choice ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { editorChoice = choice },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = editorChoice == choice,
+                                onClick = { editorChoice = choice },
+                            )
+                            Text(
+                                when (choice) {
+                                    RuleEditorChoice.ALLOWED -> "Allowed (no limit)"
+                                    RuleEditorChoice.DAILY_LIMIT -> "Daily time limit"
+                                    RuleEditorChoice.BLOCKED -> "Block app completely"
+                                },
+                            )
+                        }
+                    }
+                    if (editorChoice == RuleEditorChoice.DAILY_LIMIT) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(15, 30, 60, 120).forEach { minutes ->
+                                FilterChip(
+                                    selected = timeLimitText == minutes.toString(),
+                                    onClick = { timeLimitText = minutes.toString() },
+                                    label = { Text("${minutes}m") },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = timeLimitText,
+                            onValueChange = { timeLimitText = it.filter(Char::isDigit).take(10) },
+                            label = { Text("Custom minutes per day") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        selectedChild?.let { child ->
+                            viewModel.savePolicy(
+                                childUserId = child.id,
+                                packageName = app.package_name,
+                                appName = app.app_name,
+                                timeLimitMins = if (
+                                    editorChoice == RuleEditorChoice.DAILY_LIMIT
+                                ) {
+                                    parsedTimeLimit
+                                } else {
+                                    null
+                                },
+                                isBlocked = editorChoice == RuleEditorChoice.BLOCKED,
+                            )
+                        }
+                        editorApp = null
+                    },
+                    enabled = selectedChild != null &&
+                        (editorChoice != RuleEditorChoice.DAILY_LIMIT || parsedTimeLimit != null),
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editorApp = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showManualEntry) {
+        AlertDialog(
+            onDismissRequest = { showManualEntry = false },
+            title = { Text("Add an app manually") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Use this only if the installed app is missing from the list.")
+                    OutlinedTextField(
+                        value = manualAppName,
+                        onValueChange = { manualAppName = it },
+                        label = { Text("App name") },
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = manualPackageName,
+                        onValueChange = { manualPackageName = it },
+                        label = { Text("Android package name") },
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val name = manualAppName.trim()
+                        val packageName = manualPackageName.trim()
+                        if (name.isNotEmpty() && packageName.isNotEmpty()) {
+                            editorChoice = RuleEditorChoice.ALLOWED
+                            timeLimitText = ""
+                            editorApp = ParentInstalledAppDto(
+                                package_name = packageName,
+                                app_name = name,
+                                category = "other",
+                                is_blocked = false,
+                            )
+                            showManualEntry = false
+                            manualAppName = ""
+                            manualPackageName = ""
+                        }
+                    },
+                    enabled = manualAppName.isNotBlank() && manualPackageName.isNotBlank(),
+                ) {
+                    Text("Choose rule")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManualEntry = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

@@ -174,6 +174,189 @@ def test_child_policy_sync_and_watchdog_work_when_consent_is_revoked(client):
     assert watchdog.json()["is_read"] is False
 
 
+def test_child_installed_apps_sync_replaces_catalog_without_usage_fields(client):
+    family = _create_family(client, "appcatalog")
+    path = "/policies/my/installed-apps"
+    payload = {
+        "apps": [
+            {
+                "package_name": "com.example.video",
+                "app_name": "Video",
+                "category": "entertainment",
+            },
+            {
+                "package_name": "com.example.game",
+                "app_name": "Game",
+                "category": "game",
+            },
+        ]
+    }
+
+    synced = client.put(path, json=payload, headers=family["child_headers"])
+    assert synced.status_code == 200
+    assert synced.json() == {"synced_count": 2}
+    replaced = client.put(
+        path,
+        json={
+            "apps": [
+                {
+                    "package_name": "com.example.game",
+                    "app_name": "Updated game",
+                    "category": "game",
+                }
+            ]
+        },
+        headers=family["child_headers"],
+    )
+    assert replaced.status_code == 200
+    assert replaced.json() == {"synced_count": 1}
+
+    child_id = family["child"]["user"]["id"]
+    listed = client.get(
+        f"/policies/{child_id}/apps",
+        headers=family["parent_headers"],
+    )
+    assert listed.status_code == 200
+    assert listed.json() == [
+        {
+            "package_name": "com.example.game",
+            "app_name": "Updated game",
+            "category": "game",
+            "is_blocked": False,
+            "time_limit_mins": None,
+        }
+    ]
+    assert "duration_mins" not in listed.text
+    assert client.put(
+        path,
+        json={"apps": [{**payload["apps"][0], "duration_mins": 60}]},
+        headers=family["child_headers"],
+    ).status_code == 422
+
+
+def test_parent_lists_installed_apps_with_rules_when_usage_consent_is_revoked(client):
+    family = _create_family(client, "appconsentrevoked")
+    child_id = family["child"]["user"]["id"]
+    synced = client.put(
+        "/policies/my/installed-apps",
+        json={
+            "apps": [
+                {
+                    "package_name": "com.example.allowed",
+                    "app_name": "Alpha",
+                    "category": "productivity",
+                },
+                {
+                    "package_name": "com.example.blocked",
+                    "app_name": "Zulu",
+                    "category": "social",
+                },
+                {
+                    "package_name": "com.example.limited",
+                    "app_name": "Bravo",
+                    "category": "game",
+                },
+                {
+                    "package_name": "com.example.blocked-first",
+                    "app_name": "beta Blocked",
+                    "category": "social",
+                },
+                {
+                    "package_name": "com.example.limited-next",
+                    "app_name": "charlie",
+                    "category": "game",
+                },
+                {
+                    "package_name": "com.example.allowed-first",
+                    "app_name": "Delta",
+                    "category": "productivity",
+                },
+            ]
+        },
+        headers=family["child_headers"],
+    )
+    assert synced.status_code == 200
+    assert client.put(
+        f"/policies/{child_id}",
+        json=_policy_payload("com.example.limited", app_name="Bravo"),
+        headers=family["parent_headers"],
+    ).status_code == 200
+    assert client.put(
+        f"/policies/{child_id}",
+        json=_policy_payload(
+            "com.example.blocked",
+            app_name="Zulu",
+            time_limit_mins=None,
+            is_blocked=True,
+        ),
+        headers=family["parent_headers"],
+    ).status_code == 200
+    assert client.put(
+        f"/policies/{child_id}",
+        json=_policy_payload(
+            "com.example.blocked-first",
+            app_name="beta Blocked",
+            time_limit_mins=None,
+            is_blocked=True,
+        ),
+        headers=family["parent_headers"],
+    ).status_code == 200
+    assert client.put(
+        f"/policies/{child_id}",
+        json=_policy_payload(
+            "com.example.limited-next",
+            app_name="charlie",
+        ),
+        headers=family["parent_headers"],
+    ).status_code == 200
+    assert client.get(
+        "/consent",
+        headers=family["child_headers"],
+    ).json()[0]["status"] == "REVOKED"
+
+    response = client.get(
+        f"/policies/{child_id}/apps",
+        headers=family["parent_headers"],
+    )
+    assert response.status_code == 200
+    assert [app["app_name"] for app in response.json()] == [
+        "beta Blocked",
+        "Zulu",
+        "Bravo",
+        "charlie",
+        "Alpha",
+        "Delta",
+    ]
+    assert response.json()[0]["is_blocked"] is True
+    assert response.json()[1]["is_blocked"] is True
+    assert response.json()[2]["time_limit_mins"] == 45
+    assert response.json()[3]["time_limit_mins"] == 45
+    assert response.json()[4]["time_limit_mins"] is None
+    assert response.json()[5]["time_limit_mins"] is None
+    assert all("duration_mins" not in app for app in response.json())
+
+
+def test_installed_apps_routes_enforce_roles_and_family_scope(client):
+    family_a = _create_family(client, "appscopea")
+    family_b = _create_family(client, "appscopeb")
+    child_b_id = family_b["child"]["user"]["id"]
+    sync_path = "/policies/my/installed-apps"
+
+    assert client.put(
+        sync_path,
+        json={"apps": []},
+        headers=family_a["parent_headers"],
+    ).status_code == 403
+    assert client.get(
+        f"/policies/{child_b_id}/apps",
+        headers=family_a["parent_headers"],
+    ).status_code == 404
+    assert client.get(
+        f"/policies/{family_a['child']['user']['id']}/apps",
+        headers=family_a["child_headers"],
+    ).status_code == 403
+
+
 def test_parent_lists_and_acknowledges_family_alerts(client):
     family_a = _create_family(client, "alerta")
     family_b = _create_family(client, "alertb")

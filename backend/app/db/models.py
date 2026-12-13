@@ -218,6 +218,28 @@ class AppRestrictionPolicy(SQLModel, table=True):
 
 
 # --------------------------------------------------------------------------
+# Child installed app catalog
+# --------------------------------------------------------------------------
+
+
+class ChildInstalledApp(SQLModel, table=True):
+    __tablename__ = "child_installed_apps"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "child_user_id", "package_name", name="uq_installed_app_child_package"
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    package_name: str = Field(max_length=255)
+    app_name: str = Field(max_length=200)
+    category: str = Field(max_length=50)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
 # 8. flagged_content_logs
 # --------------------------------------------------------------------------
 

@@ -6,6 +6,8 @@ import androidx.work.WorkerParameters
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.CachedPolicyEntity
+import com.guardianai.app.data.InstalledAppCatalog
+import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UsageSyncEntryDto
 import com.guardianai.app.data.UsageSyncRequest
@@ -27,6 +29,11 @@ class TelemetrySyncWorker(
         val dao = container.database.telemetryDao()
 
         return try {
+            container.api.syncInstalledApps(
+                InstalledAppsSyncRequest(
+                    apps = InstalledAppCatalog.collect(applicationContext),
+                ),
+            )
             val policies = container.api.getMyPolicies()
             dao.replacePolicies(
                 session.userId,
