@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">GuardianAI</string>
+    <string name="accessibility_service_description">Enforces visible family app rules on this device.</string>
 </resources>

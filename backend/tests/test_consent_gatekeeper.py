@@ -1,7 +1,7 @@
 import logging
 
 import pytest
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, FastAPI
 from sqlmodel import select
 
 from app.core.security import create_access_token, hash_password
@@ -18,18 +18,57 @@ from app.db.models import (
 )
 from app.main import app
 
-CHILD_DATA_ROUTE_PREFIXES = ("/usage", "/location")
+ROUTE_ALLOWLIST = {
+    ("GET", "/openapi.json"): "Serves the public API schema.",
+    ("HEAD", "/openapi.json"): "Supports metadata checks for the API schema.",
+    ("GET", "/docs"): "Serves interactive API documentation.",
+    ("HEAD", "/docs"): "Supports metadata checks for interactive documentation.",
+    ("GET", "/docs/oauth2-redirect"): "Completes the documentation OAuth flow.",
+    ("HEAD", "/docs/oauth2-redirect"): "Supports metadata checks for OAuth docs.",
+    ("GET", "/redoc"): "Serves ReDoc API documentation.",
+    ("HEAD", "/redoc"): "Supports metadata checks for ReDoc.",
+    ("GET", "/health"): "Reports API process liveness, not child data.",
+    ("GET", "/health/db"): "Reports database readiness, not child data.",
+    ("POST", "/auth/register"): "Creates the authenticated account.",
+    ("POST", "/auth/login"): "Authenticates the caller.",
+    ("POST", "/auth/refresh"): "Rotates the caller's authentication tokens.",
+    ("POST", "/auth/logout"): "Revokes the caller's refresh token.",
+    ("GET", "/auth/me"): "Returns only the caller's own profile.",
+    ("POST", "/family"): "Creates the caller's family.",
+    ("GET", "/family"): "Returns family membership for an authorized member.",
+    ("POST", "/family/pairing-code"): "Creates a pairing code for the caller's family.",
+    ("POST", "/family/pair"): "Pairs the authenticated child device.",
+    ("GET", "/consent"): "Returns the child's own consent or parent-visible consent settings.",
+    ("PUT", "/consent/{permission_type}"): "Lets the child manage their own consent.",
+    ("GET", "/consent/history"): "Returns the authenticated child's consent history.",
+    ("GET", "/consent/audit-log"): "Returns the authenticated child's access audit.",
+    ("POST", "/usage/sync"): "Accepts consent-gated child usage uploads.",
+    ("POST", "/location/update"): "Accepts consent-gated child location uploads.",
+    ("GET", "/policies/my"): "Returns child rules; rules enforcement is consent-independent.",
+    ("GET", "/policies/{child_user_id}"): "Returns parent-managed family rules, not consented telemetry.",
+    ("PUT", "/policies/{child_user_id}"): "Writes parent-managed family rules, not consented telemetry.",
+    ("DELETE", "/policies/{child_user_id}/{package_name}"): "Deletes parent-managed family rules.",
+    ("POST", "/alerts/watchdog"): "Reports a child Safety Net event regardless of sharing consent.",
+    ("GET", "/alerts"): "Returns Safety Net alerts to an authenticated family parent.",
+    ("POST", "/alerts/{alert_id}/read"): "Acknowledges a Safety Net alert in the caller's family.",
+}
 
 
-def _iter_api_routes(routes):
-    """Yield every APIRoute reachable from app.routes.
+def _iter_routes(routes):
+    """Yield API and documentation routes reachable from app.routes.
 
     Newer FastAPI versions mount included routers as wrapper objects rather
     than flattening them into app.routes, so unwrap router containers while
     still scanning the actual route table of the application.
     """
     for route in routes:
-        if isinstance(route, APIRoute):
+        if (
+            getattr(route, "path", None) is not None
+            and (
+                getattr(route, "methods", None)
+                or getattr(route, "endpoint", None) is not None
+            )
+        ):
             yield route
             continue
         nested = getattr(route, "routes", None)
@@ -37,13 +76,37 @@ def _iter_api_routes(routes):
             original_router = getattr(route, "original_router", None)
             nested = getattr(original_router, "routes", None)
         if nested is not None:
-            yield from _iter_api_routes(nested)
+            yield from _iter_routes(nested)
 
 
 def _collect_dependencies(dependant):
     for dep in dependant.dependencies:
         yield dep
         yield from _collect_dependencies(dep)
+
+
+def _assert_route_security(routes, allowlist):
+    discovered = {}
+    for route in _iter_routes(routes):
+        methods = getattr(route, "methods", None) or {"WEBSOCKET"}
+        for method in methods:
+            discovered[(method, route.path)] = route
+
+    missing = set(allowlist) - set(discovered)
+    assert not missing, f"Allowlist entries no longer exist: {sorted(missing)}"
+
+    for route_key, route in discovered.items():
+        if route_key in allowlist:
+            continue
+        dependant = getattr(route, "dependant", None)
+        deps = list(_collect_dependencies(dependant)) if dependant is not None else []
+        has_gatekeeper = any(
+            getattr(dep.call, "_is_consent_gatekeeper", False) for dep in deps
+        )
+        assert has_gatekeeper, (
+            f"Route {route_key[0]} {route_key[1]} is not allowlisted and "
+            "lacks require_consent gatekeeper"
+        )
 
 
 def _setup_family_with_child_data(client, session, *, suffix: str):
@@ -150,29 +213,22 @@ def _assert_no_sensitive_keys(payload):
 
 
 def test_all_child_data_routes_depend_on_consent_gatekeeper():
-    """Structural test: scan app.routes for the exact prefixes '/usage' and
-    '/location' (every route that returns child usage, flagged-content, live
-    location, or location-history data) and fail if any such APIRoute lacks the
-    require_consent ConsentGatekeeper dependency.
-    """
-    scanned_paths: list[str] = []
-    for route in _iter_api_routes(app.routes):
-        if "GET" in route.methods and route.path.startswith(CHILD_DATA_ROUTE_PREFIXES):
-            scanned_paths.append(route.path)
-            deps = list(_collect_dependencies(route.dependant))
-            has_gatekeeper = any(
-                getattr(dep.call, "_is_consent_gatekeeper", False) for dep in deps
-            )
-            assert has_gatekeeper, (
-                f"Route {route.path} returns child data without require_consent gatekeeper"
-            )
+    """Default-deny every route unless explicitly allowlisted or consent-guarded."""
+    assert all(reason for reason in ROUTE_ALLOWLIST.values())
+    _assert_route_security(app.routes, ROUTE_ALLOWLIST)
 
-    assert set(scanned_paths) == {
-        "/usage/{child_user_id}",
-        "/usage/{child_user_id}/flagged",
-        "/location/{child_user_id}/live",
-        "/location/{child_user_id}/history",
-    }
+
+def test_route_scanner_rejects_unprotected_route():
+    throwaway = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    router = APIRouter()
+
+    @router.get("/unprotected")
+    def unprotected():
+        return {"ok": True}
+
+    throwaway.include_router(router)
+    with pytest.raises(AssertionError, match="lacks require_consent"):
+        _assert_route_security(throwaway.routes, {})
 
 
 def test_consent_defaults_to_revoked_and_blocks_all_parent_reads(client, session):

@@ -2,6 +2,7 @@ package com.guardianai.app.data
 
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
+import android.app.usage.UsageEvents
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Process
@@ -32,6 +33,44 @@ object UsageAccess {
 }
 
 object UsageCollector {
+    fun foregroundPackage(context: Context): String? {
+        val manager = context.getSystemService(Context.USAGE_STATS_SERVICE)
+            as UsageStatsManager
+        val now = System.currentTimeMillis()
+        val events = manager.queryEvents(now - FOREGROUND_LOOKBACK_MS, now)
+        val event = UsageEvents.Event()
+        var foregroundPackage: String? = null
+        var lastForegroundAt = 0L
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val isForeground = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            val isBackground = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+            }
+            when {
+                isForeground -> {
+                    foregroundPackage = event.packageName
+                    lastForegroundAt = event.timeStamp
+                }
+                isBackground && event.packageName == foregroundPackage -> {
+                    foregroundPackage = null
+                }
+            }
+        }
+        return foregroundPackage?.takeIf {
+            now - lastForegroundAt <= FOREGROUND_LOOKBACK_MS &&
+                it != context.packageName
+        }
+    }
+
     suspend fun collectToday(context: Context, database: TelemetryDatabase): Int {
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE)
             as UsageStatsManager
@@ -90,6 +129,8 @@ object UsageCollector {
     }
 
     fun recordedAtIso(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
+
+    private const val FOREGROUND_LOOKBACK_MS = 60_000L
 
     private fun Int.toUsageCategory(): String = when (this) {
         ApplicationInfo.CATEGORY_GAME -> "game"

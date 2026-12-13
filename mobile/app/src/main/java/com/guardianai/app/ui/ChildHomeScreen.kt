@@ -29,12 +29,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.guardianai.app.data.ConsentStatus
 import com.guardianai.app.data.ConsentType
+import com.guardianai.app.data.AccessibilityMonitor
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.ui.theme.GuardianCard
@@ -56,6 +59,7 @@ import com.guardianai.app.ui.theme.StatusPill
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 
 private data class ChildDestination(
     val label: String,
@@ -73,6 +77,12 @@ private val childDestinations = listOf(
 @Composable
 fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(viewModel) {
+        while (true) {
+            viewModel.refreshWatchdogStatus()
+            delay(15_000L)
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -116,6 +126,21 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 .fillMaxSize()
                 .padding(contentPadding),
         ) {
+            state.watchdogMessage?.let { message ->
+                GuardianCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            }
             state.message?.let { message ->
                 GuardianCard(
                     modifier = Modifier
@@ -198,6 +223,55 @@ private fun MyUsageScreen(state: GuardianUiState, viewModel: GuardianViewModel) 
                             label = if (sharingEnabled) "Sync enabled" else "Device only",
                             active = sharingEnabled,
                         )
+                    }
+                }
+            }
+        }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Family rules", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Rules are set by your parent and stay active independently of data-sharing consent.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.policies.isEmpty()) {
+                        Text("No app rules are currently active.")
+                    } else {
+                        state.policies.forEach { policy ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(policy.app_name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        when {
+                                            policy.is_blocked -> "Blocked by your parent"
+                                            policy.time_limit_mins != null ->
+                                                "Daily limit: ${policy.time_limit_mins} minutes"
+                                            else -> "No active restriction"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                StatusPill(
+                                    label = if (policy.is_blocked) "Blocked" else "Rule active",
+                                    active = !policy.is_blocked,
+                                )
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::syncPoliciesNow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Sync family rules")
                     }
                 }
             }
@@ -388,6 +462,16 @@ private fun PermissionsOnboardingScreen(
     var usageAccessEnabled by remember {
         mutableStateOf(UsageAccess.isGranted(context))
     }
+    var accessibilityEnabled by remember {
+        mutableStateOf(AccessibilityMonitor.isEnabled(context))
+    }
+    LaunchedEffect(context) {
+        while (true) {
+            usageAccessEnabled = UsageAccess.isGranted(context)
+            accessibilityEnabled = AccessibilityMonitor.isEnabled(context)
+            delay(2_000L)
+        }
+    }
     val usageSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
@@ -433,6 +517,34 @@ private fun PermissionsOnboardingScreen(
                         },
                     ) {
                         Text("Open Usage Access settings")
+                    }
+                }
+            }
+        }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "App rules & Accessibility Service",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    StatusPill(
+                        label = if (accessibilityEnabled) "Enforcement enabled" else "Needs setup",
+                        active = accessibilityEnabled,
+                    )
+                    Text(
+                        "With your permission, GuardianAI checks which app is open to enforce family rules. Rules are stored on this device for offline use.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        },
+                    ) {
+                        Text("Open Accessibility settings")
                     }
                 }
             }

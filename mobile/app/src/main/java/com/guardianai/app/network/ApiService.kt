@@ -3,6 +3,8 @@ package com.guardianai.app.network
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.guardianai.app.BuildConfig
 import com.guardianai.app.data.AuditEntryDto
+import com.guardianai.app.data.AlertDto
+import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.AuthResponse
 import com.guardianai.app.data.ConsentPermissionDto
 import com.guardianai.app.data.ConsentUpdateRequest
@@ -17,9 +19,11 @@ import com.guardianai.app.data.PairingCodeDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.TokenStore
+import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.UsageSummaryDto
 import com.guardianai.app.data.UsageSyncRequest
 import com.guardianai.app.data.UsageSyncResponse
+import com.guardianai.app.data.WatchdogReportRequest
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
 import okhttp3.HttpUrl
@@ -31,6 +35,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Route
 import retrofit2.Retrofit
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -75,6 +80,33 @@ interface ApiService {
 
     @POST("location/update")
     suspend fun updateLocation(@Body request: LocationUpdateRequest): LocationUpdateResponse
+
+    @GET("policies/my")
+    suspend fun getMyPolicies(): List<AppPolicyDto>
+
+    @GET("policies/{childUserId}")
+    suspend fun getChildPolicies(@Path("childUserId") childUserId: Int): List<AppPolicyDto>
+
+    @PUT("policies/{childUserId}")
+    suspend fun upsertPolicy(
+        @Path("childUserId") childUserId: Int,
+        @Body request: PolicyWriteRequest,
+    ): AppPolicyDto
+
+    @DELETE("policies/{childUserId}/{packageName}")
+    suspend fun deletePolicy(
+        @Path("childUserId") childUserId: Int,
+        @Path("packageName") packageName: String,
+    )
+
+    @POST("alerts/watchdog")
+    suspend fun reportWatchdog(@Body request: WatchdogReportRequest): AlertDto
+
+    @GET("alerts")
+    suspend fun getAlerts(): List<AlertDto>
+
+    @POST("alerts/{alertId}/read")
+    suspend fun markAlertRead(@Path("alertId") alertId: Int): AlertDto
 }
 
 class ApiClient(tokenStore: TokenStore) {

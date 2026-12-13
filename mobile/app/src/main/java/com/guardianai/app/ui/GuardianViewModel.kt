@@ -18,7 +18,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import com.guardianai.app.GuardianApplication
+import com.guardianai.app.data.AlertDto
+import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.AuditEntryDto
+import com.guardianai.app.data.CachedPolicyEntity
 import com.guardianai.app.data.ConsentPermissionDto
 import com.guardianai.app.data.ConsentStatus
 import com.guardianai.app.data.ConsentType
@@ -31,12 +34,14 @@ import com.guardianai.app.data.LiveLocationDto
 import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairingCodeDto
+import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UsageSummaryDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
+import com.guardianai.app.sync.DeviceWatchdog
 import com.guardianai.app.sync.TelemetryWork
 import com.guardianai.app.sync.UsageCollectionService
 import kotlinx.serialization.SerializationException
@@ -74,6 +79,9 @@ data class GuardianUiState(
     val selectedChild: FamilyMemberDto? = null,
     val childUsage: UsageSummaryDto? = null,
     val childLocation: LiveLocationDto? = null,
+    val policies: List<AppPolicyDto> = emptyList(),
+    val alerts: List<AlertDto> = emptyList(),
+    val watchdogMessage: String? = null,
     val usagePausedByConsent: Boolean = false,
     val locationPausedByConsent: Boolean = false,
 )
@@ -85,6 +93,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     )
     val state: StateFlow<GuardianUiState> = _state.asStateFlow()
     private var usageObservation: Job? = null
+    private var policyObservation: Job? = null
 
     init {
         _state.value.session?.let { activateSession(it) }
@@ -169,6 +178,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             )
         }
         selected?.let { loadParentChildData(it) }
+        val alerts = container.api.getAlerts()
+        _state.update { it.copy(alerts = alerts) }
     }
 
     fun generatePairingCode() = runAction {
@@ -184,6 +195,56 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     fun syncUsageNow() {
         TelemetryWork.syncNow(getApplication())
         _state.update { it.copy(message = "Usage sync queued; local data is retained.") }
+    }
+
+    fun syncPoliciesNow() = runAction {
+        val policies = container.api.getMyPolicies()
+        saveCachedPolicies(policies)
+        _state.update {
+            it.copy(policies = policies, message = "Family rules are up to date.")
+        }
+    }
+
+    fun savePolicy(
+        childUserId: Int,
+        packageName: String,
+        appName: String,
+        timeLimitMins: Int?,
+        isBlocked: Boolean,
+    ) = runAction {
+        container.api.upsertPolicy(
+            childUserId,
+            PolicyWriteRequest(
+                package_name = packageName,
+                app_name = appName,
+                time_limit_mins = timeLimitMins,
+                is_blocked = isBlocked,
+            ),
+        )
+        val policies = container.api.getChildPolicies(childUserId)
+        _state.update { it.copy(policies = policies, message = "Family rule saved.") }
+    }
+
+    fun removePolicy(childUserId: Int, packageName: String) = runAction {
+        container.api.deletePolicy(childUserId, packageName)
+        val policies = container.api.getChildPolicies(childUserId)
+        _state.update { it.copy(policies = policies, message = "Family rule removed.") }
+    }
+
+    fun refreshAlerts() = runAction {
+        _state.update { it.copy(alerts = container.api.getAlerts()) }
+    }
+
+    fun markAlertRead(alertId: Int) = runAction {
+        val updated = container.api.markAlertRead(alertId)
+        _state.update { state ->
+            state.copy(alerts = state.alerts.map { if (it.id == alertId) updated else it })
+        }
+    }
+
+    fun refreshWatchdogStatus(context: Context = getApplication()) {
+        DeviceWatchdog.inspect(context)
+        _state.update { it.copy(watchdogMessage = DeviceWatchdog.message(context)) }
     }
 
     fun startUsageCollection(context: Context) {
@@ -377,6 +438,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun signOut() {
         usageObservation?.cancel()
+        policyObservation?.cancel()
         container.tokenStore.clearSession()
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync")
@@ -418,10 +480,36 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun observeLocalUsage() {
-        if (usageObservation?.isActive == true) return
-        usageObservation = viewModelScope.launch {
-            container.database.telemetryDao().observeRecentEvents().collect { events ->
-                _state.update { it.copy(localUsage = events) }
+        if (usageObservation?.isActive != true) {
+            usageObservation = viewModelScope.launch {
+                container.database.telemetryDao().observeRecentEvents().collect { events ->
+                    _state.update { it.copy(localUsage = events) }
+                }
+            }
+        }
+        if (policyObservation?.isActive != true) {
+            policyObservation = viewModelScope.launch {
+                val childUserId = _state.value.session?.userId ?: return@launch
+                container.database.telemetryDao()
+                    .observePolicies(childUserId)
+                    .collect { cached ->
+                    _state.update {
+                        it.copy(
+                            policies = cached.map {
+                                AppPolicyDto(
+                                    id = 0,
+                                    family_id = _state.value.session?.familyId ?: 0,
+                                    child_user_id = it.childUserId,
+                                    app_name = it.appName,
+                                    package_name = it.packageName,
+                                    time_limit_mins = it.timeLimitMins,
+                                    is_blocked = it.isBlocked,
+                                    updated_at = it.updatedAt,
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -429,16 +517,37 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private suspend fun fetchChildData() {
         val consents = container.api.getConsents()
         val auditEntries = container.api.getAuditLog()
+        val policies = container.api.getMyPolicies()
+        saveCachedPolicies(policies)
         _state.update {
             it.copy(
                 consents = consents,
                 auditEntries = auditEntries,
+                policies = policies,
                 message = null,
             )
         }
     }
 
+    private suspend fun saveCachedPolicies(policies: List<AppPolicyDto>) {
+        val childUserId = _state.value.session?.userId ?: return
+        container.database.telemetryDao().replacePolicies(
+            childUserId,
+            policies.map {
+                CachedPolicyEntity(
+                    childUserId = childUserId,
+                    packageName = it.package_name,
+                    appName = it.app_name,
+                    timeLimitMins = it.time_limit_mins,
+                    isBlocked = it.is_blocked,
+                    updatedAt = it.updated_at,
+                )
+            },
+        )
+    }
+
     private suspend fun loadParentChildData(child: FamilyMemberDto) {
+        val policies = container.api.getChildPolicies(child.id)
         var usage: UsageSummaryDto? = null
         var location: LiveLocationDto? = null
         var usageError: Throwable? = null
@@ -468,6 +577,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 childUsage = usage,
                 childLocation = location,
+                policies = policies,
                 usagePausedByConsent = usage == null && usageError == null,
                 locationPausedByConsent = location == null && locationError == null,
                 message = null,

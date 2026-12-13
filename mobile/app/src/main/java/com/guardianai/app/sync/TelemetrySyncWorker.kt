@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.ConsentType
+import com.guardianai.app.data.CachedPolicyEntity
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UsageSyncEntryDto
 import com.guardianai.app.data.UsageSyncRequest
@@ -24,10 +25,26 @@ class TelemetrySyncWorker(
             return Result.success()
         }
         val dao = container.database.telemetryDao()
-        val pending = dao.pendingEvents(BATCH_LIMIT)
-        if (pending.isEmpty()) return Result.success()
 
         return try {
+            val policies = container.api.getMyPolicies()
+            dao.replacePolicies(
+                session.userId,
+                policies.map {
+                    CachedPolicyEntity(
+                        childUserId = session.userId,
+                        packageName = it.package_name,
+                        appName = it.app_name,
+                        timeLimitMins = it.time_limit_mins,
+                        isBlocked = it.is_blocked,
+                        updatedAt = it.updated_at,
+                    )
+                },
+            )
+            DeviceWatchdog.reportPending(applicationContext, container.api)
+
+            val pending = dao.pendingEvents(BATCH_LIMIT)
+            if (pending.isEmpty()) return Result.success()
             val consents = container.api.getConsents()
             if (!hasGrantedConsent(consents, ConsentType.USAGE_SUMMARY)) {
                 return Result.success()

@@ -113,7 +113,7 @@ Admin Web
 9.  ai_insights: id, child_user_id, risk_score (0-100), predicted_next_day_mins,
     summary_text, recommendation, generated_at
 10. safe_zones: id, family_id, zone_name, latitude, longitude, radius_meters,
-    created_at
+    zone_type (SAFE | RESTRICTED, added in Milestone 8), created_at
 11. emergency_sos: id, child_user_id, device_id, latitude, longitude, status,
     triggered_at
 12. alerts: id, family_id, child_user_id, alert_type, severity, message,
@@ -151,7 +151,7 @@ Milestone 1: Infrastructure & Database Foundation   [DONE]
   OpenAPI docs at /docs.
 * .env.example, requirements.txt, pytest setup.
 
-Milestone 2: Auth, Pairing & Zero-Bypass Consent Gatekeeper
+Milestone 2: Auth, Pairing & Zero-Bypass Consent Gatekeeper   [DONE]
 * JWT register/login (access + refresh) for PARENT, CHILD, ADMIN; login rate limit.
 * Multiple parents and children per family.
 * Parent generates a 6-digit pairing code (expires in 10 min); Child redeems
@@ -162,7 +162,7 @@ Milestone 2: Auth, Pairing & Zero-Bypass Consent Gatekeeper
 * Audit log entry for every Parent access; Child can read it.
 * Full pytest suite: revoked, expired code, wrong family, wrong role.
 
-Milestone 3: Android Core & Continuous Local Telemetry
+Milestone 3: Android Core & Continuous Local Telemetry   [DONE]
 * Login, Role Selection, Pairing UI.
 * Child Mode: UsageStatsManager collector, WorkManager sync, ForegroundService,
   encrypted Room storage (collects even when consent is REVOKED), sync only
@@ -171,15 +171,13 @@ Milestone 3: Android Core & Continuous Local Telemetry
   (with OEM guidance for Xiaomi/Samsung/Oppo).
 * Parent Mode: Wellbeing Dashboard; "Access Paused by Child Consent" on 403.
 
-Milestone 4: App Blocking & Permission Watchdog
-* Policy CRUD + Child sync endpoint.
-* Parent UI for daily limits and blocks (apps, games, payment apps).
-* Child AccessibilityService: detect foreground app, compare to cached
-  policies, show full-screen overlay. Works offline.
-* Watchdog: detect disabled Usage Access / Accessibility / Device Admin
-  (including after force-stop), warn the child, send a non-invasive alert
-  to the Parent.
-* Tamper detection: missing heartbeat, clock/time zone change.
+Milestone 4: App Blocking & Permission Watchdog   [IMPLEMENTED; PHONE TEST PENDING]
+* Policy CRUD + consent-independent Child policy sync endpoint.
+* Parent UI for daily limits and blocks; Child sees active rules transparently.
+* Encrypted Room policy cache; AccessibilityService and UsageStatsManager
+  fallback evaluate cached rules offline and show a full-screen restriction.
+* Watchdog reports disabled Usage Access / Accessibility and clock or time
+  zone changes, warns the Child, and sends a non-invasive Parent alert.
 
 ### Phase 2: Control Features
 
@@ -200,7 +198,11 @@ Milestone 7: AI Analytics, Content Classifier & Gemini Assistant
 * Anonymizer: strips IDs, names, emails; buckets values; no raw timestamps;
   logs every Gemini payload.
 * Habit Engine: late-night ratio, gaming spikes, category breakdown,
+  app-hopping (rapid app-switching bursts), digital-fatigue indicators,
   risk_score (0-100), next-day prediction, gentle anomaly detection.
+* Consent fallback: when `flagged_searches` or `notifications` consent is
+  REVOKED, sensitive content is never analyzed or stored; AI warnings and
+  recommendations use only anonymized aggregate habit metrics.
 * Content classifier for risky searches/purchase alerts (only with consent).
 * Gemini: parenting recommendations, /ai/chat Parent Assistant, private
   Child AI Coach.
@@ -210,8 +212,11 @@ Milestone 7: AI Analytics, Content Classifier & Gemini Assistant
 
 Milestone 8: Safety Features
 * GPS updates, Live Location, Safe Zones (consent-gated).
-* Geofence alerts + FCM on enter/exit, "I arrived safely" button, low-battery
-  alerts, 24h location history (consent-gated).
+* Restricted / Off-Limits Zones (`zone_type: RESTRICTED`) alert the Parent on
+  entry; `SAFE` zones alert on enter/exit (consent-gated). "I arrived safely"
+  button, low-battery alerts, and 24h location history (consent-gated).
+* Mock-GPS / fake-location and GPS-disabled tamper detection alerts (Safety
+  Net).
 * Emergency SOS + PIN verification with 5-attempt lockout. SOS works even
   when location sharing is OFF (Safety Net).
 

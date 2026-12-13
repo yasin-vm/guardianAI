@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -20,20 +22,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.FamilyMemberDto
 import com.guardianai.app.data.UserRole
@@ -47,6 +54,8 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val destinations = listOf(
         "Dashboard" to Icons.Default.Home,
         "Family" to Icons.Default.People,
+        "Rules" to Icons.Default.Tune,
+        "Alerts" to Icons.Default.Notifications,
     )
     Scaffold(
         topBar = {
@@ -104,7 +113,233 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             }
             when (selectedTab) {
                 0 -> ParentDashboard(state, viewModel)
-                else -> ParentFamilyScreen(state, viewModel)
+                1 -> ParentFamilyScreen(state, viewModel)
+                2 -> ParentRulesScreen(state, viewModel)
+                else -> ParentAlertsScreen(state, viewModel)
+            }
+        }
+    }
+}
+
+private data class QuickRule(val label: String, val packageName: String)
+
+private val quickRules = listOf(
+    QuickRule("YouTube", "com.google.android.youtube"),
+    QuickRule("Instagram", "com.instagram.android"),
+    QuickRule("Games", "com.supercell.clashofclans"),
+)
+
+@Composable
+private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+    val children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD }
+    var appName by rememberSaveable { mutableStateOf("") }
+    var packageName by rememberSaveable { mutableStateOf("") }
+    var timeLimitText by rememberSaveable { mutableStateOf("") }
+    var blocked by rememberSaveable { mutableStateOf(false) }
+    val timeLimit = timeLimitText.takeIf(String::isNotBlank)?.toIntOrNull()
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Text("Family app rules", style = MaterialTheme.typography.headlineSmall)
+        }
+        item {
+            ChildSelector(
+                children = children,
+                selectedChild = state.selectedChild,
+                onSelect = viewModel::selectChild,
+            )
+        }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Add or update a rule", style = MaterialTheme.typography.titleLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        quickRules.forEach { quickRule ->
+                            FilterChip(
+                                selected = packageName == quickRule.packageName,
+                                onClick = {
+                                    appName = quickRule.label
+                                    packageName = quickRule.packageName
+                                },
+                                label = { Text(quickRule.label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = appName,
+                        onValueChange = { appName = it },
+                        label = { Text("App name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = packageName,
+                        onValueChange = { packageName = it },
+                        label = { Text("Android package name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = timeLimitText,
+                        onValueChange = { value ->
+                            timeLimitText = value.filter(Char::isDigit)
+                        },
+                        label = { Text("Daily time limit in minutes (optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Block app completely", modifier = Modifier.weight(1f))
+                        Switch(checked = blocked, onCheckedChange = { blocked = it })
+                    }
+                    Button(
+                        onClick = {
+                            state.selectedChild?.let { child ->
+                                viewModel.savePolicy(
+                                    childUserId = child.id,
+                                    packageName = packageName.trim(),
+                                    appName = appName.trim(),
+                                    timeLimitMins = timeLimit,
+                                    isBlocked = blocked,
+                                )
+                            }
+                        },
+                        enabled = state.selectedChild != null &&
+                            packageName.isNotBlank() &&
+                            appName.isNotBlank() &&
+                            (timeLimitText.isBlank() || timeLimit != null) &&
+                            (blocked || timeLimit != null),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Save rule")
+                    }
+                }
+            }
+        }
+        if (state.selectedChild == null) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Pair a child device to create app rules.",
+                        modifier = Modifier.padding(18.dp),
+                    )
+                }
+            }
+        } else if (state.policies.isEmpty()) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "No rules are set for ${state.selectedChild.name}.",
+                        modifier = Modifier.padding(18.dp),
+                    )
+                }
+            }
+        } else {
+            item {
+                Text("Current rules", style = MaterialTheme.typography.titleLarge)
+            }
+            items(state.policies, key = { it.id }) { policy ->
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(policy.app_name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (policy.is_blocked) "Fully blocked"
+                                else policy.time_limit_mins?.let { "$it minutes per day" }
+                                    ?: "No limit",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                state.selectedChild?.let { child ->
+                                    viewModel.removePolicy(child.id, policy.package_name)
+                                }
+                            },
+                        ) {
+                            Text("Remove")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Safety & device alerts", style = MaterialTheme.typography.headlineSmall)
+                OutlinedButton(onClick = viewModel::refreshAlerts) {
+                    Text("Refresh")
+                }
+            }
+        }
+        if (state.alerts.isEmpty()) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "No device alerts have been reported.",
+                        modifier = Modifier.padding(18.dp),
+                    )
+                }
+            }
+        }
+        items(state.alerts, key = { it.id }) { alert ->
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(alert.alert_type.replace('_', ' '), style = MaterialTheme.typography.titleMedium)
+                        StatusPill(label = if (alert.is_read) "Read" else "New", active = alert.is_read)
+                    }
+                    Text(alert.message)
+                    Text(
+                        alert.created_at,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!alert.is_read) {
+                        OutlinedButton(onClick = { viewModel.markAlertRead(alert.id) }) {
+                            Text("Mark read")
+                        }
+                    }
+                }
             }
         }
     }

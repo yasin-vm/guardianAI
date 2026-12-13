@@ -9,7 +9,9 @@ Child-Controlled Consent + Privacy-Bounded AI. Full plan: `docs/PLAN.md`.
 |-----------|--------|
 | 1. Infrastructure & database foundation | Done |
 | 2. Auth, pairing, ConsentGatekeeper (hardened) | Done |
-| 3. Android core & local telemetry | Next |
+| 3. Android core & local telemetry | Done |
+| 4. App blocking & permission watchdog | Implemented; phone test pending |
+| 5. Schedules & request flow | Next |
 
 ## Requirements
 

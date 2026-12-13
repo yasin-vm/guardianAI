@@ -8,7 +8,7 @@ from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.security import validate_security_settings
-from app.routers import auth, consent, family, health, location, usage
+from app.routers import alerts, auth, consent, family, health, location, policies, usage
 
 
 @asynccontextmanager
@@ -45,3 +45,5 @@ app.include_router(family.router)
 app.include_router(consent.router)
 app.include_router(usage.router)
 app.include_router(location.router)
+app.include_router(policies.router)
+app.include_router(alerts.router)

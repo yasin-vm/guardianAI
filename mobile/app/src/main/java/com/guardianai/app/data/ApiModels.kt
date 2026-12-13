@@ -225,6 +225,43 @@ data class LiveLocationDto(
     val devices: List<LocationDeviceDto>,
 )
 
+@Serializable
+data class AppPolicyDto(
+    val id: Int,
+    val family_id: Int,
+    val child_user_id: Int,
+    val app_name: String,
+    val package_name: String,
+    val time_limit_mins: Int? = null,
+    val is_blocked: Boolean,
+    val updated_at: String,
+)
+
+@Serializable
+data class PolicyWriteRequest(
+    val package_name: String,
+    val app_name: String,
+    val time_limit_mins: Int? = null,
+    val is_blocked: Boolean = false,
+)
+
+@Serializable
+data class WatchdogReportRequest(
+    val event_type: String,
+    val details: String = "",
+)
+
+@Serializable
+data class AlertDto(
+    val id: Int,
+    val child_user_id: Int? = null,
+    val alert_type: String,
+    val severity: String,
+    val message: String,
+    val is_read: Boolean,
+    val created_at: String,
+)
+
 fun hasGrantedConsent(
     consents: List<ConsentPermissionDto>,
     permission: ConsentType,
