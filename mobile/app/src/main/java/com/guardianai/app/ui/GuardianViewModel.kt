@@ -104,12 +104,15 @@ data class GuardianUiState(
     val selectedChildInstantLocked: Boolean = false,
     val childApps: List<ParentInstalledAppDto> = emptyList(),
     val alerts: List<AlertDto> = emptyList(),
+    val childRequests: List<com.guardianai.app.data.ChildRequestDto> = emptyList(),
+    val childSchedules: List<com.guardianai.app.data.ScheduleDto> = emptyList(),
     val watchdogMessage: String? = null,
     val usagePausedByConsent: Boolean = false,
     val locationPausedByConsent: Boolean = false,
 )
 
 class GuardianViewModel(application: Application) : AndroidViewModel(application) {
+    private companion object { const val PARENT_DASHBOARD_REFRESH_INTERVAL_MS = 15_000L }
     private val container = (application as GuardianApplication).container
     private val _state = MutableStateFlow(
         GuardianUiState(session = container.tokenStore.currentSession()),
@@ -117,6 +120,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     val state: StateFlow<GuardianUiState> = _state.asStateFlow()
     private var usageObservation: Job? = null
     private var policyObservation: Job? = null
+    private var familyRulesObservation: Job? = null
+    private var parentDashboardRefreshJob: Job? = null
 
     init {
         _state.value.session?.let { activateSession(it) }
@@ -203,12 +208,29 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 family = family,
                 selectedChild = selected,
+                selectedChildAgeGroup = selected?.age_group ?: "PRETEEN_11_14",
+                selectedChildInstantLocked = selected?.instant_locked ?: false,
                 message = if (selected == null) "No paired children yet." else null,
             )
         }
         selected?.let { loadParentChildData(it) }
         val alerts = container.api.getAlerts()
         _state.update { it.copy(alerts = alerts) }
+    }
+
+    fun setParentDashboardActive(active: Boolean) {
+        if (!active || _state.value.session?.role != UserRole.PARENT) {
+            parentDashboardRefreshJob?.cancel()
+            parentDashboardRefreshJob = null
+            return
+        }
+        if (parentDashboardRefreshJob?.isActive == true) return
+        parentDashboardRefreshJob = viewModelScope.launch {
+            while (isActive) {
+                delay(PARENT_DASHBOARD_REFRESH_INTERVAL_MS)
+                if (_state.value.session?.role == UserRole.PARENT) refreshParentDashboard()
+            }
+        }
     }
 
     fun generatePairingCode() = runAction {
@@ -220,8 +242,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update {
             it.copy(
                 selectedChild = child,
-                selectedChildAgeGroup = "PRETEEN_11_14",
-                selectedChildInstantLocked = false,
+                selectedChildAgeGroup = child.age_group,
+                selectedChildInstantLocked = child.instant_locked,
                 message = null,
             )
         }
@@ -236,7 +258,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update {
             it.copy(
                 selectedChildAgeGroup = response.age_group,
-                selectedChildInstantLocked = response.instant_locked,
+                selectedChildInstantLocked = _state.value.selectedChild?.instant_locked ?: false,
+                selectedChild = _state.value.selectedChild?.copy(age_group = response.age_group),
                 message = "Child age tier updated.",
             )
         }
@@ -249,8 +272,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         )
         _state.update {
             it.copy(
-                selectedChildAgeGroup = response.age_group,
+                selectedChildAgeGroup = _state.value.selectedChild?.age_group ?: "PRETEEN_11_14",
                 selectedChildInstantLocked = response.instant_locked,
+                selectedChild = _state.value.selectedChild?.copy(instant_locked = response.instant_locked),
                 message = if (response.instant_locked) {
                     "Device paused. Emergency access remains available."
                 } else {
@@ -267,15 +291,23 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         timeLimitMins: Int?,
         isBlocked: Boolean,
     ) = runAction {
-        container.api.upsertPolicy(
-            childUserId,
-            PolicyWriteRequest(
-                package_name = packageName,
-                app_name = appName,
-                time_limit_mins = timeLimitMins,
-                is_blocked = isBlocked,
-            ),
-        )
+        if (!isBlocked && timeLimitMins == null) {
+            try {
+                container.api.deletePolicy(childUserId, packageName)
+            } catch (error: HttpException) {
+                if (error.code() != 404) throw error
+            }
+        } else {
+            container.api.upsertPolicy(
+                childUserId,
+                PolicyWriteRequest(
+                    package_name = packageName,
+                    app_name = appName,
+                    time_limit_mins = timeLimitMins,
+                    is_blocked = isBlocked,
+                ),
+            )
+        }
         val policies = container.api.getChildPolicies(childUserId)
         val childApps = container.api.getChildApps(childUserId)
         _state.update {
@@ -323,11 +355,48 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(alerts = container.api.getAlerts()) }
     }
 
+    fun resolveChildRequest(request: com.guardianai.app.data.ChildRequestDto, resolution: Int?) = runAction {
+        val payload = if (resolution == null) com.guardianai.app.data.RequestResolveWrite(status = "DENIED")
+            else com.guardianai.app.data.RequestResolveWrite(granted_mins = resolution)
+        container.api.resolveRequest(request.id, payload)
+        _state.update { current -> current.copy(childRequests = current.childRequests.map {
+            if (it.id == request.id) it.copy(status = if (resolution == null) "DENIED" else "APPROVED", granted_mins = resolution) else it
+        }) }
+    }
+
+    fun createChildSchedule(request: com.guardianai.app.data.ScheduleWriteRequest) = runAction {
+        val childId = _state.value.selectedChild?.id ?: return@runAction
+        container.api.createSchedule(childId, request)
+        val schedules = container.api.getSchedules(childId)
+        _state.update { it.copy(childSchedules = schedules) }
+    }
+
+    fun toggleChildSchedule(schedule: com.guardianai.app.data.ScheduleDto, enabled: Boolean) = runAction {
+        val childId = _state.value.selectedChild?.id ?: return@runAction
+        container.api.toggleSchedule(childId, schedule.id, com.guardianai.app.data.ScheduleEnabledUpdate(enabled))
+        val schedules = container.api.getSchedules(childId)
+        _state.update { it.copy(childSchedules = schedules) }
+    }
+
+    fun deleteChildSchedule(schedule: com.guardianai.app.data.ScheduleDto) = runAction {
+        val childId = _state.value.selectedChild?.id ?: return@runAction
+        container.api.deleteSchedule(childId, schedule.id)
+        val schedules = container.api.getSchedules(childId)
+        _state.update { it.copy(childSchedules = schedules) }
+    }
+
     fun markAlertRead(alertId: Int) = runAction {
         val updated = container.api.markAlertRead(alertId)
         _state.update { state ->
             state.copy(alerts = state.alerts.map { if (it.id == alertId) updated else it })
         }
+    }
+
+    fun markAllAlertsRead() = runAction {
+        val updated = _state.value.alerts.map { alert ->
+            if (alert.is_read) alert else container.api.markAlertRead(alert.id)
+        }
+        _state.update { it.copy(alerts = updated) }
     }
 
     fun refreshWatchdogStatus(context: Context = getApplication()) {
@@ -336,17 +405,13 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startUsageCollection(context: Context) {
-        if (!UsageAccess.isGranted(context)) {
-            _state.update { it.copy(message = "Enable Usage Access before starting collection.") }
-            return
-        }
         ContextCompat.startForegroundService(
             context,
             Intent(context, UsageCollectionService::class.java),
         )
         TelemetryWork.schedule(context)
         _state.update {
-            it.copy(message = "On-device usage collection is running.")
+            it.copy(message = if (UsageAccess.isGranted(context)) "On-device protection is running." else "Protection paused. Open Setup to restore Usage Access.")
         }
     }
 
@@ -597,6 +662,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     fun signOut() {
         usageObservation?.cancel()
         policyObservation?.cancel()
+        familyRulesObservation?.cancel()
         container.tokenStore.clearSession()
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync")
@@ -678,16 +744,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         runAction {
             container.api.syncInstalledApps(
                 InstalledAppsSyncRequest(
-                    apps = InstalledAppCatalog.collect(getApplication()),
+                    apps = withContext(Dispatchers.IO) { InstalledAppCatalog.collect(getApplication()) },
                 ),
             )
         }
-        if (UsageAccess.isGranted(getApplication())) {
-            ContextCompat.startForegroundService(
-                getApplication(),
-                Intent(getApplication(), UsageCollectionService::class.java),
-            )
-        }
+        ContextCompat.startForegroundService(
+            getApplication(),
+            Intent(getApplication(), UsageCollectionService::class.java),
+        )
     }
 
     private fun observeLocalUsage() {
@@ -711,10 +775,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             }
         }
         if (policyObservation?.isActive != true) {
-            policyObservation = viewModelScope.launch {
+            familyRulesObservation = viewModelScope.launch {
                 val childUserId = _state.value.session?.userId ?: return@launch
                 val dao = container.database.telemetryDao()
-                dao.getFamilyRules(childUserId)?.let { cachedEntity ->
+                dao.observeFamilyRules(childUserId).collect { cachedEntity ->
+                    if (cachedEntity == null) return@collect
                     val cachedRules = FamilyRuleCache.decodeFailClosed(cachedEntity) {
                         Log.e(
                             "GuardianViewModel",
@@ -729,6 +794,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                 }
+            }
+            policyObservation = viewModelScope.launch {
+                val childUserId = _state.value.session?.userId ?: return@launch
+                val dao = container.database.telemetryDao()
                 dao.observePolicies(childUserId)
                     .collect { cached ->
                     _state.update {
@@ -803,6 +872,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private suspend fun loadParentChildData(child: FamilyMemberDto) {
         val policies = container.api.getChildPolicies(child.id)
         val childApps = container.api.getChildApps(child.id)
+        val requests = container.api.getChildRequests(child.id)
+        val schedules = container.api.getSchedules(child.id)
+        _state.update { it.copy(selectedChildAgeGroup = child.age_group, selectedChildInstantLocked = child.instant_locked,
+            childRequests = requests, childSchedules = schedules) }
         var usage: UsageSummaryDto? = null
         var location: LiveLocationDto? = null
         var usageError: Throwable? = null

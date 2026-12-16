@@ -5,7 +5,6 @@ export interface AuthContextValue {
   session: AuthResponse | null
   notice: string | null
   signIn: (email: string, password: string) => Promise<void>
-  registerParent: (name: string, email: string, password: string, familyName: string) => Promise<void>
   signOut: () => Promise<void>
 }
 

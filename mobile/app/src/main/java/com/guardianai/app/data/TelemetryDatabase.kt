@@ -120,6 +120,9 @@ interface TelemetryDao {
     @Query("SELECT * FROM cached_family_rules WHERE childUserId = :childUserId")
     suspend fun getFamilyRules(childUserId: Int): CachedFamilyRulesEntity?
 
+    @Query("SELECT * FROM cached_family_rules WHERE childUserId = :childUserId")
+    fun observeFamilyRules(childUserId: Int): Flow<CachedFamilyRulesEntity?>
+
     @Upsert
     suspend fun saveFamilyRules(rules: CachedFamilyRulesEntity)
 

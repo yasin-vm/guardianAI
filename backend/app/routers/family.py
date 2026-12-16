@@ -33,6 +33,7 @@ class FamilyMemberRead(BaseModel):
     name: str
     role: UserRole
     age_group: AgeGroup
+    instant_locked: bool
     created_at: datetime
 
 
@@ -163,6 +164,7 @@ def get_family(
                 name=m.name,
                 role=m.role,
                 age_group=m.age_group,
+                instant_locked=m.instant_locked if m.role == UserRole.CHILD else False,
                 created_at=m.created_at,
             )
             for m in members

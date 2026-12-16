@@ -57,9 +57,9 @@ Infrastructure
   `firebase-admin` (no Cloud Functions); TLS in production, secrets via env only.
 
 Admin Web
-* `web/`: unified React + TypeScript + Vite + Tailwind role-based portal.
-  Parent Portal is delivered first; Milestone 10 adds the aggregate-only Admin
-  Portal.
+* Parent Mode lives exclusively in the GuardianAI Android app.
+* `web/` is reserved for the Milestone 10 Admin Portal and will show only
+  system-wide aggregate data, system logs, and the AI service setting.
 
 ## 3. Reuse Policy (free code)
 
@@ -177,7 +177,7 @@ Milestone 3: Android Core & Continuous Local Telemetry   [DONE]
   consented data, My Usage screen, Privacy Consent screen, "Who viewed my
   data" screen, onboarding for Usage Access + battery optimization
   (with OEM guidance for Xiaomi/Samsung/Oppo).
-* Parent Mode: Wellbeing Dashboard; "Access Paused by Child Consent" on 403.
+* Android Parent Mode: Wellbeing Dashboard; "Access Paused by Child Consent" on 403.
 
 Milestone 4: App Blocking & Permission Watchdog   [IMPLEMENTED; PHONE TEST PENDING]
 * Policy CRUD + consent-independent Child policy sync endpoint.
@@ -187,9 +187,9 @@ Milestone 4: App Blocking & Permission Watchdog   [IMPLEMENTED; PHONE TEST PENDI
 * Watchdog reports disabled Usage Access / Accessibility and clock or time
   zone changes, warns the Child, and sends a non-invasive Parent alert.
 * Child device syncs its launchable installed app catalog (app name, package
-  name, and category only; never usage duration) so Parent Rules can show a
-  searchable, filterable list of installed apps with one-tap block or daily
-  time-limit editing.
+  name, and category only; never usage duration) so Android Parent Rules can
+  show a searchable, filterable list of installed apps with one-tap block or
+  daily time-limit editing.
 
 ### Phase 2: Smart Exceptions
 
@@ -269,8 +269,10 @@ Milestone 9: Wellbeing & Family Features
 
 Milestone 10: Reports, Admin Portal & E2E Verification
 * Weekly Wellbeing Report (PDF + CSV), consent-aware.
-* `web/` Admin Portal: ADMIN login and ONLY system-wide aggregate totals (total users by
-  role, AI calls today), system logs, and the `ai_service_enabled` toggle.
+* `web/` is reserved for the Admin Portal; Parent Mode lives exclusively in
+  the Android app. The Web shell supports ADMIN login and ONLY system-wide
+  aggregate totals (total users by role, AI calls today), system logs, and the
+  `ai_service_enabled` toggle.
   Admins NEVER see per-child rows, even anonymized, or child usage content.
 * End-to-end tests: consent revoke/grant, offline blocking, bedtime,
   geofence, SOS, anonymizer leak test, security checklist.

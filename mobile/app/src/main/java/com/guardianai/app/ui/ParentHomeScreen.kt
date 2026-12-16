@@ -20,10 +20,14 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -41,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +68,7 @@ import com.guardianai.app.ui.theme.StatusPill
 @Composable
 fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(selectedTab) { viewModel.setParentDashboardActive(selectedTab == 0) }
     val destinations = listOf(
         "Dashboard" to Icons.Default.Home,
         "Family" to Icons.Default.People,
@@ -83,6 +89,9 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = viewModel::refreshParentDashboard, enabled = !state.busy) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    }
                     OutlinedButton(
                         onClick = viewModel::signOut,
                         modifier = Modifier.padding(end = 12.dp),
@@ -137,6 +146,78 @@ private enum class RuleEditorChoice {
     ALLOWED,
     DAILY_LIMIT,
     BLOCKED,
+}
+
+@Composable
+private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewModel) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
+    var scheduleType by rememberSaveable { mutableStateOf("BEDTIME") }
+    var start by rememberSaveable { mutableStateOf("21:00") }
+    var end by rememberSaveable { mutableStateOf("07:00") }
+    var selectedDays by rememberSaveable { mutableStateOf(setOf(0, 1, 2, 3, 4)) }
+    var allowed by rememberSaveable { mutableStateOf(setOf<String>()) }
+    val days = listOf("M", "T", "W", "T", "F", "S", "S")
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Schedules (Bedtime & School)", style = MaterialTheme.typography.titleMedium)
+                    Text("${state.childSchedules.count { it.enabled }} active schedule(s)", style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = { showInfo = true }) { Icon(Icons.Default.HelpOutline, contentDescription = "Schedule information") }
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = if (expanded) "Collapse schedules" else "Expand schedules")
+                }
+            }
+            if (showInfo) AlertDialog(
+                onDismissRequest = { showInfo = false },
+                confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Got it") } },
+                title = { Text("Bedtime and school schedules") },
+                text = { Text("These schedules block non-essential apps while active. Phone, emergency access, and apps you explicitly allow for study stay available.") },
+            )
+            if (!expanded) return@Column
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(scheduleType == "BEDTIME", { scheduleType = "BEDTIME" }, label = { Text("Bedtime") })
+                FilterChip(scheduleType == "SCHOOL", { scheduleType = "SCHOOL" }, label = { Text("School") })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(start, { start = it }, label = { Text("Start HH:mm") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(end, { end = it }, label = { Text("End HH:mm") }, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                days.forEachIndexed { index, day ->
+                    FilterChip(index in selectedDays, {
+                        selectedDays = if (index in selectedDays) selectedDays - index else selectedDays + index
+                    }, label = { Text(day) })
+                }
+            }
+            Text("Allowed apps")
+            state.childApps.forEach { app ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(app.package_name in allowed, {
+                        allowed = if (app.package_name in allowed) allowed - app.package_name else allowed + app.package_name
+                    })
+                    Text(app.app_name)
+                }
+            }
+            Button(onClick = {
+                viewModel.createChildSchedule(com.guardianai.app.data.ScheduleWriteRequest(
+                    schedule_type = scheduleType, days_of_week = selectedDays.sorted(),
+                    start_time = if (start.length == 5) "$start:00" else start,
+                    end_time = if (end.length == 5) "$end:00" else end,
+                    enabled = true, allowed_packages = allowed.toList(),
+                ))
+            }, enabled = state.selectedChild != null && selectedDays.isNotEmpty() && start.matches(Regex("\\d{2}:\\d{2}")) && end.matches(Regex("\\d{2}:\\d{2}"))) { Text("Create schedule") }
+            state.childSchedules.forEach { schedule ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${schedule.schedule_type}: ${schedule.start_time.take(5)}–${schedule.end_time.take(5)}")
+                    FilterChip(schedule.enabled, { viewModel.toggleChildSchedule(schedule, !schedule.enabled) }, label = { Text(if (schedule.enabled) "ON" else "OFF") })
+                    TextButton(onClick = { viewModel.deleteChildSchedule(schedule) }) { Text("Delete") }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -200,6 +281,18 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
         }
         item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Instant Lock / Pause Device", style = MaterialTheme.typography.titleLarge)
+                    Text(if (state.selectedChildInstantLocked) "On — restricted apps are paused" else "Off — normal family rules apply")
+                    Button(onClick = { selectedChild?.let { viewModel.setChildInstantLock(it.id, !state.selectedChildInstantLocked) } }, enabled = selectedChild != null && !state.busy) {
+                        Text(if (state.selectedChildInstantLocked) "Resume device" else "Pause device now")
+                    }
+                }
+            }
+        }
+        item { ScheduleManagerCard(state, viewModel) }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -227,33 +320,6 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                                 label = { Text(label) },
                             )
                         }
-                    }
-                    Button(
-                        onClick = {
-                            selectedChild?.let {
-                                viewModel.setChildInstantLock(
-                                    it.id,
-                                    !state.selectedChildInstantLocked,
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = selectedChild != null && !state.busy,
-                    ) {
-                        Text(
-                            if (state.selectedChildInstantLocked) {
-                                "Resume child device"
-                            } else {
-                                "Pause child device"
-                            },
-                        )
-                    }
-                    if (state.selectedChildInstantLocked) {
-                        Text(
-                            "Paused apps remain blocked offline; phone and emergency access stay available.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
                     }
                 }
             }
@@ -544,8 +610,27 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Safety & device alerts", style = MaterialTheme.typography.headlineSmall)
-                OutlinedButton(onClick = viewModel::refreshAlerts) {
-                    Text("Refresh")
+                if (state.alerts.any { !it.is_read }) {
+                    OutlinedButton(onClick = viewModel::markAllAlertsRead, enabled = !state.busy) {
+                        Text("Mark all read")
+                    }
+                }
+            }
+        }
+        val pendingRequests = state.childRequests.filter { it.status == "PENDING" }
+        if (pendingRequests.isNotEmpty()) item {
+            Text("Extra-time requests", style = MaterialTheme.typography.titleLarge)
+        }
+        items(pendingRequests, key = { "request-${it.id}" }) { request ->
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${request.app_name}: ${request.requested_mins} min requested", style = MaterialTheme.typography.titleMedium)
+                    request.reason?.let { Text(it) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { viewModel.resolveChildRequest(request, 15) }) { Text("Approve 15 min") }
+                        OutlinedButton(onClick = { viewModel.resolveChildRequest(request, 30) }) { Text("Approve 30 min") }
+                        TextButton(onClick = { viewModel.resolveChildRequest(request, null) }) { Text("Deny") }
+                    }
                 }
             }
         }
@@ -553,7 +638,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "No device alerts have been reported.",
+                        "No alerts right now",
                         modifier = Modifier.padding(18.dp),
                     )
                 }
@@ -613,16 +698,22 @@ private fun ParentDashboard(state: GuardianUiState, viewModel: GuardianViewModel
         item {
             UsageDashboardCard(state)
         }
-        item {
-            LocationDashboardCard(state)
+        val pendingCount = state.childRequests.count { it.status == "PENDING" }
+        if (pendingCount > 0) item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("$pendingCount pending extra-time request(s)", style = MaterialTheme.typography.titleMedium)
+                    state.childRequests.firstOrNull { it.status == "PENDING" }?.let {
+                        Text("${it.app_name}: ${it.requested_mins} min")
+                    }
+                }
+            }
+        }
+        state.childUsage?.active_app?.let { active ->
+            item { Text("Currently using: ${active.app_name}", style = MaterialTheme.typography.titleMedium) }
         }
         item {
-            OutlinedButton(
-                onClick = viewModel::refreshParentDashboard,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Refresh dashboard")
-            }
+            LocationDashboardCard(state)
         }
     }
 }
@@ -875,14 +966,6 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
                         StatusPill(label = "Child mode", active = true)
                     }
                 }
-            }
-        }
-        item {
-            OutlinedButton(
-                onClick = viewModel::refreshParentDashboard,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Refresh family")
             }
         }
     }

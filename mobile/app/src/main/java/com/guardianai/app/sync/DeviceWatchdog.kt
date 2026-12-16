@@ -94,9 +94,9 @@ object DeviceWatchdog {
         return messages.joinToString(" ").takeIf(String::isNotBlank)
     }
 
-    suspend fun reportPending(context: Context, api: ApiService) = withContext(Dispatchers.IO) {
+    suspend fun reportPending(context: Context, api: ApiService, inspectFirst: Boolean = true) = withContext(Dispatchers.IO) {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-        val events = inspect(context)
+        val events = if (inspectFirst) inspect(context) else pendingEvents(preferences)
         events.forEach { event ->
             api.reportWatchdog(
                 WatchdogReportRequest(

@@ -1,11 +1,9 @@
-import { ShieldCheck } from 'lucide-react'
 import { AuthScreen } from './auth/AuthScreen'
 import { useAuth } from './auth/AuthContext'
-import { ParentPortal } from './components/ParentPortal'
 
-function RoleNotice({ role }: { role: 'CHILD' | 'ADMIN' }) {
+function RoleNotice({ role }: { role: 'PARENT' | 'CHILD' | 'ADMIN' }) {
   const { signOut } = useAuth()
-  const child = role === 'CHILD'
+  const admin = role === 'ADMIN'
 
   async function leavePortal() {
     try {
@@ -17,16 +15,10 @@ function RoleNotice({ role }: { role: 'CHILD' | 'ADMIN' }) {
 
   return (
     <main className="role-notice-page">
-      <section className="panel role-notice-card">
-        <div className="brand-mark role-mark"><ShieldCheck size={23} /></div>
-        <span className="eyebrow">{child ? 'GuardianAI Child Mode' : 'System administration'}</span>
-        <h1>{child ? 'Use the GuardianAI Android app' : 'System-Totals Admin Portal'}</h1>
-        <p>
-          {child
-            ? 'Child accounts are managed in the GuardianAI Child Android app. Please open the app on your phone to continue.'
-            : 'The Milestone 10 admin portal is coming soon. It will show system-wide totals only, never individual child records.'}
-        </p>
-        <button type="button" className="text-button role-signout" onClick={() => void leavePortal()}>
+      <section className="shell-card role-notice-card">
+        <p className="shell-eyebrow">{admin ? 'System administration' : 'GuardianAI mobile app'}</p>
+        <h1>{admin ? 'Admin portal coming in Milestone 10' : 'Use the GuardianAI Android app for Parent and Child accounts'}</h1>
+        <button type="button" className="role-signout" onClick={() => void leavePortal()}>
           Sign out
         </button>
       </section>
@@ -37,8 +29,5 @@ function RoleNotice({ role }: { role: 'CHILD' | 'ADMIN' }) {
 export default function App() {
   const { session } = useAuth()
   if (!session) return <AuthScreen />
-  if (session.user.role === 'CHILD' || session.user.role === 'ADMIN') {
-    return <RoleNotice role={session.user.role} />
-  }
-  return <ParentPortal />
+  return <RoleNotice role={session.user.role} />
 }

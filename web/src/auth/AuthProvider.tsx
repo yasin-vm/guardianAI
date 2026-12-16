@@ -28,16 +28,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(nextSession)
   }, [])
 
-  const registerParent = useCallback(
-    async (name: string, email: string, password: string, familyName: string) => {
-      const nextSession = await api.registerParent(name, email, password, familyName)
-      storeSession(nextSession)
-      setNotice(null)
-      setSession(nextSession)
-    },
-    [],
-  )
-
   const signOut = useCallback(async () => {
     try {
       await api.logout()
@@ -51,8 +41,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo(
-    () => ({ session, notice, signIn, registerParent, signOut }),
-    [session, notice, signIn, registerParent, signOut],
+    () => ({ session, notice, signIn, signOut }),
+    [session, notice, signIn, signOut],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

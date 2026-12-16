@@ -10,10 +10,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 
 class GuardianAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var foregroundPackage: String? = null
+    private val lastEventAt = ConcurrentHashMap<String, Long>()
+    private val restrictedPackages = ConcurrentHashMap.newKeySet<String>()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val targetPackage = event?.packageName?.toString()?.takeIf {
@@ -24,9 +27,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         ) {
             return
         }
-        if (foregroundPackage == targetPackage) return
-        foregroundPackage = targetPackage
         if (targetPackage == packageName) return
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastEventAt.put(targetPackage, now)
+        if (targetPackage !in restrictedPackages && previous != null && now - previous < EVENT_DEBOUNCE_MS) return
         serviceScope.launch { enforcePolicy(targetPackage) }
     }
 
@@ -37,7 +41,9 @@ class GuardianAccessibilityService : AccessibilityService() {
             .container.tokenStore.currentSession()?.userId ?: return
         val dao = database.telemetryDao()
         val policy = dao.getPolicy(childUserId, targetPackage)
-        val liveTodayMinutes = UsageCollector.todayMinutesForPackage(this, targetPackage)
+        val liveTodayMinutes = if (policy?.timeLimitMins != null && !policy.isBlocked) {
+            UsageCollector.todayMinutesForPackage(this, targetPackage)
+        } else 0
         val familyRules = FamilyRuleCache.decodeFailClosed(dao.getFamilyRules(childUserId)) {
             Log.e(TAG, "Cached family rules are corrupted; applying emergency-only fallback.")
         }
@@ -47,7 +53,12 @@ class GuardianAccessibilityService : AccessibilityService() {
             packageName = targetPackage,
             familyRules = familyRules,
             homePackageName = UsageCollector.homeLauncherPackage(this),
-        ) ?: return
+        )
+        if (reason == null) {
+            restrictedPackages.remove(targetPackage)
+            return
+        }
+        restrictedPackages.add(targetPackage)
         val intent = Intent(this, BlockedAppActivity::class.java)
             .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
             .putExtra(BlockedAppActivity.EXTRA_PACKAGE_NAME, targetPackage)
@@ -55,7 +66,7 @@ class GuardianAccessibilityService : AccessibilityService() {
                 BlockedAppActivity.EXTRA_APP_NAME,
                 policy?.appName ?: targetPackage,
             )
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         startActivity(intent)
     }
 
@@ -68,5 +79,6 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     private companion object {
         const val TAG = "GuardianAccessibility"
+        const val EVENT_DEBOUNCE_MS = 1_000L
     }
 }

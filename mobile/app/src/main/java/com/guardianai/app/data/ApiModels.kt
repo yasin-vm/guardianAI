@@ -135,6 +135,7 @@ data class FamilyMemberDto(
     val name: String,
     val role: UserRole,
     val age_group: String = "PRETEEN_11_14",
+    val instant_locked: Boolean = false,
     val created_at: String,
 )
 
@@ -275,6 +276,7 @@ data class PoliciesMyResponse(
 @Serializable
 data class ScheduleDto(
     val id: Int = 0,
+    val child_user_id: Int = 0,
     val schedule_type: String,
     val days_of_week: List<Int>,
     val start_time: String,
@@ -322,6 +324,43 @@ data class FcmTokenRequest(
 data class AgeGroupUpdateRequest(
     val age_group: String,
 )
+
+@Serializable
+data class ChildAgeGroupRead(val child_user_id: Int, val age_group: String)
+
+@Serializable
+data class InstantLockRead(val child_user_id: Int, val instant_locked: Boolean)
+
+@Serializable
+data class RequestResolveWrite(val granted_mins: Int? = null, val status: String? = null)
+
+@Serializable
+data class ChildRequestDto(
+    val id: Int,
+    val child_user_id: Int,
+    val app_name: String,
+    val package_name: String,
+    val requested_mins: Int,
+    val granted_mins: Int? = null,
+    val reason: String? = null,
+    val status: String,
+    val created_at: String,
+    val decided_by: Int? = null,
+    val expires_at: String? = null,
+)
+
+@Serializable
+data class ScheduleWriteRequest(
+    val schedule_type: String,
+    val days_of_week: List<Int>,
+    val start_time: String,
+    val end_time: String,
+    val enabled: Boolean = true,
+    val allowed_packages: List<String> = emptyList(),
+)
+
+@Serializable
+data class ScheduleEnabledUpdate(val enabled: Boolean)
 
 @Serializable
 data class InstantLockUpdateRequest(

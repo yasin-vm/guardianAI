@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.os.Process
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -66,6 +68,30 @@ data class ActiveAppStatus(
 )
 
 object UsageCollector {
+    fun foregroundPackage(context: Context, lookbackMs: Long): String? {
+        if (lookbackMs <= 0L || !UsageAccess.isGranted(context)) return null
+        val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val now = System.currentTimeMillis()
+        val query = manager.queryEvents((now - lookbackMs).coerceAtLeast(0L), now)
+        val events = mutableListOf<ForegroundUsageEvent>()
+        val event = UsageEvents.Event()
+        while (query.hasNextEvent()) {
+            query.getNextEvent(event)
+            val type = eventType(event.eventType) ?: continue
+            events += ForegroundUsageEvent(event.packageName, event.timeStamp, type)
+        }
+        val launcherPackage = homeLauncherPackage(context)
+        return activeAppStatusFromEvents(
+            events,
+            (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive,
+            buildSet {
+                add(context.packageName)
+                addAll(SYSTEM_PACKAGES)
+                launcherPackage?.let(::add)
+            },
+        )?.packageName
+    }
+
     fun foregroundPackage(context: Context): String? {
         return activeAppStatus(context)?.packageName
     }
@@ -75,21 +101,18 @@ object UsageCollector {
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE)
             as UsageStatsManager
         val now = System.currentTimeMillis()
-        val events = manager.queryEvents(now - FOREGROUND_LOOKBACK_MS, now)
-        val event = UsageEvents.Event()
         val launcherPackage = homeLauncherPackage(context)
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val foregroundEvents = mutableListOf<ForegroundUsageEvent>()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val type = eventType(event.eventType) ?: continue
-            foregroundEvents += ForegroundUsageEvent(
-                packageName = event.packageName,
-                timestampMs = event.timeStamp,
-                type = type,
-            )
-        }
-        return activeAppStatusFromEvents(
+        fun readWindow(lookback: Long): ActiveAppStatus? {
+            val events = manager.queryEvents(now - lookback, now)
+            val event = UsageEvents.Event()
+            val foregroundEvents = mutableListOf<ForegroundUsageEvent>()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val type = eventType(event.eventType) ?: continue
+                foregroundEvents += ForegroundUsageEvent(event.packageName, event.timeStamp, type)
+            }
+            return activeAppStatusFromEvents(
             events = foregroundEvents,
             screenInteractiveNow = powerManager.isInteractive,
             excludedPackages = buildSet {
@@ -97,7 +120,7 @@ object UsageCollector {
                 addAll(SYSTEM_PACKAGES)
                 launcherPackage?.let(::add)
             },
-        ) { packageName ->
+            ) { packageName ->
             try {
                 context.packageManager.getApplicationLabel(
                     context.packageManager.getApplicationInfo(packageName, 0),
@@ -105,7 +128,9 @@ object UsageCollector {
             } catch (_: Exception) {
                 packageName
             }
+            }
         }
+        return readWindow(5 * 60 * 1000L) ?: readWindow(FOREGROUND_LOOKBACK_MS)
     }
 
     internal fun activeAppStatusFromEvents(
@@ -268,6 +293,7 @@ object UsageCollector {
     }
 
     suspend fun collectToday(context: Context, database: TelemetryDatabase): Int {
+        return withContext(Dispatchers.IO) {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val startOfDay = today.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -331,7 +357,8 @@ object UsageCollector {
                 )
             }
         }
-        return totalUsageMinutes(dao.eventsForDay(dayKey))
+        totalUsageMinutes(dao.eventsForDay(dayKey))
+        }
     }
 
     private fun todayForegroundMillisByPackage(
@@ -455,11 +482,19 @@ object UsageCollector {
         events.sumOf { it.durationMins }
 
     @Suppress("DEPRECATION")
-    internal fun homeLauncherPackage(context: Context): String? =
-        context.packageManager.resolveActivity(
+    internal fun homeLauncherPackage(context: Context): String? {
+        val now = System.currentTimeMillis()
+        if (cachedLauncherPackageAt > 0L && now - cachedLauncherPackageAt < LAUNCHER_CACHE_TTL_MS) {
+            return cachedLauncherPackage
+        }
+        val resolved = context.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
             PackageManager.MATCH_DEFAULT_ONLY,
         )?.activityInfo?.packageName
+        cachedLauncherPackage = resolved
+        cachedLauncherPackageAt = now
+        return resolved
+    }
 
     fun recordedAtIso(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
 
@@ -495,6 +530,9 @@ object UsageCollector {
     }
 
     private const val FOREGROUND_LOOKBACK_MS = 24 * 60 * 60 * 1000L
+    private const val LAUNCHER_CACHE_TTL_MS = 5 * 60 * 1000L
+    @Volatile private var cachedLauncherPackage: String? = null
+    @Volatile private var cachedLauncherPackageAt = 0L
     private const val MINUTE_MS = 60_000L
     private val SYSTEM_PACKAGES = setOf("com.android.systemui", "android")
 

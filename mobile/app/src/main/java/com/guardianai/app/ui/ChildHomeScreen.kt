@@ -56,6 +56,7 @@ import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.AccessibilityMonitor
 import com.guardianai.app.data.FamilyRuleEnforcement
 import com.guardianai.app.data.UsageAccess
+import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
@@ -79,10 +80,11 @@ private val childDestinations = listOf(
 fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val isKidsTier = state.ageGroup == "KIDS_6_10"
-    val destinations = if (isKidsTier) {
-        listOf(childDestinations[0], childDestinations[3])
-    } else {
-        childDestinations
+    val isTeenTier = state.ageGroup == "TEEN_15_17"
+    val destinations = when {
+        isKidsTier -> listOf(childDestinations[0], childDestinations[3])
+        isTeenTier -> childDestinations
+        else -> listOf(childDestinations[0], childDestinations[1], childDestinations[3])
     }
     val activeTab = selectedTab.coerceIn(0, destinations.lastIndex)
     LaunchedEffect(viewModel) {
@@ -96,7 +98,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             TopAppBar(
                 title = {
                     Column {
-                        Text(if (isKidsTier) "My Guardian" else "Child wellbeing")
+                        Text(if (isKidsTier) "Kids Mode" else "Child wellbeing")
                         Text(
                             state.session?.name.orEmpty(),
                             style = MaterialTheme.typography.labelMedium,
@@ -105,6 +107,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     }
                 },
                 actions = {
+                    if (isTeenTier) StatusPill("Teen Transparency Mode", true, Modifier.padding(end = 8.dp))
                     IconButton(
                         onClick = viewModel::refreshChildData,
                         enabled = !state.busy,
@@ -162,6 +165,21 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     )
                 }
             }
+            val session = state.session
+            val usagePermissionOff = !UsageAccess.isGranted(androidx.compose.ui.platform.LocalContext.current)
+            val accessibilityOff = !AccessibilityMonitor.isEnabled(androidx.compose.ui.platform.LocalContext.current)
+            if (session?.role == UserRole.CHILD && session.deviceId != null && (usagePermissionOff || accessibilityOff)) {
+                GuardianCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        "Protection needs attention: ${listOfNotNull(if (usagePermissionOff) "Usage Access" else null, if (accessibilityOff) "Accessibility" else null).joinToString(" and ")} is off. Open Setup to restore it.",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            }
             state.message?.let { message ->
                 GuardianCard(
                     modifier = Modifier
@@ -182,7 +200,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 isKidsTier -> PermissionsOnboardingScreen(state, viewModel)
                 activeTab == 0 -> MyUsageScreen(state)
                 activeTab == 1 -> PrivacyConsentScreen(state, viewModel)
-                activeTab == 2 -> AuditHistoryScreen(state)
+                isTeenTier && activeTab == 2 -> AuditHistoryScreen(state)
                 else -> PermissionsOnboardingScreen(state, viewModel)
             }
         }
@@ -213,7 +231,7 @@ private fun KidsOverviewScreen(state: GuardianUiState) {
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Today", style = MaterialTheme.typography.headlineSmall)
+                    Text("Protected Mode • Kids 6–10", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         "${formatMinutes(state.localUsage.sumOf { it.durationMins })} of app time",
                         style = MaterialTheme.typography.titleLarge,
@@ -603,10 +621,17 @@ private fun PermissionsOnboardingScreen(
     var accessibilityEnabled by remember {
         mutableStateOf(AccessibilityMonitor.isEnabled(context))
     }
+    var batteryUnrestricted by remember {
+        mutableStateOf(false)
+    }
     LaunchedEffect(context) {
         while (true) {
             usageAccessEnabled = UsageAccess.isGranted(context)
             accessibilityEnabled = AccessibilityMonitor.isEnabled(context)
+            batteryUnrestricted = try {
+                context.getSystemService(android.os.PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(context.packageName) == true
+            } catch (_: SecurityException) { false }
             delay(2_000L)
         }
     }
@@ -627,9 +652,9 @@ private fun PermissionsOnboardingScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Usage Access", style = MaterialTheme.typography.titleMedium)
+                    Text("1. Usage Access", style = MaterialTheme.typography.titleMedium)
                     StatusPill(
-                        label = if (usageAccessEnabled) "Enabled" else "Needs setup",
+                        label = if (usageAccessEnabled) "Active" else "Turn On",
                         active = usageAccessEnabled,
                     )
                     Text(
@@ -655,11 +680,11 @@ private fun PermissionsOnboardingScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        "App rules & Accessibility Service",
+                        "2. Accessibility Service",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     StatusPill(
-                        label = if (accessibilityEnabled) "Enforcement enabled" else "Needs setup",
+                        label = if (accessibilityEnabled) "Active" else "Turn On",
                         active = accessibilityEnabled,
                     )
                     Text(
@@ -682,7 +707,8 @@ private fun PermissionsOnboardingScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Background & battery", style = MaterialTheme.typography.titleMedium)
+                    Text("3. Unrestricted Battery", style = MaterialTheme.typography.titleMedium)
+                    StatusPill(label = if (batteryUnrestricted) "Active" else "Turn On", active = batteryUnrestricted)
                     Text(
                         "If collection pauses, review your device's battery settings. You can use GuardianAI without disabling battery protection.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

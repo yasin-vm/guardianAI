@@ -14,6 +14,8 @@ import com.guardianai.app.network.ApiService
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class UsageSyncResult(
     val consentGranted: Boolean,
@@ -21,7 +23,7 @@ data class UsageSyncResult(
 )
 
 object UsageSyncRepository {
-    suspend fun collectAndSync(context: Context): UsageSyncResult =
+    suspend fun collectAndSync(context: Context): UsageSyncResult = withContext(Dispatchers.IO) {
         TelemetryWork.withUsageSyncLock {
             val container = (context.applicationContext as GuardianApplication).container
             val session = container.tokenStore.currentSession()
@@ -63,7 +65,8 @@ object UsageSyncRepository {
                 dao.markSynced(priorPending.map { it.id })
                 priorPending.forEach {
                     dao.markSnapshotUploaded(it.packageName, it.dayKey)
-                }
+        }
+    }
             }
 
             syncBatches(

@@ -5,9 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.app.PendingIntent
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.guardianai.app.GuardianApplication
@@ -52,23 +55,39 @@ class UsageCollectionService : Service() {
             var policyRefreshJob: Job? = null
             var installedAppsSyncJob: Job? = null
             var watchdogReportJob: Job? = null
+            var lastWatchdogInspectAt = 0L
+            var wasProtectionPaused: Boolean? = null
             while (isActive) {
-                DeviceWatchdog.inspect(this@UsageCollectionService)
                 val now = System.currentTimeMillis()
-                if (!UsageAccess.isGranted(this@UsageCollectionService)) {
-                    stopSelf()
-                    break
+                val interactive = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+                val usageGranted = UsageAccess.isGranted(this@UsageCollectionService)
+                if (now - lastWatchdogInspectAt >= WATCHDOG_REPORT_INTERVAL_MS) {
+                    DeviceWatchdog.inspect(this@UsageCollectionService)
+                    lastWatchdogInspectAt = now
+                }
+                if (wasProtectionPaused != (!usageGranted || !com.guardianai.app.data.AccessibilityMonitor.isEnabled(this@UsageCollectionService))) {
+                    wasProtectionPaused = !usageGranted || !com.guardianai.app.data.AccessibilityMonitor.isEnabled(this@UsageCollectionService)
+                    val manager = getSystemService(NotificationManager::class.java)
+                    manager.notify(NOTIFICATION_ID, buildNotification(wasProtectionPaused == true))
+                }
+                if (!usageGranted && watchdogReportJob?.isActive != true) {
+                    watchdogReportJob = serviceScope.launch {
+                        try { DeviceWatchdog.reportPending(this@UsageCollectionService, container.api, inspectFirst = false) }
+                        catch (error: Exception) { Log.w(TAG, "Immediate watchdog report is pending.", error) }
+                    }
                 }
                 val session = container.tokenStore.currentSession()
                 if (session?.role != UserRole.CHILD) {
                     stopSelf()
                     break
                 }
-                val activePackage = UsageCollector.foregroundPackage(this@UsageCollectionService)
+                val activePackage = if (interactive && usageGranted) {
+                    UsageCollector.foregroundPackage(this@UsageCollectionService, ACTIVE_APP_LOOKBACK_MS)
+                } else null
                 val nextExceptionExpiry = activePackage?.let {
                     enforcePolicy(it, database)
                 }
-                if (now - lastCollectionAt >= USAGE_SYNC_INTERVAL_MS &&
+                if (interactive && usageGranted && now - lastCollectionAt >= USAGE_SYNC_INTERVAL_MS &&
                     usageSyncJob?.isActive != true
                 ) {
                     lastCollectionAt = now
@@ -87,7 +106,7 @@ class UsageCollectionService : Service() {
                     }
                 }
 
-                if (now - lastPolicyRefreshAt >= POLICY_REFRESH_INTERVAL_MS &&
+                if (interactive && now - lastPolicyRefreshAt >= POLICY_REFRESH_INTERVAL_MS &&
                     policyRefreshJob?.isActive != true
                 ) {
                     lastPolicyRefreshAt = now
@@ -115,7 +134,7 @@ class UsageCollectionService : Service() {
                         }
                     }
                 }
-                if (now - lastInstalledAppsSyncAt >= INSTALLED_APPS_SYNC_INTERVAL_MS &&
+                if (interactive && usageGranted && now - lastInstalledAppsSyncAt >= INSTALLED_APPS_SYNC_INTERVAL_MS &&
                     installedAppsSyncJob?.isActive != true
                 ) {
                     lastInstalledAppsSyncAt = now
@@ -181,7 +200,9 @@ class UsageCollectionService : Service() {
         val childUserId = (application as GuardianApplication)
             .container.tokenStore.currentSession()?.userId ?: return null
         val policy = dao.getPolicy(childUserId, targetPackage)
-        val liveTodayMinutes = UsageCollector.todayMinutesForPackage(this, targetPackage)
+        val liveTodayMinutes = if (policy?.timeLimitMins != null && !policy.isBlocked) {
+            UsageCollector.todayMinutesForPackage(this, targetPackage)
+        } else 0
         val rules = com.guardianai.app.data.FamilyRuleCache.decodeFailClosed(
             dao.getFamilyRules(childUserId),
         ) {
@@ -202,7 +223,7 @@ class UsageCollectionService : Service() {
                     .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
                     .putExtra(BlockedAppActivity.EXTRA_PACKAGE_NAME, targetPackage)
                     .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy?.appName ?: targetPackage)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             )
         }
         return FamilyRuleEnforcement.nextSmartExceptionExpiryMillis(
@@ -222,22 +243,29 @@ class UsageCollectionService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildNotification(protectionPaused: Boolean = false): Notification {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val pendingIntent = launchIntent?.let {
+            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Usage is saved on this device; sharing follows your consent.")
+            .setContentText(if (protectionPaused) "Protection paused — open Setup to restore required permissions" else "Usage is saved on this device; sharing follows your consent.")
+            .setContentIntent(pendingIntent)
             .setOngoing(true)
             .build()
+    }
 
     private companion object {
         const val TAG = "GuardianUsageService"
         const val CHANNEL_ID = "guardian-usage-collection"
         const val NOTIFICATION_ID = 2701
         const val USAGE_SYNC_INTERVAL_MS = 60 * 1000L
-        const val POLICY_REFRESH_INTERVAL_MS = 30 * 1000L
+        const val POLICY_REFRESH_INTERVAL_MS = 10 * 1000L
         const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
         const val POLICY_POLL_INTERVAL_MS = 5 * 1000L
+        const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
         const val WATCHDOG_REPORT_INTERVAL_MS = 60 * 1000L
     }
 }

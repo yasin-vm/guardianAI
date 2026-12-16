@@ -42,6 +42,10 @@ mobile/app/build/
 *.apk
 *.aab
 
+# Local Gradle verification caches
+/.gradle-cache/
+/.gradle-cache-clean/
+
 mobile/.gradle/
 mobile/build/
 mobile/app/build/

@@ -13,6 +13,13 @@ import com.guardianai.app.data.ExtraTimeRequest
 import com.guardianai.app.data.ExtraTimeRequestResponse
 import com.guardianai.app.data.FcmTokenRequest
 import com.guardianai.app.data.AgeGroupUpdateRequest
+import com.guardianai.app.data.ChildAgeGroupRead
+import com.guardianai.app.data.InstantLockRead
+import com.guardianai.app.data.ChildRequestDto
+import com.guardianai.app.data.RequestResolveWrite
+import com.guardianai.app.data.ScheduleDto
+import com.guardianai.app.data.ScheduleWriteRequest
+import com.guardianai.app.data.ScheduleEnabledUpdate
 import com.guardianai.app.data.InstantLockUpdateRequest
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.InstalledAppsSyncResponse
@@ -106,17 +113,35 @@ interface ApiService {
     @POST("devices/fcm-token")
     suspend fun registerFcmToken(@Body request: FcmTokenRequest): Map<String, Boolean>
 
-    @PATCH("policies/{childUserId}/age-group")
+    @PATCH("family/child/{childUserId}/age-group")
     suspend fun updateChildAgeGroup(
         @Path("childUserId") childUserId: Int,
         @Body request: AgeGroupUpdateRequest,
-    ): PoliciesMyResponse
+    ): ChildAgeGroupRead
 
-    @PATCH("policies/{childUserId}/instant-lock")
+    @POST("policies/instant-lock/{childUserId}")
     suspend fun updateChildInstantLock(
         @Path("childUserId") childUserId: Int,
         @Body request: InstantLockUpdateRequest,
-    ): PoliciesMyResponse
+    ): InstantLockRead
+
+    @GET("requests/{childUserId}")
+    suspend fun getChildRequests(@Path("childUserId") childUserId: Int): List<ChildRequestDto>
+
+    @POST("requests/{requestId}/resolve")
+    suspend fun resolveRequest(@Path("requestId") requestId: Int, @Body request: RequestResolveWrite): ChildRequestDto
+
+    @GET("policies/schedules/{childUserId}")
+    suspend fun getSchedules(@Path("childUserId") childUserId: Int): List<ScheduleDto>
+
+    @POST("policies/schedules/{childUserId}")
+    suspend fun createSchedule(@Path("childUserId") childUserId: Int, @Body request: ScheduleWriteRequest): ScheduleDto
+
+    @DELETE("policies/schedules/{childUserId}/{scheduleId}")
+    suspend fun deleteSchedule(@Path("childUserId") childUserId: Int, @Path("scheduleId") scheduleId: Int)
+
+    @POST("policies/schedules/{childUserId}/{scheduleId}/toggle")
+    suspend fun toggleSchedule(@Path("childUserId") childUserId: Int, @Path("scheduleId") scheduleId: Int, @Body request: ScheduleEnabledUpdate): ScheduleDto
 
     @PUT("policies/my/installed-apps")
     suspend fun syncInstalledApps(
@@ -135,7 +160,7 @@ interface ApiService {
     suspend fun upsertPolicy(
         @Path("childUserId") childUserId: Int,
         @Body request: PolicyWriteRequest,
-    ): AppPolicyDto
+    ): AppPolicyDto?
 
     @DELETE("policies/{childUserId}/{packageName}")
     suspend fun deletePolicy(

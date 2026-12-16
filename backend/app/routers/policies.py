@@ -354,13 +354,13 @@ def list_child_policies(
     return [_to_read(policy) for policy in policies]
 
 
-@router.put("/{child_user_id}", response_model=PolicyRead)
+@router.put("/{child_user_id}", response_model=PolicyRead | None)
 def upsert_child_policy(
     child_user_id: int,
     payload: PolicyWrite,
     current_user: User = Depends(require_roles(UserRole.PARENT)),
     session: Session = Depends(get_session),
-) -> PolicyRead:
+) -> PolicyRead | None:
     child = _family_child(session, current_user, child_user_id)
     assert child.id is not None and current_user.family_id is not None
     policy = session.exec(
@@ -369,6 +369,12 @@ def upsert_child_policy(
             AppRestrictionPolicy.package_name == payload.package_name,
         )
     ).first()
+    if not payload.is_blocked and payload.time_limit_mins is None:
+        if policy is not None:
+            session.delete(policy)
+            session.commit()
+            send_policy_sync(session, child.id)
+        return None
     if policy is None:
         policy = AppRestrictionPolicy(
             family_id=current_user.family_id,

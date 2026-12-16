@@ -232,6 +232,8 @@ def test_schedule_lock_age_and_policy_bundle(client: TestClient) -> None:
     )
     assert locked.status_code == 200
     assert locked.json()["instant_locked"] is True
+    member_after_lock = client.get("/family", headers=parent_headers).json()["members"]
+    assert next(item for item in member_after_lock if item["id"] == child_id)["instant_locked"] is True
     assert client.post(
         f"/policies/instant-lock/{child_id}",
         json={"instant_locked": False},

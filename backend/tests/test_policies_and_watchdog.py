@@ -111,6 +111,36 @@ def test_parent_policy_crud_and_strict_schema(client):
     ).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("package_name", "app_name"),
+    [
+        ("com.android.camera", "Camera"),
+        ("com.android.calculator2", "Calculator"),
+        ("com.mi.android.globalFileexplorer", "App Vault"),
+    ],
+)
+def test_allow_policy_write_clears_existing_blocked_rule(client, package_name, app_name):
+    family = _create_family(client, f"allow{app_name.lower().replace(' ', '')}")
+    child_id = family["child"]["user"]["id"]
+    path = f"/policies/{child_id}"
+    blocked = client.put(
+        path,
+        json=_policy_payload(package_name, app_name=app_name, is_blocked=True, time_limit_mins=None),
+        headers=family["parent_headers"],
+    )
+    assert blocked.status_code == 200
+    allowed = client.put(
+        path,
+        json=_policy_payload(package_name, app_name=app_name, is_blocked=False, time_limit_mins=None),
+        headers=family["parent_headers"],
+    )
+    assert allowed.status_code == 200
+    assert allowed.json() is None
+    assert all(item["package_name"] != package_name for item in client.get(
+        path, headers=family["parent_headers"],
+    ).json())
+
+
 def test_parent_cannot_manage_policies_outside_family_and_child_cannot_modify(client):
     family_a = _create_family(client, "policyfa")
     family_b = _create_family(client, "policyfb")
