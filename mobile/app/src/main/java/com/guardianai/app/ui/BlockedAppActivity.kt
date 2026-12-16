@@ -2,6 +2,7 @@ package com.guardianai.app.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -32,9 +33,26 @@ import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianTheme
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import com.guardianai.app.data.AppPolicyEnforcement
+import com.guardianai.app.data.FamilyRuleCache
+import com.guardianai.app.data.CachedFamilyRulesEntity
+import com.guardianai.app.data.CachedPolicyEntity
+import com.guardianai.app.data.UsageCollector
+import com.guardianai.app.sync.BLOCK_SCREEN_POLICY_SYNC_INTERVAL_MS
+import com.guardianai.app.sync.syncChildPoliciesToCache
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BlockedAppActivity : ComponentActivity() {
+    private var policyMonitorJob: Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         showBlockedScreen(intent)
@@ -44,6 +62,86 @@ class BlockedAppActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         showBlockedScreen(intent)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startPolicyMonitor()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startPolicyMonitor()
+    }
+
+    override fun onPause() {
+        policyMonitorJob?.cancel()
+        policyMonitorJob = null
+        super.onPause()
+    }
+
+    private fun startPolicyMonitor() {
+        policyMonitorJob?.cancel()
+        policyMonitorJob = lifecycleScope.launch(Dispatchers.IO) {
+            val container = (application as GuardianApplication).container
+            val session = container.tokenStore.currentSession()
+                ?.takeIf { it.role == UserRole.CHILD } ?: return@launch
+            val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME)
+                ?.takeIf(String::isNotBlank) ?: return@launch
+            val dao = container.database.telemetryDao()
+
+            val roomObserver = launch {
+                combine(
+                    dao.observePolicies(session.userId),
+                    dao.observeFamilyRules(session.userId),
+                ) { policies, familyRules -> policies to familyRules }
+                    .collect { (policies, familyRules) ->
+                        if (shouldDismissBlock(packageName, policies, familyRules)) {
+                            withContext(Dispatchers.Main) { finish() }
+                        }
+                    }
+            }
+
+            try {
+                while (isActive && !isFinishing) {
+                    try {
+                        syncChildPoliciesToCache(container.api, dao, session.userId)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        Log.w(TAG, "Block screen policy refresh failed.")
+                    }
+                    val policies = dao.activePolicies(session.userId)
+                    val familyRules = dao.getFamilyRules(session.userId)
+                    if (shouldDismissBlock(packageName, policies, familyRules)) {
+                        withContext(Dispatchers.Main) { finish() }
+                        break
+                    }
+                    delay(BLOCK_SCREEN_POLICY_SYNC_INTERVAL_MS)
+                }
+            } finally {
+                roomObserver.cancel()
+            }
+        }
+    }
+
+    private suspend fun shouldDismissBlock(
+        packageName: String,
+        policies: List<CachedPolicyEntity>,
+        cachedFamilyRules: CachedFamilyRulesEntity?,
+    ): Boolean {
+        val policy = policies.firstOrNull { it.packageName == packageName }
+        val minutes = if (policy?.timeLimitMins != null && !policy.isBlocked) {
+            UsageCollector.todayMinutesForPackage(this, packageName)
+        } else 0
+        val familyRules = FamilyRuleCache.decodeFailClosed(cachedFamilyRules) {
+            Log.e(TAG, "Cached family rules are corrupted; retaining fail-closed enforcement.")
+        }
+        return AppPolicyEnforcement.reason(
+            policy = policy,
+            todayMinutes = minutes,
+            packageName = packageName,
+            familyRules = familyRules,
+            homePackageName = UsageCollector.homeLauncherPackage(this),
+        ) == null
     }
 
     private fun showBlockedScreen(sourceIntent: Intent) {
@@ -113,6 +211,7 @@ class BlockedAppActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAG = "GuardianBlockedActivity"
         const val EXTRA_REASON = "policy_block_reason"
         const val EXTRA_APP_NAME = "policy_app_name"
         const val EXTRA_PACKAGE_NAME = "policy_package_name"

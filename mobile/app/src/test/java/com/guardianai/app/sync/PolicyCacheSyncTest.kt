@@ -1,12 +1,44 @@
 package com.guardianai.app.sync
 
 import com.guardianai.app.data.AppPolicyDto
+import com.guardianai.app.data.AppPolicyEnforcement
 import com.guardianai.app.data.CachedPolicyEntity
+import com.guardianai.app.data.PolicyBlockReason
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PolicyCacheSyncTest {
+    @Test
+    fun threeSecondPolicySyncReplacementClearsTheCurrentBlockReason() = runBlocking {
+        assertEquals(3_000L, POLICY_SYNC_INTERVAL_MS)
+        val cache = mutableListOf(
+            cachedPolicy(CHILD_ID, "com.android.calculator2", "Calculator", blocked = true),
+        )
+        assertEquals(
+            PolicyBlockReason.APP_BLOCKED,
+            AppPolicyEnforcement.reason(
+                cache.single(),
+                todayMinutes = 0,
+                packageName = "com.android.calculator2",
+            ),
+        )
+
+        replaceCachedPolicySnapshot(CHILD_ID, emptyList()) { childId, replacement ->
+            cache.removeAll { it.childUserId == childId }
+            cache.addAll(replacement)
+        }
+
+        assertNull(
+            AppPolicyEnforcement.reason(
+                cache.firstOrNull { it.packageName == "com.android.calculator2" },
+                todayMinutes = 0,
+                packageName = "com.android.calculator2",
+            ),
+        )
+    }
+
     @Test
     fun serverSnapshotRemovesDeletedAndAllowedPackages() = runBlocking {
         val cache = mutableListOf(

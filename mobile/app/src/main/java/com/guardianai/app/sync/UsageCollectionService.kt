@@ -82,12 +82,7 @@ class UsageCollectionService : Service() {
                     stopSelf()
                     break
                 }
-                val observedActivePackage = if (interactive && usageGranted) {
-                    UsageCollector.foregroundPackage(this@UsageCollectionService, ACTIVE_APP_LOOKBACK_MS)
-                } else null
-                val activePackage = observedActivePackage?.takeIf { observed ->
-                    GuardianAccessibilityService.lastKnownForegroundPackage?.let { it == observed } ?: true
-                }
+                val activePackage = if (interactive) currentForegroundPackage(usageGranted) else null
                 val nextExceptionExpiry = activePackage?.let {
                     enforcePolicy(it, database)
                 }
@@ -110,24 +105,19 @@ class UsageCollectionService : Service() {
                     }
                 }
 
-                if (interactive && now - lastPolicyRefreshAt >= POLICY_REFRESH_INTERVAL_MS &&
+                if (now - lastPolicyRefreshAt >= POLICY_SYNC_INTERVAL_MS &&
                     policyRefreshJob?.isActive != true
                 ) {
                     lastPolicyRefreshAt = now
                     policyRefreshJob = serviceScope.launch {
                         try {
-                            val policies = container.api.getMyPolicies()
-                            replaceCachedPolicySnapshot(
+                            syncChildPoliciesToCache(
+                                container.api,
+                                database.telemetryDao(),
                                 session.userId,
-                                policies.effectivePolicies,
-                                database.telemetryDao()::replacePolicies,
                             )
-                            database.telemetryDao().saveFamilyRules(
-                                com.guardianai.app.data.FamilyRuleCache.fromResponse(
-                                    policies,
-                                    session.userId,
-                                ),
-                            )
+                            currentForegroundPackage(UsageAccess.isGranted(this@UsageCollectionService))
+                                ?.let { enforcePolicy(it, database) }
                         } catch (error: HttpException) {
                             Log.w(TAG, "Policy refresh failed with HTTP ${error.code()}.")
                         } catch (error: IOException) {
@@ -240,6 +230,24 @@ class UsageCollectionService : Service() {
         )
     }
 
+    private fun currentForegroundPackage(usageGranted: Boolean): String? {
+        val homePackage = UsageCollector.homeLauncherPackage(this)
+        val windowPackage = GuardianAccessibilityService.lastKnownForegroundPackage
+        if (windowPackage == homePackage || windowPackage == packageName ||
+            windowPackage == "com.android.systemui"
+        ) return null
+
+        val usagePackage = if (usageGranted) {
+            UsageCollector.foregroundPackage(this, ACTIVE_APP_LOOKBACK_MS)
+        } else null
+        return when {
+            windowPackage != null && usagePackage == windowPackage -> windowPackage
+            windowPackage != null && usagePackage == null -> windowPackage
+            windowPackage == null -> usagePackage
+            else -> null
+        }
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
@@ -269,9 +277,8 @@ class UsageCollectionService : Service() {
         const val CHANNEL_ID = "guardian-usage-collection"
         const val NOTIFICATION_ID = 2701
         const val USAGE_SYNC_INTERVAL_MS = 60 * 1000L
-        const val POLICY_REFRESH_INTERVAL_MS = 10 * 1000L
         const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
-        const val POLICY_POLL_INTERVAL_MS = 5 * 1000L
+        const val POLICY_POLL_INTERVAL_MS = POLICY_SYNC_INTERVAL_MS
         const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
         const val WATCHDOG_REPORT_INTERVAL_MS = 60 * 1000L
     }
