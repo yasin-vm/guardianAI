@@ -293,7 +293,10 @@ export const api = {
   generatePairingCode: () =>
     request<PairingCode>('/family/pairing-code', { method: 'POST' }),
 
-  getUsage: (childId: number) => request<UsageSummary>(`/usage/${childId}`),
+  getUsage: (childId: number, tzOffsetMins: number) =>
+    request<UsageSummary>(
+      `/usage/${childId}?tz_offset_mins=${encodeURIComponent(tzOffsetMins)}`,
+    ),
 
   getLiveLocation: (childId: number) =>
     request<LiveLocation>(`/location/${childId}/live`),

@@ -9,6 +9,7 @@ interface DashboardPageProps {
   usageState: LoadState
   usageError: string | null
   location: LiveLocation | null
+  locationIsStale: boolean
   locationState: LoadState
   locationError: string | null
 }
@@ -54,19 +55,25 @@ export function DashboardPage({
   usageState,
   usageError,
   location,
+  locationIsStale,
   locationState,
   locationError,
 }: DashboardPageProps) {
   const usageEntries = [...(usage?.entries ?? [])]
     .sort((left, right) => right.duration_mins - left.duration_mins)
   const maxDuration = Math.max(1, ...usageEntries.map((entry) => entry.duration_mins))
-  const primaryLocation = location?.devices.find(
-    (device) => device.latest_lat !== null && device.latest_lng !== null,
-  )
-  const openStreetMapUrl = primaryLocation
-    ? `https://www.openstreetmap.org/?mlat=${primaryLocation.latest_lat}&mlon=${primaryLocation.latest_lng}#map=15/${primaryLocation.latest_lat}/${primaryLocation.latest_lng}`
+  const primaryLocation = location?.devices
+    .filter((device) => device.last_seen_at !== null)
+    .sort(
+      (left, right) =>
+        new Date(right.last_seen_at!).getTime() - new Date(left.last_seen_at!).getTime(),
+    )[0]
+  const hasCoordinates = primaryLocation !== undefined &&
+    primaryLocation.latest_lat !== null &&
+    primaryLocation.latest_lng !== null
+  const googleMapsUrl = primaryLocation && hasCoordinates
+    ? `https://www.google.com/maps?q=${primaryLocation.latest_lat},${primaryLocation.latest_lng}`
     : null
-
   return (
     <div className="page-stack">
       <section className="welcome-strip">
@@ -142,33 +149,50 @@ export function DashboardPage({
           {locationState === 'ready' && location && (
             primaryLocation ? (
               <div className="location-details">
-                <div className="coordinate-box">
-                  <span className="detail-label">Latest coordinates</span>
-                  <strong>
-                    {primaryLocation.latest_lat?.toFixed(5)}, {primaryLocation.latest_lng?.toFixed(5)}
-                  </strong>
-                  <span className="detail-muted">{primaryLocation.device_name}</span>
-                </div>
+                {locationIsStale && (
+                  <div className="stale-data-notice" role="note">
+                    This location and battery reading may be out of date. Open the Child app
+                    and tap “Update location now” to refresh it.
+                  </div>
+                )}
+                {hasCoordinates ? (
+                  <div className="coordinate-box">
+                    <span className="detail-label">Latest coordinates</span>
+                    <strong>
+                      {primaryLocation.latest_lat?.toFixed(5)}, {primaryLocation.latest_lng?.toFixed(5)}
+                    </strong>
+                    {googleMapsUrl && (
+                      <a
+                        className="map-link"
+                        href={googleMapsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open in Maps <ExternalLink size={15} />
+                      </a>
+                    )}
+                    <span className="detail-muted">{primaryLocation.device_name}</span>
+                  </div>
+                ) : (
+                  <div className="empty-location">
+                    <MapPin size={23} />
+                    <span>No shared location is available right now.</span>
+                  </div>
+                )}
                 <div className="location-meta">
                   <div className="meta-item">
                     <Battery size={17} />
-                    <span>{primaryLocation.battery_level ?? '—'}% battery</span>
+                    <span>
+                      {primaryLocation.battery_level === null
+                        ? 'Battery unavailable'
+                        : `${primaryLocation.battery_level}% battery${locationIsStale ? ' (stale)' : ''}`}
+                    </span>
                   </div>
                   <div className="meta-item">
                     <Clock3 size={17} />
                     <span>Updated {formatTimestamp(primaryLocation.last_seen_at)}</span>
                   </div>
                 </div>
-                {openStreetMapUrl && (
-                  <a
-                    className="map-link"
-                    href={openStreetMapUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open in OpenStreetMap <ExternalLink size={15} />
-                  </a>
-                )}
               </div>
             ) : (
               <div className="empty-location">

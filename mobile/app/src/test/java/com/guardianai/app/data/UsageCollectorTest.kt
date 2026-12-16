@@ -1,0 +1,215 @@
+package com.guardianai.app.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class UsageCollectorTest {
+    @Test
+    fun activeForegroundSessionCountsWithoutPauseEvent() {
+        val now = DAY_START + 35 * MINUTE
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                screenEvent(atMinute = 0, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = now,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+
+        assertEquals(30 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun sessionCrossingMidnightCountsOnlyTimeFromToday() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                screenEvent(atMinute = -11, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
+                ForegroundUsageEvent(
+                    packageName = TARGET_PACKAGE,
+                    timestampMs = DAY_START - 10 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 10 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+
+        assertEquals(10 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun completedAndLiveSessionsReevaluateTheDailyLimit() {
+        val now = DAY_START + 40 * MINUTE
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                screenEvent(atMinute = 0, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                event(atMinute = 15, type = ForegroundUsageEventType.PAUSED),
+                event(atMinute = 20, type = ForegroundUsageEventType.RESUMED),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = now,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+        val liveMillis = totals[TARGET_PACKAGE] ?: 0L
+        val liveMinutes = (liveMillis / MINUTE).toInt()
+        val policy = CachedPolicyEntity(
+            childUserId = 1,
+            packageName = TARGET_PACKAGE,
+            appName = "Example",
+            timeLimitMins = 30,
+            isBlocked = false,
+            updatedAt = "2026-12-13T00:00:00Z",
+        )
+
+        assertEquals(30 * MINUTE, liveMillis)
+        assertEquals(null, AppPolicyEnforcement.reason(policy, liveMinutes - 1))
+        assertEquals(
+            PolicyBlockReason.TIME_LIMIT_REACHED,
+            AppPolicyEnforcement.reason(policy, liveMinutes),
+        )
+    }
+
+    @Test
+    fun guardianAppAndPreviousDayUsageAreExcludedFromTodayTotals() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                ForegroundUsageEvent(
+                    packageName = TARGET_PACKAGE,
+                    timestampMs = DAY_START - 2 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+                event(atMinute = 10, type = ForegroundUsageEventType.PAUSED),
+                ForegroundUsageEvent(
+                    packageName = GUARDIAN_PACKAGE,
+                    timestampMs = DAY_START + 12 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+                ForegroundUsageEvent(
+                    packageName = LAUNCHER_PACKAGE,
+                    timestampMs = DAY_START + 13 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 20 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+
+        assertEquals(10 * MINUTE, totals[TARGET_PACKAGE])
+        assertEquals(false, totals.containsKey(GUARDIAN_PACKAGE))
+        assertEquals(false, totals.containsKey(LAUNCHER_PACKAGE))
+    }
+
+    @Test
+    fun screenBecomingNonInteractiveStopsTheForegroundTimer() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                screenEvent(atMinute = 0, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                screenEvent(atMinute = 15, type = ForegroundUsageEventType.SCREEN_NON_INTERACTIVE),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 60 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = false,
+        )
+
+        assertEquals(10 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun resumingAnotherAppClosesThePreviousAppsTimer() {
+        val secondPackage = "com.example.second"
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                screenEvent(atMinute = 0, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                ForegroundUsageEvent(
+                    packageName = secondPackage,
+                    timestampMs = DAY_START + 15 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 25 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+
+        assertEquals(10 * MINUTE, totals[TARGET_PACKAGE])
+        assertEquals(10 * MINUTE, totals[secondPackage])
+    }
+
+    @Test
+    fun screenOffBeforeMidnightCannotAccumulateUsageAcrossTheNextDay() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                screenEvent(atMinute = -30, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
+                ForegroundUsageEvent(
+                    packageName = TARGET_PACKAGE,
+                    timestampMs = DAY_START - 20 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+                screenEvent(atMinute = 5, type = ForegroundUsageEventType.SCREEN_NON_INTERACTIVE),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 23 * 60 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = false,
+        )
+
+        assertEquals(5 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun currentPowerStateAllowsCountingAnOpenForegroundSession() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(event(atMinute = 5, type = ForegroundUsageEventType.RESUMED)),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 35 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+
+        assertEquals(30 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    private fun event(
+        atMinute: Int,
+        type: ForegroundUsageEventType,
+    ) = ForegroundUsageEvent(
+        packageName = TARGET_PACKAGE,
+        timestampMs = DAY_START + atMinute * MINUTE,
+        type = type,
+    )
+
+    private fun screenEvent(
+        atMinute: Int,
+        type: ForegroundUsageEventType,
+    ) = ForegroundUsageEvent(
+        packageName = null,
+        timestampMs = DAY_START + atMinute * MINUTE,
+        type = type,
+    )
+
+    private companion object {
+        const val TARGET_PACKAGE = "com.example.app"
+        const val GUARDIAN_PACKAGE = "com.guardianai.app"
+        const val LAUNCHER_PACKAGE = "com.mi.android.globallauncher"
+        const val MINUTE = 60_000L
+        const val DAY_START = 3 * 24 * 60 * 60 * 1000L
+        val IGNORED_PACKAGES = setOf(
+            GUARDIAN_PACKAGE,
+            LAUNCHER_PACKAGE,
+            "com.android.systemui",
+            "android",
+        )
+    }
+}

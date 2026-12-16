@@ -3,6 +3,7 @@ package com.guardianai.app.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,16 +21,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -56,9 +58,6 @@ import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 import kotlinx.coroutines.delay
 
 private data class ChildDestination(
@@ -97,6 +96,19 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = viewModel::refreshChildData,
+                        enabled = !state.busy,
+                    ) {
+                        if (state.busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(4.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                        }
+                    }
                     StatusPill(
                         label = "Private by default",
                         active = true,
@@ -157,7 +169,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 }
             }
             when (selectedTab) {
-                0 -> MyUsageScreen(state, viewModel)
+                0 -> MyUsageScreen(state)
                 1 -> PrivacyConsentScreen(state, viewModel)
                 2 -> AuditHistoryScreen(state)
                 else -> PermissionsOnboardingScreen(state, viewModel)
@@ -167,18 +179,10 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
 }
 
 @Composable
-private fun MyUsageScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
-    val zone = remember { ZoneId.systemDefault() }
-    val today = remember { LocalDate.now(zone) }
-    val todayEvents = state.localUsage.filter { event ->
-        Instant.ofEpochMilli(event.recordedAt).atZone(zone).toLocalDate() == today
-    }
-    val totalMinutes = todayEvents.sumOf { it.durationMins }
-    val appUsage = todayEvents
-        .groupBy { it.packageName }
-        .map { (_, events) ->
-            events.first().appName to events.sumOf { it.durationMins }
-        }
+private fun MyUsageScreen(state: GuardianUiState) {
+    val totalMinutes = state.localUsage.sumOf { it.durationMins }
+    val appUsage = state.localUsage
+        .map { it.appName to it.durationMins }
         .sortedByDescending { it.second }
     val peakMinutes = appUsage.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
     val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
@@ -267,12 +271,6 @@ private fun MyUsageScreen(state: GuardianUiState, viewModel: GuardianViewModel) 
                             }
                         }
                     }
-                    OutlinedButton(
-                        onClick = viewModel::syncPoliciesNow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Sync family rules")
-                    }
                 }
             }
         }
@@ -323,19 +321,22 @@ private fun MyUsageScreen(state: GuardianUiState, viewModel: GuardianViewModel) 
                 }
             }
         }
-        item {
-            Button(
-                onClick = viewModel::syncUsageNow,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (sharingEnabled) "Sync consented usage" else "Keep usage on this device")
-            }
-        }
     }
 }
 
 @Composable
 private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+    val context = LocalContext.current
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissions ->
+        if (permissions.values.any { it }) {
+            viewModel.updateCurrentLocation(context)
+        } else {
+            viewModel.showMessage("Location permission was not granted.")
+        }
+    }
+    val liveLocationGranted = hasGrantedConsent(state.consents, ConsentType.LIVE_LOCATION)
     val descriptions = mapOf(
         ConsentType.USAGE_SUMMARY to "Let your parent see app names and time spent.",
         ConsentType.FLAGGED_SEARCHES to "Let your parent see content you choose to share for safety.",
@@ -387,6 +388,49 @@ private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianView
                         onCheckedChange = { viewModel.updateConsent(permission, it) },
                         enabled = !state.busy,
                     )
+                }
+            }
+        }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Live location", style = MaterialTheme.typography.titleMedium)
+                    StatusPill(
+                        label = if (liveLocationGranted) "Sharing enabled" else "Not shared",
+                        active = liveLocationGranted,
+                    )
+                    Text(
+                        "Location is shared only while Live location consent is on. You can update it whenever you choose.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = {
+                            val fineGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val coarseGranted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (fineGranted || coarseGranted) {
+                                viewModel.updateCurrentLocation(context)
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ),
+                                )
+                            }
+                        },
+                        enabled = liveLocationGranted && !state.busy,
+                    ) {
+                        Text("Update location now")
+                    }
                 }
             }
         }
@@ -478,17 +522,6 @@ private fun PermissionsOnboardingScreen(
         usageAccessEnabled = UsageAccess.isGranted(context)
         if (usageAccessEnabled) viewModel.startUsageCollection(context)
     }
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { permissions ->
-        if (permissions.values.any { it }) {
-            viewModel.updateCurrentLocation(context)
-        } else {
-            viewModel.showMessage("Location permission was not granted.")
-        }
-    }
-    val liveLocationGranted = hasGrantedConsent(state.consents, ConsentType.LIVE_LOCATION)
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -560,9 +593,21 @@ private fun PermissionsOnboardingScreen(
                         "If collection pauses, review your device's battery settings. You can use GuardianAI without disabling battery protection.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text("Xiaomi: review Autostart and background activity settings.")
+                    Text(
+                        "Xiaomi/MIUI: allow Autostart and enable Display pop-up windows while running in background for GuardianAI.",
+                    )
                     Text("Samsung: check whether GuardianAI is in Sleeping apps.")
                     Text("Oppo: review Auto-launch and background activity.")
+                    Button(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                    .setData(Uri.fromParts("package", context.packageName, null)),
+                            )
+                        },
+                    ) {
+                        Text("Open app info")
+                    }
                     Button(
                         onClick = {
                             context.startActivity(
@@ -571,49 +616,6 @@ private fun PermissionsOnboardingScreen(
                         },
                     ) {
                         Text("Review battery settings")
-                    }
-                }
-            }
-        }
-        item {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("Live location", style = MaterialTheme.typography.titleMedium)
-                    StatusPill(
-                        label = if (liveLocationGranted) "Sharing enabled" else "Not shared",
-                        active = liveLocationGranted,
-                    )
-                    Text(
-                        "Location is shared only after you grant consent and choose to send the latest available location.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(
-                        onClick = {
-                            val fineGranted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            val coarseGranted = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.ACCESS_COARSE_LOCATION,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (fineGranted || coarseGranted) {
-                                viewModel.updateCurrentLocation(context)
-                            } else {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    ),
-                                )
-                            }
-                        },
-                        enabled = liveLocationGranted && !state.busy,
-                    ) {
-                        Text("Share latest available location")
                     }
                 }
             }

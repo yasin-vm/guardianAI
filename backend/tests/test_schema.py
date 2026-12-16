@@ -26,6 +26,7 @@ EXPECTED_TABLES = {
     "consent_permissions",
     "consent_history",
     "usage_logs",
+    "location_history",
     "app_restriction_policies",
     "child_installed_apps",
     "flagged_content_logs",

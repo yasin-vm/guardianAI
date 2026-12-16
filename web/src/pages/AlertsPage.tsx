@@ -7,9 +7,20 @@ interface AlertsPageProps {
   state: LoadState
   error: string | null
   onMarkRead: (alertId: number) => void
+  onMarkAllRead: () => void
+  showProtectionRestoredBanner: boolean
 }
 
-export function AlertsPage({ alerts, state, error, onMarkRead }: AlertsPageProps) {
+export function AlertsPage({
+  alerts,
+  state,
+  error,
+  onMarkRead,
+  onMarkAllRead,
+  showProtectionRestoredBanner,
+}: AlertsPageProps) {
+  const unreadCount = alerts.filter((alert) => !alert.is_read).length
+
   return (
     <div className="page-stack">
       <div className="page-heading">
@@ -18,11 +29,24 @@ export function AlertsPage({ alerts, state, error, onMarkRead }: AlertsPageProps
           <h1>Safety alerts</h1>
           <p>Device and watchdog notices from your family.</p>
         </div>
-        <span className="count-badge">{alerts.filter((alert) => !alert.is_read).length} new</span>
+        <div className="alert-heading-actions">
+          <span className="count-badge">{unreadCount} new</span>
+          {unreadCount > 0 && (
+            <button type="button" className="secondary-button" onClick={onMarkAllRead}>
+              Mark all read
+            </button>
+          )}
+        </div>
       </div>
 
       {state === 'loading' && <div className="loading-skeleton" />}
       {state === 'error' && <div className="form-alert error-alert">{error}</div>}
+      {state === 'ready' && showProtectionRestoredBanner && (
+        <div className="restored-alert-banner" role="status">
+          <CheckCheck size={18} />
+          <span>A device protection permission has been restored.</span>
+        </div>
+      )}
       {state === 'ready' && alerts.length === 0 && (
         <section className="panel empty-panel">
           <div className="empty-icon"><ShieldAlert size={25} /></div>
@@ -53,12 +77,11 @@ export function AlertsPage({ alerts, state, error, onMarkRead }: AlertsPageProps
               {!alert.is_read && (
                 <button
                   type="button"
-                  className="icon-action"
-                  title="Mark alert as read"
-                  aria-label="Mark alert as read"
+                  className="secondary-button mark-read-button"
                   onClick={() => onMarkRead(alert.id)}
                 >
                   <CheckCheck size={18} />
+                  <span>Mark read</span>
                 </button>
               )}
             </article>

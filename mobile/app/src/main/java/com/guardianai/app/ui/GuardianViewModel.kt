@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -51,6 +52,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,10 +61,14 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
 import java.io.IOException
+import java.time.Duration
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,6 +76,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
+private const val MAX_LAST_KNOWN_AGE_MILLIS = 2 * 60 * 1_000L
 
 data class GuardianUiState(
     val session: UserSession? = null,
@@ -157,15 +165,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             TelemetryWork.syncNow(getApplication())
         }
         fetchChildData()
-        if (permission == ConsentType.LIVE_LOCATION && granted &&
-            hasLocationPermission(getApplication())
-        ) {
-            shareCurrentLocation(getApplication())
-        }
     }
 
     fun refreshChildData() = runAction {
         fetchChildData()
+        if (hasGrantedConsent(_state.value.consents, ConsentType.USAGE_SUMMARY)) {
+            TelemetryWork.syncNow(getApplication())
+        }
+        refreshWatchdogStatus()
     }
 
     fun refreshParentDashboard() = runAction {
@@ -194,19 +201,6 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     fun selectChild(child: FamilyMemberDto) = runAction {
         _state.update { it.copy(selectedChild = child, message = null) }
         loadParentChildData(child)
-    }
-
-    fun syncUsageNow() {
-        TelemetryWork.syncNow(getApplication())
-        _state.update { it.copy(message = "Usage sync queued; local data is retained.") }
-    }
-
-    fun syncPoliciesNow() = runAction {
-        val policies = container.api.getMyPolicies()
-        saveCachedPolicies(policies)
-        _state.update {
-            it.copy(policies = policies, message = "Family rules are up to date.")
-        }
     }
 
     fun savePolicy(
@@ -324,23 +318,72 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             }
             return
         }
-        val location = withContext(Dispatchers.IO) {
-            manager.getProviders(true)
-                .mapNotNull(manager::getLastKnownLocation)
-                .maxByOrNull { it.time }
-                ?: requestFreshLocation(manager)
-        }
-        if (location == null) {
+        if (!hasLocationPermission(context)) {
             _state.update {
-                it.copy(message = "Could not get a location fix. Check your signal and try again.")
+                it.copy(message = "Location permission is required before this phone can update.")
             }
             return
         }
-        val batteryManager = context.getSystemService(BatteryManager::class.java)
-        val batteryLevel = batteryManager
-            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-            .coerceIn(0, 100)
-        container.api.updateLocation(
+        val enabledProviders = manager.getProviders(true).filter { provider ->
+            provider == LocationManager.GPS_PROVIDER ||
+                provider == LocationManager.NETWORK_PROVIDER ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    provider == LocationManager.FUSED_PROVIDER)
+        }
+        if (enabledProviders.isEmpty()) {
+            _state.update {
+                it.copy(
+                    message = "Location update failed: GPS, network, and fused providers are disabled. " +
+                        "Battery and location were not uploaded.",
+                )
+            }
+            return
+        }
+        val location = try {
+            withContext(Dispatchers.IO) {
+                val recentLastKnown = enabledProviders
+                    .mapNotNull(manager::getLastKnownLocation)
+                    .filter(::isRecentLocation)
+                    .maxByOrNull { it.time }
+                recentLastKnown ?: requestFreshLocation(manager, enabledProviders)
+                ?.takeIf(::isRecentLocation)
+            }
+        } catch (_: SecurityException) {
+            _state.update {
+                it.copy(
+                    message = "Location update failed: Android denied access to the enabled location providers.",
+                )
+            }
+            return
+        }
+        if (location == null) {
+            val providers = enabledProviders.joinToString { provider ->
+                when (provider) {
+                    LocationManager.GPS_PROVIDER -> "GPS"
+                    LocationManager.NETWORK_PROVIDER -> "network"
+                    else -> "fused"
+                }
+            }
+            _state.update {
+                it.copy(
+                    message = "Location update failed: no fix returned by enabled provider(s) " +
+                        "$providers within ${LOCATION_FIX_TIMEOUT_MILLIS / 1_000} seconds. " +
+                        "Battery and location were not uploaded.",
+                )
+            }
+            return
+        }
+        val batteryLevel = currentBatteryLevel(context)
+        if (batteryLevel == null) {
+            _state.update {
+                it.copy(
+                    message = "Location was found, but Android did not provide a valid battery percentage; " +
+                        "no device update was uploaded.",
+                )
+            }
+            return
+        }
+        val update = container.api.updateLocation(
             LocationUpdateRequest(
                 device_id = deviceId,
                 latitude = location.latitude,
@@ -348,7 +391,32 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 battery_level = batteryLevel,
             ),
         )
-        _state.update { it.copy(message = "Latest available location shared with your family.") }
+        if (update.device_id != deviceId) {
+            _state.update {
+                it.copy(message = "Location update did not match this phone's paired device.")
+            }
+            return
+        }
+        _state.update {
+            it.copy(message = "Location and battery updated for this phone (${update.battery_level}%).")
+        }
+    }
+
+    private fun currentBatteryLevel(context: Context): Int? {
+        val batteryIntent = context.registerReceiver(
+            null,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+        )
+        val broadcastLevel = batteryIntent?.let { intent ->
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
+        }
+        if (broadcastLevel != null) return broadcastLevel
+
+        return context.getSystemService(BatteryManager::class.java)
+            ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 }
     }
 
     private fun hasLocationPermission(context: Context): Boolean =
@@ -361,18 +429,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 Manifest.permission.ACCESS_COARSE_LOCATION,
             ) == PackageManager.PERMISSION_GRANTED
 
-    private suspend fun requestFreshLocation(manager: LocationManager): Location? =
+    private fun isRecentLocation(location: Location): Boolean =
+        System.currentTimeMillis() - location.time in 0..MAX_LAST_KNOWN_AGE_MILLIS
+
+    private suspend fun requestFreshLocation(
+        manager: LocationManager,
+        providers: List<String>,
+    ): Location? =
         withTimeoutOrNull(LOCATION_FIX_TIMEOUT_MILLIS) {
-            val enabledProviders = manager.getProviders(true).toSet()
-            val providers = buildList {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    add(LocationManager.FUSED_PROVIDER)
-                }
-                addAll(
-                    listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-                        .filter { it in enabledProviders },
-                )
-            }.distinct()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 requestCurrentLocation(manager, providers)
             } else {
@@ -493,15 +557,57 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         when (session.role) {
             UserRole.CHILD -> {
                 observeLocalUsage()
-                if (session.deviceId != null) {
-                    activateChildTelemetry(session)
-                    viewModelScope.launch { refreshChildData() }
-                }
+                viewModelScope.launch { activateChildSession(session) }
             }
             UserRole.PARENT -> viewModelScope.launch { refreshParentDashboard() }
             UserRole.ADMIN -> _state.update {
                 it.copy(message = "Admin access is not available in the mobile app.")
             }
+        }
+    }
+
+    private suspend fun activateChildSession(session: UserSession) {
+        try {
+            val activeSession = if (session.deviceId != null) {
+                session
+            } else {
+                val family = container.api.getFamily()
+                val device = family.devices
+                    .filter { it.child_user_id == session.userId }
+                    .maxByOrNull { it.last_seen_at.orEmpty() }
+                if (device == null) {
+                    _state.update {
+                        it.copy(message = "Pair this phone with a parent account to continue.")
+                    }
+                    return
+                }
+                container.tokenStore.savePairing(family.id, device.id)
+                session.copy(familyId = family.id, deviceId = device.id).also { restored ->
+                    _state.update { it.copy(session = restored) }
+                }
+            }
+            activateChildTelemetry(activeSession)
+            refreshChildData()
+        } catch (error: HttpException) {
+            _state.update {
+                it.copy(
+                    message = if (error.code() == 404) {
+                        "Pair this phone with a parent account to continue."
+                    } else {
+                        "Could not restore the paired device (HTTP ${error.code()})."
+                    },
+                )
+            }
+        } catch (error: IOException) {
+            _state.update {
+                it.copy(message = "Could not reach GuardianAI to restore this phone's pairing.")
+            }
+        } catch (error: SerializationException) {
+            _state.update {
+                it.copy(message = "GuardianAI returned an unexpected pairing response.")
+            }
+        } catch (error: CancellationException) {
+            throw error
         }
     }
 
@@ -526,8 +632,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private fun observeLocalUsage() {
         if (usageObservation?.isActive != true) {
             usageObservation = viewModelScope.launch {
-                container.database.telemetryDao().observeRecentEvents().collect { events ->
-                    _state.update { it.copy(localUsage = events) }
+                val dao = container.database.telemetryDao()
+                while (isActive) {
+                    val zone = ZoneId.systemDefault()
+                    val now = ZonedDateTime.now(zone)
+                    val dayKey = now.toLocalDate().toString()
+                    val todayObserver = launch {
+                        dao.observeDailyEvents(dayKey).collect { events ->
+                            _state.update { it.copy(localUsage = events) }
+                        }
+                    }
+                    val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(zone)
+                    delay(Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1L))
+                    todayObserver.cancelAndJoin()
+                    _state.update { it.copy(localUsage = emptyList()) }
                 }
             }
         }
@@ -570,6 +688,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 policies = policies,
                 message = null,
             )
+        }
+        if (hasGrantedConsent(consents, ConsentType.LIVE_LOCATION) &&
+            hasLocationPermission(getApplication())
+        ) {
+            shareCurrentLocation(getApplication())
         }
     }
 

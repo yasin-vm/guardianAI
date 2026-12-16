@@ -5,19 +5,20 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.database.sqlite.SQLiteException
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.R
-import com.guardianai.app.data.AccessibilityMonitor
 import com.guardianai.app.data.AppPolicyEnforcement
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.TelemetryDatabase
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UsageCollector
+import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.BlockedAppActivity
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +31,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
-import java.time.LocalDate
 
 class UsageCollectionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -46,56 +46,87 @@ class UsageCollectionService : Service() {
             var lastCollectionAt = 0L
             var lastWatchdogReportAt = 0L
             var lastInstalledAppsSyncAt = 0L
-            var blockedPackage: String? = null
+            var lastPolicyRefreshAt = 0L
+            var policyRefreshJob: Job? = null
+            var installedAppsSyncJob: Job? = null
+            var watchdogReportJob: Job? = null
             while (isActive) {
                 DeviceWatchdog.inspect(this@UsageCollectionService)
                 val now = System.currentTimeMillis()
-                if (now - lastInstalledAppsSyncAt >= INSTALLED_APPS_SYNC_INTERVAL_MS) {
-                    try {
-                        container.api.syncInstalledApps(
-                            InstalledAppsSyncRequest(
-                                apps = InstalledAppCatalog.collect(this@UsageCollectionService),
-                            ),
-                        )
-                    } catch (error: HttpException) {
-                        Log.w(TAG, "Installed app catalog sync failed with HTTP ${error.code()}.")
-                    } catch (error: IOException) {
-                        Log.w(TAG, "Installed app catalog sync is waiting for network access.")
-                    } catch (_: SerializationException) {
-                        Log.w(TAG, "Installed app catalog sync returned an unexpected response.")
-                    }
-                    lastInstalledAppsSyncAt = now
-                }
-                if (now - lastWatchdogReportAt >= WATCHDOG_REPORT_INTERVAL_MS) {
-                    try {
-                        DeviceWatchdog.reportPending(this@UsageCollectionService, container.api)
-                    } catch (error: HttpException) {
-                        Log.w(TAG, "Watchdog report failed with HTTP ${error.code()}.")
-                    } catch (error: IOException) {
-                        Log.w(TAG, "Watchdog report is waiting for network access.")
-                    } catch (_: SerializationException) {
-                        Log.w(TAG, "Watchdog report returned an unexpected response.")
-                    }
-                    lastWatchdogReportAt = now
-                }
                 if (!UsageAccess.isGranted(this@UsageCollectionService)) {
                     stopSelf()
                     break
+                }
+                val session = container.tokenStore.currentSession()
+                if (session?.role != UserRole.CHILD) {
+                    stopSelf()
+                    break
+                }
+                UsageCollector.foregroundPackage(this@UsageCollectionService)?.let {
+                    enforcePolicy(it, database)
                 }
                 if (now - lastCollectionAt >= COLLECTION_INTERVAL_MS) {
                     UsageCollector.collectToday(this@UsageCollectionService, database)
                     lastCollectionAt = now
                 }
-                if (!AccessibilityMonitor.isEnabled(this@UsageCollectionService)) {
-                    val foregroundPackage = UsageCollector.foregroundPackage(this@UsageCollectionService)
-                    if (foregroundPackage != blockedPackage) {
-                        blockedPackage = null
-                        if (foregroundPackage != null && enforcePolicy(foregroundPackage, database)) {
-                            blockedPackage = foregroundPackage
+
+                if (now - lastPolicyRefreshAt >= POLICY_REFRESH_INTERVAL_MS &&
+                    policyRefreshJob?.isActive != true
+                ) {
+                    lastPolicyRefreshAt = now
+                    policyRefreshJob = serviceScope.launch {
+                        try {
+                            val policies = container.api.getMyPolicies()
+                            database.telemetryDao().replacePolicies(
+                                session.userId,
+                                policies.toCachedPolicyEntities(session.userId),
+                            )
+                        } catch (error: HttpException) {
+                            Log.w(TAG, "Policy refresh failed with HTTP ${error.code()}.")
+                        } catch (error: IOException) {
+                            Log.w(TAG, "Policy refresh is waiting for network access.")
+                        } catch (_: SerializationException) {
+                            Log.w(TAG, "Policy refresh returned an unexpected response.")
+                        } catch (error: SQLiteException) {
+                            Log.e(TAG, "Policy refresh could not update the encrypted cache.", error)
                         }
                     }
-                } else {
-                    blockedPackage = null
+                }
+                if (now - lastInstalledAppsSyncAt >= INSTALLED_APPS_SYNC_INTERVAL_MS &&
+                    installedAppsSyncJob?.isActive != true
+                ) {
+                    lastInstalledAppsSyncAt = now
+                    installedAppsSyncJob = serviceScope.launch {
+                        try {
+                            container.api.syncInstalledApps(
+                                InstalledAppsSyncRequest(
+                                    apps = InstalledAppCatalog.collect(this@UsageCollectionService),
+                                ),
+                            )
+                        } catch (error: HttpException) {
+                            Log.w(TAG, "Installed app catalog sync failed with HTTP ${error.code()}.")
+                        } catch (error: IOException) {
+                            Log.w(TAG, "Installed app catalog sync is waiting for network access.")
+                        } catch (_: SerializationException) {
+                            Log.w(TAG, "Installed app catalog sync returned an unexpected response.")
+                        }
+                    }
+                }
+                if (now - lastWatchdogReportAt >= WATCHDOG_REPORT_INTERVAL_MS &&
+                    watchdogReportJob?.isActive != true
+                ) {
+                    lastWatchdogReportAt = now
+                    watchdogReportJob = serviceScope.launch {
+                        try {
+                            DeviceWatchdog.reportPending(this@UsageCollectionService, container.api)
+                        } catch (error: HttpException) {
+                            Log.w(TAG, "Watchdog report failed with HTTP ${error.code()}.")
+                        } catch (error: IOException) {
+                            Log.w(TAG, "Watchdog report is waiting for network access.")
+                        } catch (_: SerializationException) {
+                            Log.w(TAG, "Watchdog report returned an unexpected response.")
+                        }
+                    }
                 }
                 delay(POLICY_POLL_INTERVAL_MS)
             }
@@ -116,23 +147,19 @@ class UsageCollectionService : Service() {
     private suspend fun enforcePolicy(
         targetPackage: String,
         database: TelemetryDatabase,
-    ): Boolean {
+    ) {
         val dao = database.telemetryDao()
         val childUserId = (application as GuardianApplication)
-            .container.tokenStore.currentSession()?.userId ?: return false
-        val policy = dao.getPolicy(childUserId, targetPackage) ?: return false
-        val minutes = (dao.getSnapshot(targetPackage, LocalDate.now().toString())
-            ?.cumulativeTimeMs ?: 0L)
-            .div(60_000L)
-            .toInt()
-        val reason = AppPolicyEnforcement.reason(policy, minutes) ?: return false
+            .container.tokenStore.currentSession()?.userId ?: return
+        val policy = dao.getPolicy(childUserId, targetPackage) ?: return
+        val liveTodayMinutes = UsageCollector.todayMinutesForPackage(this, targetPackage)
+        val reason = AppPolicyEnforcement.reason(policy, liveTodayMinutes) ?: return
         startActivity(
             Intent(this, BlockedAppActivity::class.java)
                 .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
                 .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy.appName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
-        return true
     }
 
     private fun createNotificationChannel() {
@@ -158,6 +185,7 @@ class UsageCollectionService : Service() {
         const val CHANNEL_ID = "guardian-usage-collection"
         const val NOTIFICATION_ID = 2701
         const val COLLECTION_INTERVAL_MS = 60 * 1000L
+        const val POLICY_REFRESH_INTERVAL_MS = 30 * 1000L
         const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
         const val POLICY_POLL_INTERVAL_MS = 5 * 1000L
         const val WATCHDOG_REPORT_INTERVAL_MS = 60 * 1000L

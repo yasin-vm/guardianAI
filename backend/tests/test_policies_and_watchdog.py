@@ -388,10 +388,17 @@ def test_parent_lists_and_acknowledges_family_alerts(client):
 
 
 @pytest.mark.parametrize(
-    "event_type",
-    ["USAGE_ACCESS_DISABLED", "ACCESSIBILITY_DISABLED", "CLOCK_TAMPERED", "HEARTBEAT_MISSED"],
+    ("event_type", "severity"),
+    [
+        ("USAGE_ACCESS_DISABLED", "WARNING"),
+        ("USAGE_ACCESS_RESTORED", "INFO"),
+        ("ACCESSIBILITY_DISABLED", "WARNING"),
+        ("ACCESSIBILITY_RESTORED", "INFO"),
+        ("CLOCK_TAMPERED", "WARNING"),
+        ("HEARTBEAT_MISSED", "WARNING"),
+    ],
 )
-def test_all_supported_watchdog_events_are_accepted(client, event_type):
+def test_all_supported_watchdog_events_are_accepted(client, event_type, severity):
     family = _create_family(client, f"event{event_type.lower()}")
     response = client.post(
         "/alerts/watchdog",
@@ -400,3 +407,4 @@ def test_all_supported_watchdog_events_are_accepted(client, event_type):
     )
     assert response.status_code == 201
     assert response.json()["alert_type"] == event_type
+    assert response.json()["severity"] == severity

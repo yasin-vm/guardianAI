@@ -9,7 +9,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 class GuardianAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -37,11 +36,8 @@ class GuardianAccessibilityService : AccessibilityService() {
             .container.tokenStore.currentSession()?.userId ?: return
         val dao = database.telemetryDao()
         val policy = dao.getPolicy(childUserId, targetPackage) ?: return
-        val today = LocalDate.now().toString()
-        val minutes = (dao.getSnapshot(targetPackage, today)?.cumulativeTimeMs ?: 0L)
-            .div(60_000L)
-            .toInt()
-        val reason = AppPolicyEnforcement.reason(policy, minutes) ?: return
+        val liveTodayMinutes = UsageCollector.todayMinutesForPackage(this, targetPackage)
+        val reason = AppPolicyEnforcement.reason(policy, liveTodayMinutes) ?: return
         val intent = Intent(this, BlockedAppActivity::class.java)
             .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
             .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy.appName)

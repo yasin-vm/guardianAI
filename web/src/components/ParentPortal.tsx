@@ -48,6 +48,19 @@ function loadStateFrom(error: unknown): LoadState {
   return error instanceof ApiError && error.status === 403 ? 'paused' : 'error'
 }
 
+function locationReportIsStale(location: LiveLocation): boolean {
+  const latestSeen = location.devices
+    .map((device) => device.last_seen_at)
+    .filter((timestamp): timestamp is string => timestamp !== null)
+    .filter((timestamp) => Number.isFinite(Date.parse(timestamp)))
+    .sort((left, right) => Date.parse(right) - Date.parse(left))[0]
+  const timestamp = latestSeen ? Date.parse(latestSeen) : Number.NaN
+  return !Number.isFinite(timestamp) ||
+    Date.now() - timestamp > LOCATION_STALE_AFTER_MILLIS
+}
+
+const LOCATION_STALE_AFTER_MILLIS = 15 * 60 * 1000
+
 function NoChildCard({ onPair }: { onPair: () => void }) {
   return (
     <section className="panel empty-panel">
@@ -72,6 +85,7 @@ export function ParentPortal() {
   const [usageState, setUsageState] = useState<LoadState>('idle')
   const [usageError, setUsageError] = useState<string | null>(null)
   const [location, setLocation] = useState<LiveLocation | null>(null)
+  const [locationIsStale, setLocationIsStale] = useState(false)
   const [locationState, setLocationState] = useState<LoadState>('idle')
   const [locationError, setLocationError] = useState<string | null>(null)
   const [apps, setApps] = useState<InstalledApp[]>([])
@@ -94,25 +108,47 @@ export function ParentPortal() {
   )
   const selectedChild = children.find((child) => child.id === selectedChildId) ?? null
   const unreadAlerts = alerts.filter((alert) => !alert.is_read).length
-  const isRefreshing = [usageState, locationState, appsState, familyState, alertsState]
-    .some((state) => state === 'loading')
+  const showProtectionRestoredBanner = alerts.some((alert) =>
+    !alert.is_read &&
+    (alert.alert_type === 'ACCESSIBILITY_RESTORED' ||
+      alert.alert_type === 'USAGE_ACCESS_RESTORED'),
+  )
+  const isRefreshing = familyState === 'loading' ||
+    alertsState === 'loading' ||
+    (activeTab === 'dashboard' && (usageState === 'loading' || locationState === 'loading')) ||
+    (activeTab === 'apps' && appsState === 'loading')
 
   function resetChildData(childId: number | null) {
     setUsage(null)
     setLocation(null)
+    setLocationIsStale(false)
     setApps([])
     setUsageError(null)
     setLocationError(null)
     setAppsError(null)
-    setUsageState(childId === null ? 'idle' : 'loading')
-    setLocationState(childId === null ? 'idle' : 'loading')
-    setAppsState(childId === null ? 'idle' : 'loading')
+    setUsageState(childId !== null && activeTab === 'dashboard' ? 'loading' : 'idle')
+    setLocationState(childId !== null && activeTab === 'dashboard' ? 'loading' : 'idle')
+    setAppsState(childId !== null && activeTab === 'apps' ? 'loading' : 'idle')
   }
 
   function selectChild(childId: number | null) {
     selectedChildRef.current = childId
     resetChildData(childId)
     setSelectedChildId(childId)
+  }
+
+  function selectTab(tab: PortalTab) {
+    setActiveTab(tab)
+    if (selectedChildId === null) return
+    if (tab === 'dashboard') {
+      setUsageState('loading')
+      setLocationState('loading')
+      setUsageError(null)
+      setLocationError(null)
+    } else if (tab === 'apps') {
+      setAppsState('loading')
+      setAppsError(null)
+    }
   }
 
   useEffect(() => {
@@ -127,11 +163,30 @@ export function ParentPortal() {
       )
         ? currentChildId
         : result.members.find((member) => member.role === 'CHILD')?.id ?? null
-      selectChild(nextChildId)
+      selectedChildRef.current = nextChildId
+      setSelectedChildId(nextChildId)
+      setUsage(null)
+      setLocation(null)
+      setLocationIsStale(false)
+      setApps([])
+      setUsageError(null)
+      setLocationError(null)
+      setAppsError(null)
+      setUsageState(nextChildId === null ? 'idle' : 'loading')
+      setLocationState(nextChildId === null ? 'idle' : 'loading')
+      setAppsState(nextChildId === null ? 'idle' : 'loading')
     }).catch((error: unknown) => {
       if (!active) return
       setFamily(null)
-      selectChild(null)
+      selectedChildRef.current = null
+      setSelectedChildId(null)
+      setUsage(null)
+      setLocation(null)
+      setLocationIsStale(false)
+      setApps([])
+      setUsageState('idle')
+      setLocationState('idle')
+      setAppsState('idle')
       setFamilyError(messageFrom(error))
       setFamilyState(loadStateFrom(error))
     })
@@ -143,41 +198,45 @@ export function ParentPortal() {
 
     let active = true
 
-    api.getUsage(selectedChildId).then((result) => {
-      if (!active) return
-      setUsage(result)
-      setUsageState('ready')
-    }).catch((error: unknown) => {
-      if (!active) return
-      setUsage(null)
-      setUsageError(messageFrom(error))
-      setUsageState(loadStateFrom(error))
-    })
+    if (activeTab === 'dashboard') {
+      api.getUsage(selectedChildId, -new Date().getTimezoneOffset()).then((result) => {
+        if (!active) return
+        setUsage(result)
+        setUsageState('ready')
+      }).catch((error: unknown) => {
+        if (!active) return
+        setUsage(null)
+        setUsageError(messageFrom(error))
+        setUsageState(loadStateFrom(error))
+      })
 
-    api.getLiveLocation(selectedChildId).then((result) => {
-      if (!active) return
-      setLocation(result)
-      setLocationState('ready')
-    }).catch((error: unknown) => {
-      if (!active) return
-      setLocation(null)
-      setLocationError(messageFrom(error))
-      setLocationState(loadStateFrom(error))
-    })
-
-    api.getChildApps(selectedChildId).then((result) => {
-      if (!active) return
-      setApps(result)
-      setAppsState('ready')
-    }).catch((error: unknown) => {
-      if (!active) return
-      setApps([])
-      setAppsError(messageFrom(error))
-      setAppsState(loadStateFrom(error))
-    })
+      api.getLiveLocation(selectedChildId).then((result) => {
+        if (!active) return
+        setLocation(result)
+        setLocationIsStale(locationReportIsStale(result))
+        setLocationState('ready')
+      }).catch((error: unknown) => {
+        if (!active) return
+        setLocation(null)
+        setLocationIsStale(false)
+        setLocationError(messageFrom(error))
+        setLocationState(loadStateFrom(error))
+      })
+    } else if (activeTab === 'apps') {
+      api.getChildApps(selectedChildId).then((result) => {
+        if (!active) return
+        setApps(result)
+        setAppsState('ready')
+      }).catch((error: unknown) => {
+        if (!active) return
+        setApps([])
+        setAppsError(messageFrom(error))
+        setAppsState(loadStateFrom(error))
+      })
+    }
 
     return () => { active = false }
-  }, [selectedChildId, refreshVersion])
+  }, [activeTab, selectedChildId, refreshVersion])
 
   useEffect(() => {
     let active = true
@@ -267,6 +326,29 @@ export function ParentPortal() {
     }
   }
 
+  async function markAllAlertsRead() {
+    const unread = alerts.filter((alert) => !alert.is_read)
+    if (unread.length === 0) return
+
+    setActionError(null)
+    const results = await Promise.allSettled(
+      unread.map((alert) => api.markAlertRead(alert.id)),
+    )
+    const updatedAlerts = results.flatMap((result) =>
+      result.status === 'fulfilled' ? [result.value] : [],
+    )
+    const failureCount = results.length - updatedAlerts.length
+    if (updatedAlerts.length > 0) {
+      const byId = new Map(updatedAlerts.map((alert) => [alert.id, alert]))
+      setAlerts((current) => current.map((alert) => byId.get(alert.id) ?? alert))
+    }
+    if (failureCount > 0) {
+      setActionError(
+        `Marked ${updatedAlerts.length} alert(s) read; ${failureCount} could not be updated.`,
+      )
+    }
+  }
+
   const signOut = () => {
     void signOutAction()
   }
@@ -323,7 +405,7 @@ export function ParentPortal() {
                 type="button"
                 className={activeTab === id ? 'nav-item active' : 'nav-item'}
                 key={id}
-                onClick={() => { setActiveTab(id); setActionError(null) }}
+                onClick={() => { selectTab(id); setActionError(null) }}
               >
                 <Icon size={18} />
                 <span>{label}</span>
@@ -365,6 +447,7 @@ export function ParentPortal() {
                   usageState={usageState}
                   usageError={usageError}
                   location={location}
+                  locationIsStale={locationIsStale}
                   locationState={locationState}
                   locationError={locationError}
                 />
@@ -397,6 +480,8 @@ export function ParentPortal() {
                   state={alertsState}
                   error={alertsError}
                   onMarkRead={(id) => void markAlertRead(id)}
+                  onMarkAllRead={() => void markAllAlertsRead()}
+                  showProtectionRestoredBanner={showProtectionRestoredBanner}
                 />
               )}
             </>

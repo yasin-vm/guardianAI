@@ -16,7 +16,9 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 
 class WatchdogEvent(str, Enum):
     USAGE_ACCESS_DISABLED = "USAGE_ACCESS_DISABLED"
+    USAGE_ACCESS_RESTORED = "USAGE_ACCESS_RESTORED"
     ACCESSIBILITY_DISABLED = "ACCESSIBILITY_DISABLED"
+    ACCESSIBILITY_RESTORED = "ACCESSIBILITY_RESTORED"
     CLOCK_TAMPERED = "CLOCK_TAMPERED"
     HEARTBEAT_MISSED = "HEARTBEAT_MISSED"
 
@@ -66,7 +68,15 @@ def create_watchdog_alert(
         family_id=current_user.family_id,
         child_user_id=current_user.id,
         alert_type=payload.event_type.value,
-        severity=AlertSeverity.WARNING,
+        severity=(
+            AlertSeverity.INFO
+            if payload.event_type
+            in {
+                WatchdogEvent.USAGE_ACCESS_RESTORED,
+                WatchdogEvent.ACCESSIBILITY_RESTORED,
+            }
+            else AlertSeverity.WARNING
+        ),
         message=(
             f"{payload.event_type.value.replace('_', ' ').title()}"
             + (f": {payload.details}" if payload.details else "")

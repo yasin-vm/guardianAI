@@ -9,7 +9,7 @@ Design notes
   milestones through new Alembic migrations.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 
 import sqlalchemy as sa
@@ -180,7 +180,15 @@ class ConsentHistory(SQLModel, table=True):
 
 class UsageLog(SQLModel, table=True):
     __tablename__ = "usage_logs"
-    __table_args__ = (sa.CheckConstraint("duration_mins >= 0", name="ck_usage_duration"),)
+    __table_args__ = (
+        sa.CheckConstraint("duration_mins >= 0", name="ck_usage_duration"),
+        sa.UniqueConstraint(
+            "device_id",
+            "usage_date",
+            "package_name",
+            name="uq_usage_device_date_package",
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     device_id: int = Field(foreign_key="devices.id", index=True)
@@ -188,6 +196,20 @@ class UsageLog(SQLModel, table=True):
     package_name: str = Field(max_length=255, index=True)
     category: str = Field(default="other", max_length=50)
     duration_mins: int = Field(default=0)
+    recorded_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+    usage_date: date = Field(
+        default_factory=lambda: datetime.now(timezone.utc).date(),
+        index=True,
+    )
+
+
+class LocationHistory(SQLModel, table=True):
+    __tablename__ = "location_history"
+
+    id: int | None = Field(default=None, primary_key=True)
+    device_id: int = Field(foreign_key="devices.id", index=True)
+    latitude: float
+    longitude: float
     recorded_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
 
 

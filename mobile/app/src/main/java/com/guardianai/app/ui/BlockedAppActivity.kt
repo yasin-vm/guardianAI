@@ -26,10 +26,20 @@ import com.guardianai.app.ui.theme.GuardianTheme
 class BlockedAppActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val reason = intent.getStringExtra(EXTRA_REASON)
+        showBlockedScreen(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showBlockedScreen(intent)
+    }
+
+    private fun showBlockedScreen(sourceIntent: Intent) {
+        val reason = sourceIntent.getStringExtra(EXTRA_REASON)
             ?.let { value -> PolicyBlockReason.entries.firstOrNull { it.name == value } }
             ?: PolicyBlockReason.APP_BLOCKED
-        val appName = intent.getStringExtra(EXTRA_APP_NAME).orEmpty()
+        val appName = sourceIntent.getStringExtra(EXTRA_APP_NAME).orEmpty()
         setContent {
             GuardianTheme {
                 BackHandler(onBack = ::returnToHome)

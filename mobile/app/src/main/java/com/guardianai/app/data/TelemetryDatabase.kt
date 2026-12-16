@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.Index
 import androidx.room.migration.Migration
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -17,7 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import net.sqlcipher.database.SupportFactory
 
-@Entity(tableName = "usage_events")
+@Entity(
+    tableName = "usage_events",
+    indices = [Index(value = ["packageName", "dayKey"], unique = true)],
+)
 data class LocalUsageEvent(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val appName: String,
@@ -25,6 +29,7 @@ data class LocalUsageEvent(
     val category: String,
     val durationMins: Int,
     val recordedAt: Long,
+    val dayKey: String,
     val synced: Boolean = false,
 )
 
@@ -47,23 +52,20 @@ data class CachedPolicyEntity(
 
 @Dao
 interface TelemetryDao {
-    @Insert
-    suspend fun insertEvent(event: LocalUsageEvent)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDailyEvent(event: LocalUsageEvent)
 
-    @Query("SELECT * FROM usage_events ORDER BY recordedAt DESC LIMIT 100")
-    fun observeRecentEvents(): Flow<List<LocalUsageEvent>>
+    @Query("SELECT * FROM usage_events WHERE dayKey = :dayKey ORDER BY durationMins DESC")
+    fun observeDailyEvents(dayKey: String): Flow<List<LocalUsageEvent>>
+
+    @Query("SELECT * FROM usage_events WHERE dayKey = :dayKey")
+    suspend fun eventsForDay(dayKey: String): List<LocalUsageEvent>
 
     @Query("SELECT * FROM usage_events WHERE synced = 0 ORDER BY recordedAt ASC LIMIT :limit")
     suspend fun pendingEvents(limit: Int): List<LocalUsageEvent>
 
     @Query("UPDATE usage_events SET synced = 1 WHERE id IN (:ids)")
     suspend fun markSynced(ids: List<Long>)
-
-    @Query(
-        "SELECT * FROM usage_snapshots " +
-            "WHERE packageName = :packageName AND dayKey = :dayKey",
-    )
-    suspend fun getSnapshot(packageName: String, dayKey: String): UsageSnapshot?
 
     @Upsert
     suspend fun saveSnapshot(snapshot: UsageSnapshot)
@@ -98,7 +100,7 @@ interface TelemetryDao {
 
 @Database(
     entities = [LocalUsageEvent::class, UsageSnapshot::class, CachedPolicyEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class TelemetryDatabase : RoomDatabase() {
@@ -120,6 +122,39 @@ abstract class TelemetryDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE usage_events_daily (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "appName TEXT NOT NULL, " +
+                        "packageName TEXT NOT NULL, " +
+                        "category TEXT NOT NULL, " +
+                        "durationMins INTEGER NOT NULL, " +
+                        "recordedAt INTEGER NOT NULL, " +
+                        "dayKey TEXT NOT NULL, " +
+                        "synced INTEGER NOT NULL)",
+                )
+                database.execSQL(
+                    "INSERT INTO usage_events_daily " +
+                        "(id, appName, packageName, category, durationMins, recordedAt, dayKey, synced) " +
+                        "SELECT MIN(id), MAX(appName), packageName, MAX(category), " +
+                        "SUM(durationMins), MAX(recordedAt), " +
+                        "date(recordedAt / 1000, 'unixepoch', 'localtime'), " +
+                        "CASE WHEN date(recordedAt / 1000, 'unixepoch', 'localtime') = " +
+                        "date('now', 'localtime') THEN 0 ELSE 1 END " +
+                        "FROM usage_events " +
+                        "GROUP BY packageName, date(recordedAt / 1000, 'unixepoch', 'localtime')",
+                )
+                database.execSQL("DROP TABLE usage_events")
+                database.execSQL("ALTER TABLE usage_events_daily RENAME TO usage_events")
+                database.execSQL(
+                    "CREATE UNIQUE INDEX index_usage_events_packageName_dayKey " +
+                        "ON usage_events(packageName, dayKey)",
+                )
+            }
+        }
+
         fun create(context: Context, passphrase: ByteArray): TelemetryDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -128,6 +163,7 @@ abstract class TelemetryDatabase : RoomDatabase() {
             )
                 .openHelperFactory(SupportFactory(passphrase))
                 .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_2_3)
                 .build()
     }
 }

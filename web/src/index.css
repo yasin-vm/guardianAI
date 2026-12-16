@@ -1527,6 +1527,41 @@ p {
   gap: 11px;
 }
 
+.alert-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.mark-read-button {
+  flex: 0 0 auto;
+}
+
+.restored-alert-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #bbebc9;
+  border-radius: 12px;
+  padding: 11px 14px;
+  color: #236b3c;
+  background: #f0fbf3;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.stale-data-notice {
+  border: 1px solid #f3dfb2;
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: #855b16;
+  background: #fffaf0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
 .alert-card {
   display: flex;
   align-items: flex-start;

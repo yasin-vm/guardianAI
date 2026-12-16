@@ -28,6 +28,13 @@ class TokenStore(context: Context) {
 
     @Synchronized
     fun save(response: AuthResponse) {
+        val savedUserId = preferences.getInt(KEY_USER_ID, NO_ID)
+        val savedRole = preferences.getString(KEY_ROLE, null)
+        val savedDeviceId = preferences.getInt(KEY_DEVICE_ID, NO_ID)
+        val retainPairedDevice = response.user.id == savedUserId &&
+            response.user.role == UserRole.CHILD &&
+            savedRole == UserRole.CHILD.name &&
+            savedDeviceId != NO_ID
         preferences.edit()
             .putString(KEY_ACCESS_TOKEN, response.access_token)
             .putString(KEY_REFRESH_TOKEN, response.refresh_token)
@@ -36,7 +43,10 @@ class TokenStore(context: Context) {
             .putString(KEY_EMAIL, response.user.email)
             .putString(KEY_ROLE, response.user.role.name)
             .putInt(KEY_FAMILY_ID, response.user.family_id ?: NO_ID)
-            .remove(KEY_DEVICE_ID)
+            .apply {
+                if (retainPairedDevice) putInt(KEY_DEVICE_ID, savedDeviceId)
+                else remove(KEY_DEVICE_ID)
+            }
             .apply()
     }
 

@@ -90,7 +90,11 @@ def get_live_location(
     session: Session = Depends(get_session),
 ) -> LiveLocationResponse:
     assert child.id is not None
-    devices = session.exec(select(Device).where(Device.child_user_id == child.id)).all()
+    devices = session.exec(
+        select(Device)
+        .where(Device.child_user_id == child.id)
+        .order_by(Device.last_seen_at.desc().nulls_last())
+    ).all()
     return LiveLocationResponse(
         child_user_id=child.id,
         devices=[

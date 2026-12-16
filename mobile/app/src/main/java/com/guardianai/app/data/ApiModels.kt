@@ -160,6 +160,7 @@ data class UsageSyncEntryDto(
     val category: String,
     val duration_mins: Int,
     val recorded_at: String,
+    val usage_date: String,
 )
 
 @Serializable

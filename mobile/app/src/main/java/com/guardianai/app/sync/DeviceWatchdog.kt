@@ -30,6 +30,8 @@ object DeviceWatchdog {
             usageEnabled,
             "USAGE_ACCESS_DISABLED",
             "Usage Access is disabled in Android settings.",
+            "USAGE_ACCESS_RESTORED",
+            "Usage Access has been restored in Android settings.",
         )
         recordPermissionState(
             preferences,
@@ -37,6 +39,8 @@ object DeviceWatchdog {
             accessibilityEnabled,
             "ACCESSIBILITY_DISABLED",
             "GuardianAI Accessibility Service is disabled in Android settings.",
+            "ACCESSIBILITY_RESTORED",
+            "GuardianAI Accessibility Service has been restored in Android settings.",
         )
 
         val wallTime = System.currentTimeMillis()
@@ -110,10 +114,14 @@ object DeviceWatchdog {
         enabled: Boolean,
         eventType: String,
         details: String,
+        restoredEventType: String,
+        restoredDetails: String,
     ) {
         val wasEnabled = preferences.getBoolean(key, true)
         if (!enabled && wasEnabled) {
             queueEvent(preferences, PendingWatchdogEvent(eventType, details))
+        } else if (enabled && !wasEnabled) {
+            queueEvent(preferences, PendingWatchdogEvent(restoredEventType, restoredDetails))
         }
         preferences.edit().putBoolean(key, enabled).apply()
     }
@@ -146,7 +154,9 @@ object DeviceWatchdog {
     private const val CLOCK_ALERT_DISPLAY_MS = 24 * 60 * 60 * 1000L
     private val EVENT_TYPES = listOf(
         "USAGE_ACCESS_DISABLED",
+        "USAGE_ACCESS_RESTORED",
         "ACCESSIBILITY_DISABLED",
+        "ACCESSIBILITY_RESTORED",
         "CLOCK_TAMPERED",
     )
 }

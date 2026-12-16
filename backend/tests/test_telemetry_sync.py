@@ -1,11 +1,16 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, TypedDict
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.db.models import ConsentStatus, Device, PermissionType, UsageLog
+from app.db.models import (
+    ConsentStatus,
+    Device,
+    PermissionType,
+    UsageLog,
+)
 
 
 class PairedFamily(TypedDict):
@@ -82,6 +87,7 @@ def _grant_consent(
 
 
 def _usage_payload(device_id: int) -> dict[str, Any]:
+    recorded_at = datetime.now(timezone.utc)
     return {
         "device_id": device_id,
         "entries": [
@@ -90,7 +96,8 @@ def _usage_payload(device_id: int) -> dict[str, Any]:
                 "package_name": "com.example.study",
                 "category": "education",
                 "duration_mins": 25,
-                "recorded_at": datetime.now(timezone.utc).isoformat(),
+                "recorded_at": recorded_at.isoformat(),
+                "usage_date": recorded_at.date().isoformat(),
             }
         ],
     }
@@ -124,6 +131,56 @@ def test_child_usage_sync_accepts_batched_entries_when_consented(
     assert len(entries) == 1
     assert entries[0].device_id == family["device_id"]
     assert entries[0].duration_mins == 25
+    assert entries[0].usage_date == datetime.now(timezone.utc).date()
+
+
+def test_usage_sync_upserts_authoritative_totals_and_keeps_days_separate(
+    client: TestClient,
+    session: Session,
+) -> None:
+    family = _paired_family(client, "daily-upsert")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    recorded_at = datetime.now(timezone.utc).isoformat()
+
+    def sync_total(day: str, duration: int) -> None:
+        response = client.post(
+            "/usage/sync",
+            json={
+                "device_id": family["device_id"],
+                "entries": [
+                    {
+                        "app_name": "Study App",
+                        "package_name": "com.example.study",
+                        "category": "productivity",
+                        "duration_mins": duration,
+                        "recorded_at": recorded_at,
+                        "usage_date": day,
+                    }
+                ],
+            },
+            headers=family["child_headers"],
+        )
+        assert response.status_code == 201, response.text
+
+    sync_total(today.isoformat(), 25)
+    sync_total(today.isoformat(), 40)
+    sync_total(yesterday.isoformat(), 90)
+
+    saved = session.exec(select(UsageLog).order_by(UsageLog.usage_date)).all()
+    assert [(entry.usage_date, entry.duration_mins) for entry in saved] == [
+        (yesterday, 90),
+        (today, 40),
+    ]
+
+    response = client.get(
+        f"/usage/{family['child']['id']}",
+        params={"tz_offset_mins": 0},
+        headers=family["parent_headers"],
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["total_mins"] == 40
 
 
 def test_parent_cannot_upload_child_telemetry(client: TestClient) -> None:
@@ -212,9 +269,158 @@ def test_child_location_update_requires_consent_and_updates_owned_device(
     assert body["latest_lat"] == pytest.approx(12.9716)
     assert body["latest_lng"] == pytest.approx(77.5946)
     assert body["battery_level"] == 82
+    assert body["last_seen_at"]
     device = session.get(Device, family["device_id"])
     assert device is not None
     assert device.last_seen_at is not None
+    live = client.get(
+        f"/location/{family['child']['id']}/live",
+        headers=family["parent_headers"],
+    )
+    assert live.status_code == 200, live.text
+    live_device = live.json()["devices"][0]
+    assert live_device["device_id"] == family["device_id"]
+    assert live_device["latest_lat"] == pytest.approx(12.9716)
+    assert live_device["latest_lng"] == pytest.approx(77.5946)
+    assert live_device["battery_level"] == 82
+    def as_utc(value: str) -> datetime:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        return timestamp.astimezone(timezone.utc)
+
+    assert as_utc(live_device["last_seen_at"]) == as_utc(body["last_seen_at"])
+
+
+@pytest.mark.parametrize("tz_offset_mins", [-300, 330])
+def test_parent_usage_is_local_day_and_summed_per_package(
+    client: TestClient,
+    tz_offset_mins: int,
+) -> None:
+    family = _paired_family(client, f"localday{tz_offset_mins}")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+    local_timezone = timezone(timedelta(minutes=tz_offset_mins))
+    now = datetime.now(timezone.utc)
+    start_of_local_day = datetime.combine(
+        now.astimezone(local_timezone).date(),
+        time.min,
+        tzinfo=local_timezone,
+    ).astimezone(timezone.utc)
+    elapsed_today = max(now - start_of_local_day, timedelta(seconds=1))
+    first_recorded_at = start_of_local_day + elapsed_today / 3
+    latest_recorded_at = start_of_local_day + elapsed_today * 2 / 3
+    entries = [
+        {
+            "app_name": "Study App",
+            "package_name": "com.example.study",
+            "category": "productivity",
+            "duration_mins": 25,
+            "recorded_at": first_recorded_at.isoformat(),
+            "usage_date": now.astimezone(local_timezone).date().isoformat(),
+        },
+        {
+            "app_name": "Video App",
+            "package_name": "com.example.video",
+            "category": "entertainment",
+            "duration_mins": 20,
+            "recorded_at": latest_recorded_at.isoformat(),
+            "usage_date": now.astimezone(local_timezone).date().isoformat(),
+        },
+        {
+            "app_name": "Yesterday App",
+            "package_name": "com.example.yesterday",
+            "category": "productivity",
+            "duration_mins": 90,
+            "recorded_at": (start_of_local_day - timedelta(seconds=1)).isoformat(),
+            "usage_date": (
+                now.astimezone(local_timezone).date() - timedelta(days=1)
+            ).isoformat(),
+        },
+    ]
+    synced = client.post(
+        "/usage/sync",
+        json={"device_id": family["device_id"], "entries": entries},
+        headers=family["child_headers"],
+    )
+    assert synced.status_code == 201, synced.text
+
+    response = client.get(
+        f"/usage/{family['child']['id']}",
+        params={"tz_offset_mins": tz_offset_mins},
+        headers=family["parent_headers"],
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total_mins"] == 45
+    assert [
+        (entry["package_name"], entry["duration_mins"])
+        for entry in body["entries"]
+    ] == [
+        ("com.example.study", 25),
+        ("com.example.video", 20),
+    ]
+
+
+@pytest.mark.parametrize("tz_offset_mins", [-721, 841])
+def test_parent_usage_rejects_out_of_range_timezone_offsets(
+    client: TestClient,
+    tz_offset_mins: int,
+) -> None:
+    family = _paired_family(client, f"invalidtz{tz_offset_mins}")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+
+    response = client.get(
+        f"/usage/{family['child']['id']}",
+        params={"tz_offset_mins": tz_offset_mins},
+        headers=family["parent_headers"],
+    )
+
+    assert response.status_code == 422
+
+
+def test_live_location_orders_devices_by_latest_non_null_last_seen(
+    client: TestClient,
+    session: Session,
+) -> None:
+    family = _paired_family(client, "locationorder")
+    _grant_consent(client, family, PermissionType.live_location.value)
+    older_time = datetime.now(timezone.utc) - timedelta(hours=2)
+    older_device = session.get(Device, family["device_id"])
+    assert older_device is not None
+    older_device.last_seen_at = older_time
+    session.add_all(
+        [
+            older_device,
+            Device(
+                child_user_id=family["child"]["id"],
+                device_name="Newest device",
+                latest_lat=37.0,
+                latest_lng=-122.0,
+                battery_level=64,
+                last_seen_at=datetime.now(timezone.utc),
+            ),
+            Device(
+                child_user_id=family["child"]["id"],
+                device_name="Unseen device",
+                last_seen_at=None,
+            ),
+        ]
+    )
+    session.commit()
+
+    response = client.get(
+        f"/location/{family['child']['id']}/live",
+        headers=family["parent_headers"],
+    )
+
+    assert response.status_code == 200, response.text
+    devices = response.json()["devices"]
+    assert [device["device_name"] for device in devices] == [
+        "Newest device",
+        f"Device locationorder",
+        "Unseen device",
+    ]
 
 
 def test_telemetry_requests_reject_extra_fields_and_invalid_values(
