@@ -13,6 +13,7 @@ from app.db.models import (
     ConsentHistory,
     ConsentPermission,
     ConsentStatus,
+    Device,
     PermissionType,
     User,
     UserRole,
@@ -146,6 +147,19 @@ def update_consent(
                 changed_at=utcnow(),
             )
         )
+
+    if (
+        permission_type == PermissionType.usage_summary
+        and payload.status == ConsentStatus.REVOKED
+    ):
+        devices = session.exec(
+            select(Device).where(Device.child_user_id == current_user.id)
+        ).all()
+        for device in devices:
+            device.active_package = None
+            device.active_app_name = None
+            device.active_since = None
+            session.add(device)
 
     session.commit()
     session.refresh(perm)

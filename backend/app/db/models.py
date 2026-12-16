@@ -1,15 +1,15 @@
-"""GuardianAI database models (Milestone 1: tables 1-15).
+"""GuardianAI database models.
 
 Design notes
 * Enums are stored as VARCHAR (not native PostgreSQL ENUM types), which keeps
   migrations simple and portable.
 * Consent defaults to REVOKED: nothing is shared with a Parent until the Child
   explicitly grants it (Child-Controlled Consent Model).
-* Tables 16-22 (schedules, requests, web filter, ...) are added in later
-  milestones through new Alembic migrations.
+* Milestone 5 adds schedules, time-extension exceptions, device app status,
+  age tiers, instant lock, and Firebase Cloud Messaging tokens.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from enum import Enum
 
 import sqlalchemy as sa
@@ -77,6 +77,23 @@ class AuditResult(str, Enum):
     DENIED = "DENIED"
 
 
+class AgeGroup(str, Enum):
+    KIDS_6_10 = "KIDS_6_10"
+    PRETEEN_11_14 = "PRETEEN_11_14"
+    TEEN_15_17 = "TEEN_15_17"
+
+
+class ScheduleType(str, Enum):
+    BEDTIME = "BEDTIME"
+    SCHOOL = "SCHOOL"
+
+
+class TimeExtensionStatus(str, Enum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    DENIED = "DENIED"
+
+
 # --------------------------------------------------------------------------
 # 1. families
 # --------------------------------------------------------------------------
@@ -111,6 +128,11 @@ class User(SQLModel, table=True):
     emergency_pin_hash: str | None = Field(default=None, max_length=255)
     pin_failed_attempts: int = Field(default=0)
     pin_locked_until: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    age_group: AgeGroup = Field(
+        default=AgeGroup.PRETEEN_11_14, sa_type=enum_type(AgeGroup)
+    )
+    instant_locked: bool = Field(default=False)
+    fcm_token: str | None = Field(default=None, max_length=4096)
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 
 
@@ -131,6 +153,9 @@ class Device(SQLModel, table=True):
     latest_lng: float | None = Field(default=None)
     battery_level: int | None = Field(default=None)
     last_seen_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    active_package: str | None = Field(default=None, max_length=255)
+    active_app_name: str | None = Field(default=None, max_length=200)
+    active_since: datetime | None = Field(default=None, sa_type=DateTimeTZ)
 
 
 # --------------------------------------------------------------------------
@@ -237,6 +262,51 @@ class AppRestrictionPolicy(SQLModel, table=True):
     time_limit_mins: int | None = Field(default=None)
     is_blocked: bool = Field(default=False)
     updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+class ScheduleRule(SQLModel, table=True):
+    __tablename__ = "schedule_rules"
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    schedule_type: ScheduleType = Field(sa_type=enum_type(ScheduleType))
+    days_of_week: list[int] = Field(
+        default_factory=list, sa_column=sa.Column(sa.JSON, nullable=False)
+    )
+    start_time: time
+    end_time: time
+    enabled: bool = Field(default=True)
+    allowed_packages: list[str] = Field(
+        default_factory=list, sa_column=sa.Column(sa.JSON, nullable=False)
+    )
+
+
+class TimeExtensionRequest(SQLModel, table=True):
+    __tablename__ = "time_extension_requests"
+    __table_args__ = (
+        sa.CheckConstraint("requested_mins IN (15, 30)", name="ck_extension_minutes"),
+        sa.CheckConstraint(
+            "granted_mins IS NULL OR granted_mins IN (15, 30)",
+            name="ck_extension_granted_minutes",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    app_name: str = Field(max_length=200)
+    package_name: str = Field(max_length=255)
+    requested_mins: int
+    granted_mins: int | None = Field(default=None)
+    reason: str | None = Field(default=None, max_length=200)
+    status: TimeExtensionStatus = Field(
+        default=TimeExtensionStatus.PENDING,
+        sa_type=enum_type(TimeExtensionStatus),
+        index=True,
+    )
+    decided_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+    expires_at: datetime | None = Field(default=None, sa_type=DateTimeTZ, index=True)
 
 
 # --------------------------------------------------------------------------

@@ -51,6 +51,16 @@ data class CachedPolicyEntity(
     val updatedAt: String,
 )
 
+@Entity(tableName = "cached_family_rules")
+data class CachedFamilyRulesEntity(
+    @PrimaryKey val childUserId: Int,
+    val schedulesJson: String,
+    val smartExceptionsJson: String,
+    val instantLocked: Boolean,
+    val ageGroup: String,
+    val updatedAt: Long,
+)
+
 @Dao
 interface TelemetryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -107,6 +117,12 @@ interface TelemetryDao {
     @Query("DELETE FROM cached_policies WHERE childUserId = :childUserId")
     suspend fun deletePolicies(childUserId: Int)
 
+    @Query("SELECT * FROM cached_family_rules WHERE childUserId = :childUserId")
+    suspend fun getFamilyRules(childUserId: Int): CachedFamilyRulesEntity?
+
+    @Upsert
+    suspend fun saveFamilyRules(rules: CachedFamilyRulesEntity)
+
     @Transaction
     suspend fun replacePolicies(childUserId: Int, policies: List<CachedPolicyEntity>) {
         deletePolicies(childUserId)
@@ -115,8 +131,13 @@ interface TelemetryDao {
 }
 
 @Database(
-    entities = [LocalUsageEvent::class, UsageSnapshot::class, CachedPolicyEntity::class],
-    version = 4,
+    entities = [
+        LocalUsageEvent::class,
+        UsageSnapshot::class,
+        CachedPolicyEntity::class,
+        CachedFamilyRulesEntity::class,
+    ],
+    version = 5,
     exportSchema = false,
 )
 abstract class TelemetryDatabase : RoomDatabase() {
@@ -184,6 +205,22 @@ abstract class TelemetryDatabase : RoomDatabase() {
                         "AND usage_events.synced = 1)",
                 )
             }
+
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_family_rules (" +
+                        "childUserId INTEGER NOT NULL, " +
+                        "schedulesJson TEXT NOT NULL, " +
+                        "smartExceptionsJson TEXT NOT NULL, " +
+                        "instantLocked INTEGER NOT NULL, " +
+                        "ageGroup TEXT NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(childUserId))",
+                )
+            }
         }
 
         fun create(context: Context, passphrase: ByteArray): TelemetryDatabase =
@@ -196,6 +233,7 @@ abstract class TelemetryDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_1_2)
                 .addMigrations(MIGRATION_2_3)
                 .addMigrations(MIGRATION_3_4)
+                .addMigrations(MIGRATION_4_5)
                 .build()
     }
 }

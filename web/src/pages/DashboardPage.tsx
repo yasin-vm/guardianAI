@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Battery, Clock3, ExternalLink, MapPin, ShieldAlert } from 'lucide-react'
 import type { LiveLocation, UsageSummary } from '../api/client'
 
@@ -47,6 +48,59 @@ function AccessPaused() {
 
 function LoadingCard() {
   return <div className="loading-skeleton" aria-label="Loading data" />
+}
+
+function ActiveAppSummary({ usage }: { usage: UsageSummary }) {
+  const [now, setNow] = useState(0)
+  const nestedApp = typeof usage.active_app === 'object' && usage.active_app !== null
+    ? usage.active_app
+    : null
+  const appName = nestedApp?.app_name ??
+    usage.active_app_name ??
+    (typeof usage.active_app === 'string' ? usage.active_app : null)
+  const activeSince = nestedApp?.started_at ?? usage.active_since ?? null
+  const hasActiveApp = nestedApp !== null ||
+    (typeof usage.active_app === 'string' && usage.active_app.length > 0) ||
+    usage.active_package != null ||
+    appName != null
+
+  useEffect(() => {
+    const start = window.setTimeout(() => setNow(Date.now()), 0)
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => {
+      window.clearTimeout(start)
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  if (!hasActiveApp) {
+    return (
+      <div className="active-app-card">
+        <span className="active-app-label">Currently using</span>
+        <strong>Home / Screen idle</strong>
+      </div>
+    )
+  }
+
+  const startedAt = new Date(activeSince ?? '')
+  const validStartedAt = Number.isFinite(startedAt.getTime())
+  const elapsedMins = validStartedAt && now > 0
+    ? Math.max(0, Math.floor((now - startedAt.getTime()) / 60_000))
+    : validStartedAt ? 0 : null
+  const localStartedTime = validStartedAt
+    ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(startedAt)
+    : 'Not available'
+
+  return (
+    <div className="active-app-card">
+      <span className="active-app-label">Currently using</span>
+      <strong>{appName || 'App in use'}</strong>
+      <span>
+        Started {localStartedTime}
+        {elapsedMins === null ? '' : ` · ${elapsedMins} min`}
+      </span>
+    </div>
+  )
 }
 
 export function DashboardPage({
@@ -107,6 +161,7 @@ export function DashboardPage({
                 <strong>{formatMinutes(usage.total_mins)}</strong>
                 <span>total shared today</span>
               </div>
+              <ActiveAppSummary usage={usage} />
               {usageEntries.length === 0 ? (
                 <div className="empty-inline">No app activity has been shared today.</div>
               ) : (

@@ -42,12 +42,7 @@ object UsageSyncRepository {
 
             val dao = container.database.telemetryDao()
             val pending = dao.pendingEvents(BATCH_LIMIT)
-            if (pending.isEmpty()) {
-                return@withUsageSyncLock UsageSyncResult(
-                    consentGranted = true,
-                    syncedApps = 0,
-                )
-            }
+            val activeApp = UsageCollector.activeAppStatus(context.applicationContext)
 
             val response = container.api.syncUsage(
                 UsageSyncRequest(
@@ -62,6 +57,11 @@ object UsageSyncRepository {
                             usage_date = it.dayKey,
                         )
                     },
+                    active_package = activeApp?.packageName,
+                    active_app_name = activeApp?.appName,
+                    active_since = activeApp?.let {
+                        UsageCollector.recordedAtIso(it.activeSinceEpochMillis)
+                    },
                 ),
             )
             if (response.accepted_count != pending.size) {
@@ -69,7 +69,7 @@ object UsageSyncRepository {
                     "Usage sync accepted ${response.accepted_count} of ${pending.size} app totals.",
                 )
             }
-            dao.markSynced(pending.map { it.id })
+            if (pending.isNotEmpty()) dao.markSynced(pending.map { it.id })
             pending.forEach { dao.markSnapshotUploaded(it.packageName, it.dayKey) }
             UsageSyncResult(consentGranted = true, syncedApps = pending.size)
         }

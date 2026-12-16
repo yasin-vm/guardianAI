@@ -199,6 +199,66 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
             )
         }
         item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Child experience", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "KIDS has a simplified view. Other age tiers retain the full privacy and usage controls.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            "KIDS_6_10" to "6–10",
+                            "PRETEEN_11_14" to "11–14",
+                            "TEEN_15_17" to "15–17",
+                        ).forEach { (tier, label) ->
+                            FilterChip(
+                                selected = state.selectedChildAgeGroup == tier,
+                                onClick = {
+                                    selectedChild?.let { viewModel.setChildAgeGroup(it.id, tier) }
+                                },
+                                enabled = selectedChild != null && !state.busy,
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            selectedChild?.let {
+                                viewModel.setChildInstantLock(
+                                    it.id,
+                                    !state.selectedChildInstantLocked,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = selectedChild != null && !state.busy,
+                    ) {
+                        Text(
+                            if (state.selectedChildInstantLocked) {
+                                "Resume child device"
+                            } else {
+                                "Pause child device"
+                            },
+                        )
+                    }
+                    if (state.selectedChildInstantLocked) {
+                        Text(
+                            "Paused apps remain blocked offline; phone and emergency access stay available.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+        item {
             OutlinedTextField(
                 value = searchText,
                 onValueChange = { searchText = it },

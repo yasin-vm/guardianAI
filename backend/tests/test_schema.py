@@ -29,6 +29,8 @@ EXPECTED_TABLES = {
     "location_history",
     "app_restriction_policies",
     "child_installed_apps",
+    "schedule_rules",
+    "time_extension_requests",
     "flagged_content_logs",
     "ai_insights",
     "safe_zones",
@@ -55,8 +57,28 @@ def test_models_define_all_expected_tables():
 def test_migration_applies_on_empty_database(tmp_path):
     url = f"sqlite:///{tmp_path / 'migrated.db'}"
     command.upgrade(_alembic_config(url), "head")
-    tables = set(inspect(create_engine(url)).get_table_names())
+    inspector = inspect(create_engine(url))
+    tables = set(inspector.get_table_names())
     assert EXPECTED_TABLES <= tables
+    schedule_columns = {column["name"] for column in inspector.get_columns("schedule_rules")}
+    request_columns = {
+        column["name"] for column in inspector.get_columns("time_extension_requests")
+    }
+    assert "days_of_week" in schedule_columns
+    assert "days" not in schedule_columns
+    assert {"app_name", "requested_mins"} <= request_columns
+    assert "minutes_requested" not in request_columns
+
+
+def test_milestone5_models_use_requested_column_names():
+    schedule_columns = set(SQLModel.metadata.tables["schedule_rules"].columns.keys())
+    request_columns = set(
+        SQLModel.metadata.tables["time_extension_requests"].columns.keys()
+    )
+    assert "days_of_week" in schedule_columns
+    assert "days" not in schedule_columns
+    assert {"app_name", "requested_mins"} <= request_columns
+    assert "minutes_requested" not in request_columns
 
 
 def test_migration_matches_models_no_drift(tmp_path):

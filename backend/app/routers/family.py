@@ -10,9 +10,10 @@ from sqlmodel import Session, select
 from app.core.config import settings
 from app.core.rate_limit import get_user_or_ip_key, limiter, pairing_lockout
 from app.core.security import ensure_utc, get_current_user, require_roles
-from app.db.models import Device, Family, User, UserRole, utcnow
+from app.db.models import AgeGroup, Device, Family, User, UserRole, utcnow
 from app.db.session import get_session
 from app.routers.auth import ensure_default_child_consents
+from app.services.fcm_service import send_policy_sync
 
 router = APIRouter(prefix="/family", tags=["family"])
 
@@ -31,6 +32,7 @@ class FamilyMemberRead(BaseModel):
     id: int
     name: str
     role: UserRole
+    age_group: AgeGroup
     created_at: datetime
 
 
@@ -69,6 +71,15 @@ class PairDeviceResponse(BaseModel):
     device_id: int
     device_name: str
     os_type: str
+
+
+class ChildAgeGroupUpdate(BaseModel):
+    age_group: AgeGroup
+
+
+class ChildAgeGroupRead(BaseModel):
+    child_user_id: int
+    age_group: AgeGroup
 
 
 def _find_active_family_by_code(session: Session, code: str) -> Family | None:
@@ -147,7 +158,13 @@ def get_family(
         family_name=family.family_name,
         created_at=family.created_at,
         members=[
-            FamilyMemberRead(id=m.id, name=m.name, role=m.role, created_at=m.created_at)
+            FamilyMemberRead(
+                id=m.id,
+                name=m.name,
+                role=m.role,
+                age_group=m.age_group,
+                created_at=m.created_at,
+            )
             for m in members
             if m.id is not None
         ],
@@ -163,6 +180,31 @@ def get_family(
             if d.id is not None
         ],
     )
+
+
+@router.patch(
+    "/child/{child_user_id}/age-group",
+    response_model=ChildAgeGroupRead,
+)
+def set_child_age_group(
+    child_user_id: int,
+    payload: ChildAgeGroupUpdate,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> ChildAgeGroupRead:
+    child = session.get(User, child_user_id)
+    if (
+        child is None
+        or child.role != UserRole.CHILD
+        or current_user.family_id is None
+        or child.family_id != current_user.family_id
+    ):
+        raise HTTPException(status_code=404, detail="Child not found")
+    child.age_group = payload.age_group
+    session.add(child)
+    session.commit()
+    send_policy_sync(session, child_user_id)
+    return ChildAgeGroupRead(child_user_id=child_user_id, age_group=child.age_group)
 
 
 @router.post("/pairing-code", response_model=PairingCodeResponse)

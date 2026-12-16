@@ -7,21 +7,32 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.PolicyBlockReason
+import com.guardianai.app.GuardianApplication
+import com.guardianai.app.data.ExtraTimeRequest
+import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianTheme
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class BlockedAppActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +51,7 @@ class BlockedAppActivity : ComponentActivity() {
             ?.let { value -> PolicyBlockReason.entries.firstOrNull { it.name == value } }
             ?: PolicyBlockReason.APP_BLOCKED
         val appName = sourceIntent.getStringExtra(EXTRA_APP_NAME).orEmpty()
+        val packageName = sourceIntent.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
         setContent {
             GuardianTheme {
                 BackHandler(onBack = ::returnToHome)
@@ -47,7 +59,46 @@ class BlockedAppActivity : ComponentActivity() {
                     reason = reason,
                     appName = appName,
                     onBackToHome = ::returnToHome,
+                    onRequestExtraTime = { minutes, requestReason, onResult ->
+                        requestExtraTime(
+                            appName,
+                            packageName,
+                            minutes,
+                            requestReason,
+                            onResult,
+                        )
+                    },
                 )
+            }
+        }
+    }
+
+    private fun requestExtraTime(
+        appName: String,
+        packageName: String,
+        minutes: Int,
+        reason: String,
+        onResult: (String) -> Unit,
+    ) {
+        lifecycleScope.launch {
+            try {
+                val container = (application as GuardianApplication).container
+                val session = container.tokenStore.currentSession()
+                if (session?.role != UserRole.CHILD || packageName.isBlank()) {
+                    onResult("This device is not ready to send a request.")
+                    return@launch
+                }
+                val response = container.api.requestExtraTime(
+                    ExtraTimeRequest(
+                        app_name = appName,
+                        package_name = packageName,
+                        requested_mins = minutes,
+                        reason = reason.trim().takeIf(String::isNotEmpty),
+                    ),
+                )
+                onResult(response.message ?: "Request sent to your parent.")
+            } catch (_: Exception) {
+                onResult("Could not send the request. Check your connection and try again.")
             }
         }
     }
@@ -64,6 +115,7 @@ class BlockedAppActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REASON = "policy_block_reason"
         const val EXTRA_APP_NAME = "policy_app_name"
+        const val EXTRA_PACKAGE_NAME = "policy_package_name"
     }
 }
 
@@ -72,10 +124,16 @@ private fun BlockedAppScreen(
     reason: PolicyBlockReason,
     appName: String,
     onBackToHome: () -> Unit,
+    onRequestExtraTime: (Int, String, (String) -> Unit) -> Unit,
 ) {
+    var requestReason by remember { mutableStateOf("") }
+    var requestMessage by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
     val title = when (reason) {
         PolicyBlockReason.APP_BLOCKED -> "App Restricted"
         PolicyBlockReason.TIME_LIMIT_REACHED -> "Time Limit Reached"
+        PolicyBlockReason.SCHEDULE -> "Scheduled Break"
+        PolicyBlockReason.INSTANT_LOCK -> "Device Paused"
     }
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -108,6 +166,53 @@ private fun BlockedAppScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        "Ask your parent for more time",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    OutlinedTextField(
+                        value = requestReason,
+                        onValueChange = { requestReason = it.take(200) },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Reason (optional)") },
+                        maxLines = 3,
+                        enabled = !submitting,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                submitting = true
+                                requestMessage = null
+                                onRequestExtraTime(15, requestReason) {
+                                    requestMessage = it
+                                    submitting = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !submitting,
+                        ) {
+                            Text("+15 min")
+                        }
+                        Button(
+                            onClick = {
+                                submitting = true
+                                requestMessage = null
+                                onRequestExtraTime(30, requestReason) {
+                                    requestMessage = it
+                                    submitting = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !submitting,
+                        ) {
+                            Text("+30 min")
+                        }
+                    }
+                    requestMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Button(onClick = onBackToHome, modifier = Modifier.fillMaxWidth()) {
                         Text("Back to Home")
                     }

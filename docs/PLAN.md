@@ -194,11 +194,31 @@ Milestone 4: App Blocking & Permission Watchdog   [IMPLEMENTED; PHONE TEST PENDI
 ### Phase 2: Smart Exceptions
 
 Milestone 5: Schedules & Request Flow
-* Bedtime and school-hours schedules (essential apps stay allowed).
-* Child requests (more time, unblock, install); Parent approves in one tap;
-  FCM push both ways; approvals apply immediately.
-* Time-boxed Smart Exceptions (for example, +15 minutes for homework)
-  automatically re-lock when the approved exception expires.
+* Recurring Bedtime and School-hours schedules with day/time windows,
+  parent-managed allowed packages, and essential Phone/Dialer/Emergency apps
+  always available. Schedule enforcement is local and continues offline.
+* Instant Parent Pause/Lock applies immediately, syncs to the Child device,
+  and is enforced offline without disabling emergency access.
+* Child requests cover more time, unblock, and install flows. "Ask for More
+  Time" supports +15 or +30 minutes with an optional short reason; Parents can
+  approve or deny. Approval creates a package-scoped Smart Exception that
+  expires at its granted deadline and automatically re-locks without a
+  follow-up network request.
+* FCM HTTP v1 delivers policy, schedule, lock, request, and approval updates
+  in both directions. Missing Firebase credentials disable push delivery
+  gracefully; local policy sync and enforcement continue to work.
+* Age-Group Child Tiers: `KIDS_6_10`, `PRETEEN_11_14`, and `TEEN_15_17`.
+  Each tier provides age-appropriate restriction presets and a matching Child
+  UI mode: simplified rules/setup status for younger children, and the full
+  privacy, access-log, and usage controls for older tiers. Parents choose the
+  tier. Presets progress from shorter entertainment windows and simpler
+  bedtime routines for younger children, through balanced study/play schedules
+  for preteens, to negotiated limits and greater self-management for teens;
+  changing a tier never weakens the Family Agreement or emergency access.
+* Consent-gated Live Active App Status shares `active_package`,
+  `active_app_name`, and `active_since` only while `usage_summary` consent is
+  GRANTED. Revoking consent clears the shared status; local rules enforcement
+  remains independent of sharing consent.
 
 ### Phase 3: Intelligence
 
@@ -216,6 +236,10 @@ Milestone 7: AI Analytics, Content Classifier & Gemini Assistant
   REVOKED, sensitive content is never analyzed or stored; AI warnings and
   recommendations use only anonymized aggregate habit metrics.
 * Content classifier for risky searches/purchase alerts (only with consent).
+* Cyberbullying and chat boundary: incoming notification previews may be
+  processed only when the dedicated `notification_content` consent (added as
+  its own permission, default REVOKED) is GRANTED. Never read or access raw
+  chat databases, SMS, or call logs.
 * AI Glassbox screen: "See exact anonymized JSON sent to AI", demonstrating
   that zero PII leaves the device/system boundary.
 * Actionable Parent AI Assistant suggests one-tap rule or schedule changes;

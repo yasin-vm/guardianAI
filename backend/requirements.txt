@@ -16,7 +16,9 @@ email-validator>=2.2
 pytest>=8.0
 httpx>=0.27
 
+# --- Milestone 5 ---
+firebase-admin>=6.5
+
 # --- Added in later milestones (do not install yet) ---
-# Milestone 5/7: pandas, google-genai (pin the version), scikit-learn only if rules are not enough
-# Milestone 8: firebase-admin
+# Milestone 7: pandas, google-genai (pin the version), scikit-learn only if rules are not enough
 # Milestone 10: reportlab

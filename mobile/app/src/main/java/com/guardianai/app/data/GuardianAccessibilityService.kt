@@ -2,6 +2,7 @@ package com.guardianai.app.data
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.guardianai.app.ui.BlockedAppActivity
 import kotlinx.coroutines.CoroutineScope
@@ -35,12 +36,25 @@ class GuardianAccessibilityService : AccessibilityService() {
         val childUserId = (application as com.guardianai.app.GuardianApplication)
             .container.tokenStore.currentSession()?.userId ?: return
         val dao = database.telemetryDao()
-        val policy = dao.getPolicy(childUserId, targetPackage) ?: return
+        val policy = dao.getPolicy(childUserId, targetPackage)
         val liveTodayMinutes = UsageCollector.todayMinutesForPackage(this, targetPackage)
-        val reason = AppPolicyEnforcement.reason(policy, liveTodayMinutes) ?: return
+        val familyRules = FamilyRuleCache.decodeFailClosed(dao.getFamilyRules(childUserId)) {
+            Log.e(TAG, "Cached family rules are corrupted; applying emergency-only fallback.")
+        }
+        val reason = AppPolicyEnforcement.reason(
+            policy = policy,
+            todayMinutes = liveTodayMinutes,
+            packageName = targetPackage,
+            familyRules = familyRules,
+            homePackageName = UsageCollector.homeLauncherPackage(this),
+        ) ?: return
         val intent = Intent(this, BlockedAppActivity::class.java)
             .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
-            .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy.appName)
+            .putExtra(BlockedAppActivity.EXTRA_PACKAGE_NAME, targetPackage)
+            .putExtra(
+                BlockedAppActivity.EXTRA_APP_NAME,
+                policy?.appName ?: targetPackage,
+            )
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(intent)
     }
@@ -50,5 +64,9 @@ class GuardianAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val TAG = "GuardianAccessibility"
     }
 }

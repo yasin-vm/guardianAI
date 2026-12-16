@@ -159,7 +159,7 @@ def test_child_policy_sync_and_watchdog_work_when_consent_is_revoked(client):
 
     child_policies = client.get("/policies/my", headers=family["child_headers"])
     assert child_policies.status_code == 200
-    assert child_policies.json()[0]["is_blocked"] is True
+    assert child_policies.json()["rules"][0]["is_blocked"] is True
 
     watchdog = client.post(
         "/alerts/watchdog",

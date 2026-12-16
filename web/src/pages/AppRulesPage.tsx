@@ -1,7 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Check, ChevronRight, PackagePlus, Search, X } from 'lucide-react'
-import type { InstalledApp } from '../api/client'
+import type { AgeGroup, InstalledApp, Schedule, ScheduleWrite } from '../api/client'
 import type { LoadState } from './DashboardPage'
+import { RuleControls } from './RuleControls'
 
 type AppFilter = 'All' | 'With rules' | 'Games' | 'Social' | 'Entertainment'
 type RuleChoice = 'allowed' | 'limit' | 'blocked'
@@ -16,8 +17,20 @@ interface AppRulesPageProps {
   apps: InstalledApp[]
   state: LoadState
   error: string | null
+  schedules: Schedule[]
+  schedulesState: LoadState
+  schedulesError: string | null
+  isLocked: boolean | null
+  lockState: LoadState
+  lockError: string | null
+  ageGroup: AgeGroup | null
   onSave: (app: InstalledApp, rule: RuleSelection) => Promise<void>
   onRemove: (packageName: string) => Promise<void>
+  onCreateSchedule: (schedule: ScheduleWrite) => Promise<void>
+  onToggleSchedule: (scheduleId: number, enabled: boolean) => Promise<void>
+  onDeleteSchedule: (scheduleId: number) => Promise<void>
+  onSetLocked: (isLocked: boolean) => Promise<void>
+  onSetAgeGroup: (ageGroup: AgeGroup) => Promise<void>
 }
 
 const filters: AppFilter[] = ['All', 'With rules', 'Games', 'Social', 'Entertainment']
@@ -271,8 +284,20 @@ export function AppRulesPage({
   apps,
   state,
   error,
+  schedules,
+  schedulesState,
+  schedulesError,
+  isLocked,
+  lockState,
+  lockError,
+  ageGroup,
   onSave,
   onRemove,
+  onCreateSchedule,
+  onToggleSchedule,
+  onDeleteSchedule,
+  onSetLocked,
+  onSetAgeGroup,
 }: AppRulesPageProps) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<AppFilter>('All')
@@ -302,6 +327,22 @@ export function AppRulesPage({
           <PackagePlus size={16} /> Add manually
         </button>
       </div>
+
+      <RuleControls
+        apps={apps}
+        schedules={schedules}
+        schedulesState={schedulesState}
+        schedulesError={schedulesError}
+        isLocked={isLocked}
+        lockState={lockState}
+        lockError={lockError}
+        ageGroup={ageGroup}
+        onCreateSchedule={onCreateSchedule}
+        onToggleSchedule={onToggleSchedule}
+        onDeleteSchedule={onDeleteSchedule}
+        onSetLocked={onSetLocked}
+        onSetAgeGroup={onSetAgeGroup}
+      />
 
       <div className="rules-toolbar">
         <label className="search-field">

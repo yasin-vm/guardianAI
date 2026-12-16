@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     pairing_lockout_minutes: int = 15
     gemini_api_key: str = ""
     gemini_model: str = ""  # set in .env; never hard-code model names
+    firebase_credentials_path: str = ""
+    firebase_project_id: str = ""
 
     @property
     def cors_origin_list(self) -> list[str]:

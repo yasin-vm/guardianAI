@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.R
 import com.guardianai.app.data.AppPolicyEnforcement
+import com.guardianai.app.data.FamilyRuleEnforcement
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.TelemetryDatabase
@@ -63,7 +64,8 @@ class UsageCollectionService : Service() {
                     stopSelf()
                     break
                 }
-                UsageCollector.foregroundPackage(this@UsageCollectionService)?.let {
+                val activePackage = UsageCollector.foregroundPackage(this@UsageCollectionService)
+                val nextExceptionExpiry = activePackage?.let {
                     enforcePolicy(it, database)
                 }
                 if (now - lastCollectionAt >= USAGE_SYNC_INTERVAL_MS &&
@@ -94,7 +96,13 @@ class UsageCollectionService : Service() {
                             val policies = container.api.getMyPolicies()
                             database.telemetryDao().replacePolicies(
                                 session.userId,
-                                policies.toCachedPolicyEntities(session.userId),
+                                policies.effectivePolicies.toCachedPolicyEntities(session.userId),
+                            )
+                            database.telemetryDao().saveFamilyRules(
+                                com.guardianai.app.data.FamilyRuleCache.fromResponse(
+                                    policies,
+                                    session.userId,
+                                ),
                             )
                         } catch (error: HttpException) {
                             Log.w(TAG, "Policy refresh failed with HTTP ${error.code()}.")
@@ -143,7 +151,13 @@ class UsageCollectionService : Service() {
                         }
                     }
                 }
-                delay(POLICY_POLL_INTERVAL_MS)
+                val delayUntilException = nextExceptionExpiry?.let {
+                    (it - System.currentTimeMillis()).coerceAtLeast(1L)
+                }
+                delay(
+                    delayUntilException?.let { minOf(POLICY_POLL_INTERVAL_MS, it) }
+                        ?: POLICY_POLL_INTERVAL_MS,
+                )
             }
         }
     }
@@ -162,18 +176,39 @@ class UsageCollectionService : Service() {
     private suspend fun enforcePolicy(
         targetPackage: String,
         database: TelemetryDatabase,
-    ) {
+    ): Long? {
         val dao = database.telemetryDao()
         val childUserId = (application as GuardianApplication)
-            .container.tokenStore.currentSession()?.userId ?: return
-        val policy = dao.getPolicy(childUserId, targetPackage) ?: return
+            .container.tokenStore.currentSession()?.userId ?: return null
+        val policy = dao.getPolicy(childUserId, targetPackage)
         val liveTodayMinutes = UsageCollector.todayMinutesForPackage(this, targetPackage)
-        val reason = AppPolicyEnforcement.reason(policy, liveTodayMinutes) ?: return
-        startActivity(
-            Intent(this, BlockedAppActivity::class.java)
-                .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
-                .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy.appName)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        val rules = com.guardianai.app.data.FamilyRuleCache.decodeFailClosed(
+            dao.getFamilyRules(childUserId),
+        ) {
+            Log.e(TAG, "Cached family rules are corrupted; applying emergency-only fallback.")
+        }
+        val now = System.currentTimeMillis()
+        val reason = AppPolicyEnforcement.reason(
+            policy,
+            liveTodayMinutes,
+            targetPackage,
+            rules,
+            nowEpochMillis = now,
+            homePackageName = UsageCollector.homeLauncherPackage(this),
+        )
+        if (reason != null) {
+            startActivity(
+                Intent(this, BlockedAppActivity::class.java)
+                    .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
+                    .putExtra(BlockedAppActivity.EXTRA_PACKAGE_NAME, targetPackage)
+                    .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy?.appName ?: targetPackage)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+        }
+        return FamilyRuleEnforcement.nextSmartExceptionExpiryMillis(
+            targetPackage,
+            rules,
+            now,
         )
     }
 

@@ -1,23 +1,28 @@
 """Family rules endpoints; policy enforcement is independent of data consent."""
 
-from datetime import datetime
+from datetime import datetime, time
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete
 from sqlmodel import Session, select
 
-from app.core.security import require_roles
+from app.core.security import ensure_utc, require_roles
 from app.db.models import (
+    AgeGroup,
     AppRestrictionPolicy,
     AuditResult,
     ChildInstalledApp,
+    ScheduleRule,
+    TimeExtensionRequest,
+    TimeExtensionStatus,
     User,
     UserRole,
     utcnow,
 )
 from app.db.session import get_session
 from app.services.audit_service import record_audit_event
+from app.services.fcm_service import send_policy_sync
 
 router = APIRouter(prefix="/policies", tags=["policies"])
 
@@ -66,6 +71,42 @@ class ChildInstalledAppRead(BaseModel):
     category: str
     is_blocked: bool
     time_limit_mins: int | None
+
+
+class ScheduleRuleSummary(BaseModel):
+    id: int
+    schedule_type: str
+    days_of_week: list[int]
+    start_time: time
+    end_time: time
+    enabled: bool
+    allowed_packages: list[str]
+
+
+class TimeExceptionRead(BaseModel):
+    id: int
+    package_name: str
+    granted_mins: int
+    expires_at: datetime
+
+
+class ChildPolicyBundle(BaseModel):
+    rules: list[PolicyRead]
+    schedules: list[ScheduleRuleSummary]
+    instant_locked: bool
+    age_group: AgeGroup
+    smart_exceptions: list[TimeExceptionRead]
+
+
+class InstantLockUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    instant_locked: bool
+
+
+class InstantLockRead(BaseModel):
+    child_user_id: int
+    instant_locked: bool
 
 
 def _family_child(session: Session, parent: User, child_user_id: int) -> User:
@@ -129,23 +170,84 @@ def sync_my_installed_apps(
     return InstalledAppsSyncResponse(synced_count=len(unique_apps))
 
 
-@router.get("/my", response_model=list[PolicyRead])
+@router.get("/my", response_model=ChildPolicyBundle)
 def get_my_policies(
     current_user: User = Depends(require_roles(UserRole.CHILD)),
     session: Session = Depends(get_session),
-) -> list[PolicyRead]:
+) -> ChildPolicyBundle:
     """Return rules to the child; this route deliberately does not require consent."""
-    assert current_user.id is not None
+    return get_child_policy_bundle(current_user, session)
+
+
+@router.post("/instant-lock/{child_user_id}", response_model=InstantLockRead)
+def set_child_instant_lock(
+    child_user_id: int,
+    payload: InstantLockUpdate,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> InstantLockRead:
+    child = _family_child(session, current_user, child_user_id)
+    child.instant_locked = payload.instant_locked
+    session.add(child)
+    session.commit()
+    send_policy_sync(session, child_user_id)
+    return InstantLockRead(
+        child_user_id=child_user_id,
+        instant_locked=child.instant_locked,
+    )
+
+
+def get_child_policy_bundle(child: User, session: Session) -> ChildPolicyBundle:
+    """Build the child policy bundle after parent policy changes."""
+    assert child.id is not None
     policies = session.exec(
         select(AppRestrictionPolicy)
-        .where(
-            AppRestrictionPolicy.child_user_id == current_user.id,
-            (AppRestrictionPolicy.is_blocked.is_(True))
-            | (AppRestrictionPolicy.time_limit_mins.is_not(None)),
-        )
+        .where(AppRestrictionPolicy.child_user_id == child.id)
         .order_by(AppRestrictionPolicy.app_name)
     ).all()
-    return [_to_read(policy) for policy in policies]
+    schedules = session.exec(
+        select(ScheduleRule)
+        .where(ScheduleRule.child_user_id == child.id)
+        .order_by(ScheduleRule.id)
+    ).all()
+    now = utcnow()
+    exceptions = session.exec(
+        select(TimeExtensionRequest)
+        .where(
+            TimeExtensionRequest.child_user_id == child.id,
+            TimeExtensionRequest.status == TimeExtensionStatus.APPROVED,
+            TimeExtensionRequest.expires_at > now,
+        )
+        .order_by(TimeExtensionRequest.expires_at)
+    ).all()
+    return ChildPolicyBundle(
+        rules=[_to_read(policy) for policy in policies],
+        schedules=[
+            ScheduleRuleSummary(
+                id=schedule.id,
+                schedule_type=schedule.schedule_type.value,
+                days_of_week=schedule.days_of_week,
+                start_time=schedule.start_time,
+                end_time=schedule.end_time,
+                enabled=schedule.enabled,
+                allowed_packages=schedule.allowed_packages,
+            )
+            for schedule in schedules
+            if schedule.id is not None
+        ],
+        instant_locked=child.instant_locked,
+        age_group=child.age_group,
+        smart_exceptions=[
+            TimeExceptionRead(
+                id=extension.id,
+                package_name=extension.package_name,
+                granted_mins=extension.granted_mins or extension.requested_mins,
+                expires_at=ensure_utc(extension.expires_at),
+            )
+            for extension in exceptions
+            if extension.id is not None and extension.expires_at is not None
+        ],
+    )
 
 
 @router.get("/{child_user_id}/apps", response_model=list[ChildInstalledAppRead])
@@ -285,6 +387,7 @@ def upsert_child_policy(
     session.add(policy)
     session.commit()
     session.refresh(policy)
+    send_policy_sync(session, child.id)
     return _to_read(policy)
 
 
@@ -307,3 +410,4 @@ def delete_child_policy(
         raise HTTPException(status_code=404, detail="Policy not found")
     session.delete(policy)
     session.commit()
+    send_policy_sync(session, child.id)

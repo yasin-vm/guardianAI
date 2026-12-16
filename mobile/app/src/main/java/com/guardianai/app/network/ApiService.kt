@@ -9,6 +9,11 @@ import com.guardianai.app.data.AuthResponse
 import com.guardianai.app.data.ConsentPermissionDto
 import com.guardianai.app.data.ConsentUpdateRequest
 import com.guardianai.app.data.FamilyDetailsDto
+import com.guardianai.app.data.ExtraTimeRequest
+import com.guardianai.app.data.ExtraTimeRequestResponse
+import com.guardianai.app.data.FcmTokenRequest
+import com.guardianai.app.data.AgeGroupUpdateRequest
+import com.guardianai.app.data.InstantLockUpdateRequest
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.InstalledAppsSyncResponse
 import com.guardianai.app.data.LocationUpdateRequest
@@ -18,6 +23,7 @@ import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairDeviceResponse
 import com.guardianai.app.data.PairingCodeDto
+import com.guardianai.app.data.PoliciesMyResponse
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
@@ -41,6 +47,7 @@ import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.PATCH
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -89,7 +96,27 @@ interface ApiService {
     suspend fun updateLocation(@Body request: LocationUpdateRequest): LocationUpdateResponse
 
     @GET("policies/my")
-    suspend fun getMyPolicies(): List<AppPolicyDto>
+    suspend fun getMyPolicies(): PoliciesMyResponse
+
+    @POST("requests/extra-time")
+    suspend fun requestExtraTime(
+        @Body request: ExtraTimeRequest,
+    ): ExtraTimeRequestResponse
+
+    @POST("devices/fcm-token")
+    suspend fun registerFcmToken(@Body request: FcmTokenRequest): Map<String, Boolean>
+
+    @PATCH("policies/{childUserId}/age-group")
+    suspend fun updateChildAgeGroup(
+        @Path("childUserId") childUserId: Int,
+        @Body request: AgeGroupUpdateRequest,
+    ): PoliciesMyResponse
+
+    @PATCH("policies/{childUserId}/instant-lock")
+    suspend fun updateChildInstantLock(
+        @Path("childUserId") childUserId: Int,
+        @Body request: InstantLockUpdateRequest,
+    ): PoliciesMyResponse
 
     @PUT("policies/my/installed-apps")
     suspend fun syncInstalledApps(
@@ -129,7 +156,7 @@ interface ApiService {
 class ApiClient(tokenStore: TokenStore) {
     private val json = Json {
         ignoreUnknownKeys = true
-        explicitNulls = false
+        explicitNulls = true
     }
     private val baseUrl = BuildConfig.API_BASE_URL.toHttpUrl()
     private val mediaType = "application/json; charset=utf-8".toMediaType()

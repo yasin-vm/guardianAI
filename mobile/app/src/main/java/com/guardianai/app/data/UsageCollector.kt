@@ -53,41 +53,115 @@ internal data class ForegroundUsageEvent(
     val type: ForegroundUsageEventType,
 )
 
+data class ActiveAppStatus(
+    val packageName: String,
+    val appName: String,
+    val activeSinceEpochMillis: Long,
+)
+
 object UsageCollector {
     fun foregroundPackage(context: Context): String? {
+        return activeAppStatus(context)?.packageName
+    }
+
+    fun activeAppStatus(context: Context): ActiveAppStatus? {
+        if (!UsageAccess.isGranted(context)) return null
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE)
             as UsageStatsManager
         val now = System.currentTimeMillis()
         val events = manager.queryEvents(now - FOREGROUND_LOOKBACK_MS, now)
         val event = UsageEvents.Event()
-        var foregroundPackage: String? = null
+        val launcherPackage = homeLauncherPackage(context)
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val foregroundEvents = mutableListOf<ForegroundUsageEvent>()
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val isForeground = if (android.os.Build.VERSION.SDK_INT >= 29) {
-                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-            } else {
-                @Suppress("DEPRECATION")
-                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-            }
-            val isBackground = if (android.os.Build.VERSION.SDK_INT >= 29) {
-                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED
-            } else {
-                @Suppress("DEPRECATION")
-                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
-            }
-            when {
-                isForeground -> {
-                    foregroundPackage = event.packageName
-                }
-                isBackground && event.packageName == foregroundPackage -> {
-                    foregroundPackage = null
-                }
-            }
+            val type = eventType(event.eventType) ?: continue
+            foregroundEvents += ForegroundUsageEvent(
+                packageName = event.packageName,
+                timestampMs = event.timeStamp,
+                type = type,
+            )
         }
-        return foregroundPackage?.takeIf {
-            it != context.packageName
+        return activeAppStatusFromEvents(
+            events = foregroundEvents,
+            screenInteractiveNow = powerManager.isInteractive,
+            excludedPackages = buildSet {
+                add(context.packageName)
+                addAll(SYSTEM_PACKAGES)
+                launcherPackage?.let(::add)
+            },
+        ) { packageName ->
+            try {
+                context.packageManager.getApplicationLabel(
+                    context.packageManager.getApplicationInfo(packageName, 0),
+                ).toString()
+            } catch (_: Exception) {
+                packageName
+            }
         }
     }
+
+    internal fun activeAppStatusFromEvents(
+        events: List<ForegroundUsageEvent>,
+        screenInteractiveNow: Boolean,
+        excludedPackages: Set<String>,
+        appNameForPackage: (String) -> String = { it },
+    ): ActiveAppStatus? {
+        var foreground: ForegroundUsageEvent? = null
+        var screenOn = screenInteractiveNow
+        events.sortedBy { it.timestampMs }.forEach { usageEvent ->
+            when (usageEvent.type) {
+                ForegroundUsageEventType.RESUMED -> {
+                    screenOn = true
+                    foreground = usageEvent
+                }
+                ForegroundUsageEventType.PAUSED,
+                ForegroundUsageEventType.STOPPED,
+                -> if (usageEvent.packageName == foreground?.packageName) foreground = null
+                ForegroundUsageEventType.SCREEN_NON_INTERACTIVE -> {
+                    screenOn = false
+                    foreground = null
+                }
+                ForegroundUsageEventType.SCREEN_INTERACTIVE -> screenOn = true
+                ForegroundUsageEventType.KEYGUARD_SHOWN,
+                ForegroundUsageEventType.DEVICE_SHUTDOWN,
+                -> {
+                    foreground = null
+                    screenOn = false
+                }
+                else -> Unit
+            }
+        }
+        val active = foreground ?: return null
+        val packageName = active.packageName ?: return null
+        if (!screenInteractiveNow || !screenOn || packageName in excludedPackages) return null
+        return ActiveAppStatus(
+            packageName = packageName,
+            appName = appNameForPackage(packageName),
+            activeSinceEpochMillis = active.timestampMs,
+        )
+    }
+
+    private fun eventType(eventType: Int): ForegroundUsageEventType? =
+        when (eventType) {
+            UsageEvents.Event.ACTIVITY_RESUMED -> ForegroundUsageEventType.RESUMED
+            UsageEvents.Event.ACTIVITY_PAUSED -> ForegroundUsageEventType.PAUSED
+            UsageEvents.Event.ACTIVITY_STOPPED -> ForegroundUsageEventType.STOPPED
+            UsageEvents.Event.SCREEN_INTERACTIVE -> ForegroundUsageEventType.SCREEN_INTERACTIVE
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE ->
+                ForegroundUsageEventType.SCREEN_NON_INTERACTIVE
+            UsageEvents.Event.KEYGUARD_SHOWN -> ForegroundUsageEventType.KEYGUARD_SHOWN
+            UsageEvents.Event.DEVICE_SHUTDOWN -> ForegroundUsageEventType.DEVICE_SHUTDOWN
+            else -> {
+                @Suppress("DEPRECATION")
+                when (eventType) {
+                    UsageEvents.Event.MOVE_TO_FOREGROUND -> ForegroundUsageEventType.RESUMED
+                    UsageEvents.Event.MOVE_TO_BACKGROUND -> ForegroundUsageEventType.PAUSED
+                    else -> null
+                }
+            }
+        }
 
     fun todayMinutesForPackage(context: Context, packageName: String): Int {
         if (packageName.isBlank()) return 0
@@ -326,7 +400,7 @@ object UsageCollector {
     }
 
     @Suppress("DEPRECATION")
-    private fun homeLauncherPackage(context: Context): String? =
+    internal fun homeLauncherPackage(context: Context): String? =
         context.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
             PackageManager.MATCH_DEFAULT_ONLY,

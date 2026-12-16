@@ -16,8 +16,10 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
-from app.core.security import require_roles
+from app.core.security import ensure_utc, require_roles
 from app.db.models import (
+    ConsentPermission,
+    ConsentStatus,
     Device,
     FlaggedContentLog,
     FlaggedSourceType,
@@ -43,10 +45,17 @@ class UsageEntryRead(BaseModel):
     recorded_at: datetime
 
 
+class ActiveAppRead(BaseModel):
+    package_name: str
+    app_name: str
+    started_at: datetime
+
+
 class UsageSummaryResponse(BaseModel):
     child_user_id: int
     total_mins: int
     entries: list[UsageEntryRead]
+    active_app: ActiveAppRead | None = None
 
 
 class FlaggedEntryRead(BaseModel):
@@ -104,7 +113,37 @@ class UsageSyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     device_id: int = Field(gt=0)
-    entries: list[UsageSyncEntry] = Field(min_length=1, max_length=500)
+    entries: list[UsageSyncEntry] = Field(default_factory=list, max_length=500)
+    active_package: str | None = Field(default=None, min_length=1, max_length=255)
+    active_app_name: str | None = Field(default=None, min_length=1, max_length=200)
+    active_since: AwareDatetime | None = None
+
+    @field_validator("active_since", mode="before")
+    @classmethod
+    def parse_active_since(cls, value: object) -> object:
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("active_since must be an ISO 8601 timestamp") from exc
+        return value
+
+    @model_validator(mode="after")
+    def validate_active_app(self) -> "UsageSyncRequest":
+        active_fields = {"active_package", "active_app_name", "active_since"}
+        supplied = active_fields.intersection(self.model_fields_set)
+        if supplied and supplied != active_fields:
+            raise ValueError("active app fields must be supplied together")
+        active_values = (
+            self.active_package,
+            self.active_app_name,
+            self.active_since,
+        )
+        if supplied and any(value is None for value in active_values) and any(
+            value is not None for value in active_values
+        ):
+            raise ValueError("active app fields must be all set or all cleared")
+        return self
 
 
 class UsageSyncResponse(BaseModel):
@@ -118,8 +157,26 @@ def sync_child_usage(
     current_user: User = Depends(require_roles(UserRole.CHILD)),
     session: Session = Depends(get_session),
 ) -> UsageSyncResponse:
-    get_owned_device(session, current_user, payload.device_id)
+    device = get_owned_device(session, current_user, payload.device_id)
+    consent = session.exec(
+        select(ConsentPermission.status).where(
+            ConsentPermission.child_user_id == current_user.id,
+            ConsentPermission.permission_type == PermissionType.usage_summary,
+        )
+    ).first()
+    if consent != ConsentStatus.GRANTED:
+        device.active_package = None
+        device.active_app_name = None
+        device.active_since = None
+        session.add(device)
+        session.commit()
     require_child_consent(session, current_user, PermissionType.usage_summary)
+
+    if "active_package" in payload.model_fields_set:
+        device.active_package = payload.active_package
+        device.active_app_name = payload.active_app_name
+        device.active_since = payload.active_since
+        session.add(device)
 
     latest_by_package_and_day = {
         (entry.usage_date, entry.package_name): {
@@ -134,25 +191,28 @@ def sync_child_usage(
         for entry in payload.entries
     }
     values = list(latest_by_package_and_day.values())
-    dialect = session.get_bind().dialect.name
-    if dialect == "postgresql":
-        statement = postgresql_insert(UsageLog).values(values)
-    elif dialect == "sqlite":
-        statement = sqlite_insert(UsageLog).values(values)
-    else:
-        raise RuntimeError(f"Usage sync does not support database dialect {dialect!r}.")
-    excluded = statement.excluded
-    session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["device_id", "usage_date", "package_name"],
-            set_={
-                "app_name": excluded.app_name,
-                "category": excluded.category,
-                "duration_mins": excluded.duration_mins,
-                "recorded_at": excluded.recorded_at,
-            },
+    if values:
+        dialect = session.get_bind().dialect.name
+        if dialect == "postgresql":
+            statement = postgresql_insert(UsageLog).values(values)
+        elif dialect == "sqlite":
+            statement = sqlite_insert(UsageLog).values(values)
+        else:
+            raise RuntimeError(
+                f"Usage sync does not support database dialect {dialect!r}."
+            )
+        excluded = statement.excluded
+        session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["device_id", "usage_date", "package_name"],
+                set_={
+                    "app_name": excluded.app_name,
+                    "category": excluded.category,
+                    "duration_mins": excluded.duration_mins,
+                    "recorded_at": excluded.recorded_at,
+                },
+            )
         )
-    )
     session.commit()
     return UsageSyncResponse(
         device_id=payload.device_id,
@@ -213,10 +273,39 @@ def get_child_usage(
     summary_entries.sort(
         key=lambda entry: (-entry.duration_mins, entry.app_name.casefold(), entry.package_name)
     )
+    active_devices = session.exec(
+        select(Device).where(
+            Device.child_user_id == child.id,
+            Device.active_package.is_not(None),
+            Device.active_app_name.is_not(None),
+            Device.active_since.is_not(None),
+        )
+    ).all()
+    active_devices.sort(
+        key=lambda device: (
+            ensure_utc(device.active_since).timestamp()
+            if device.active_since is not None
+            else float("-inf")
+        ),
+        reverse=True,
+    )
+    active_device = active_devices[0] if active_devices else None
     return UsageSummaryResponse(
         child_user_id=child.id,
         total_mins=sum(entry.duration_mins for entry in summary_entries),
         entries=summary_entries,
+        active_app=(
+            ActiveAppRead(
+                package_name=active_device.active_package,
+                app_name=active_device.active_app_name,
+                started_at=ensure_utc(active_device.active_since),
+            )
+            if active_device is not None
+            and active_device.active_package is not None
+            and active_device.active_app_name is not None
+            and active_device.active_since is not None
+            else None
+        ),
     )
 
 

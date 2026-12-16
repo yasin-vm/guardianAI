@@ -13,6 +13,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Looper
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.AndroidViewModel
@@ -28,11 +29,14 @@ import com.guardianai.app.data.ConsentStatus
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.ConsentUpdateRequest
 import com.guardianai.app.data.FamilyDetailsDto
+import com.guardianai.app.data.FamilyRuleCache
+import com.guardianai.app.data.AgeGroupUpdateRequest
 import com.guardianai.app.data.FamilyMemberDto
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.LocalUsageEvent
 import com.guardianai.app.data.LocationUpdateRequest
+import com.guardianai.app.data.InstantLockUpdateRequest
 import com.guardianai.app.data.LiveLocationDto
 import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
@@ -46,6 +50,7 @@ import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
+import com.guardianai.app.sync.FcmRegistration
 import com.guardianai.app.sync.TelemetryWork
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
@@ -92,6 +97,11 @@ data class GuardianUiState(
     val childUsage: UsageSummaryDto? = null,
     val childLocation: LiveLocationDto? = null,
     val policies: List<AppPolicyDto> = emptyList(),
+    val ageGroup: String = "PRETEEN_11_14",
+    val instantLocked: Boolean = false,
+    val schedules: List<com.guardianai.app.data.CachedScheduleRule> = emptyList(),
+    val selectedChildAgeGroup: String = "PRETEEN_11_14",
+    val selectedChildInstantLocked: Boolean = false,
     val childApps: List<ParentInstalledAppDto> = emptyList(),
     val alerts: List<AlertDto> = emptyList(),
     val watchdogMessage: String? = null,
@@ -207,8 +217,47 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectChild(child: FamilyMemberDto) = runAction {
-        _state.update { it.copy(selectedChild = child, message = null) }
+        _state.update {
+            it.copy(
+                selectedChild = child,
+                selectedChildAgeGroup = "PRETEEN_11_14",
+                selectedChildInstantLocked = false,
+                message = null,
+            )
+        }
         loadParentChildData(child)
+    }
+
+    fun setChildAgeGroup(childUserId: Int, ageGroup: String) = runAction {
+        val response = container.api.updateChildAgeGroup(
+            childUserId,
+            AgeGroupUpdateRequest(ageGroup),
+        )
+        _state.update {
+            it.copy(
+                selectedChildAgeGroup = response.age_group,
+                selectedChildInstantLocked = response.instant_locked,
+                message = "Child age tier updated.",
+            )
+        }
+    }
+
+    fun setChildInstantLock(childUserId: Int, instantLocked: Boolean) = runAction {
+        val response = container.api.updateChildInstantLock(
+            childUserId,
+            InstantLockUpdateRequest(instantLocked),
+        )
+        _state.update {
+            it.copy(
+                selectedChildAgeGroup = response.age_group,
+                selectedChildInstantLocked = response.instant_locked,
+                message = if (response.instant_locked) {
+                    "Device paused. Emergency access remains available."
+                } else {
+                    "Device pause removed."
+                },
+            )
+        }
     }
 
     fun savePolicy(
@@ -567,7 +616,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 observeLocalUsage()
                 viewModelScope.launch { activateChildSession(session) }
             }
-            UserRole.PARENT -> viewModelScope.launch { refreshParentDashboard() }
+            UserRole.PARENT -> {
+                FcmRegistration.registerIfConfigured(getApplication())
+                viewModelScope.launch { refreshParentDashboard() }
+            }
             UserRole.ADMIN -> _state.update {
                 it.copy(message = "Admin access is not available in the mobile app.")
             }
@@ -621,6 +673,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private fun activateChildTelemetry(session: UserSession) {
         if (session.role != UserRole.CHILD || session.deviceId == null) return
+        FcmRegistration.registerIfConfigured(getApplication())
         TelemetryWork.schedule(getApplication())
         runAction {
             container.api.syncInstalledApps(
@@ -660,8 +713,23 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         if (policyObservation?.isActive != true) {
             policyObservation = viewModelScope.launch {
                 val childUserId = _state.value.session?.userId ?: return@launch
-                container.database.telemetryDao()
-                    .observePolicies(childUserId)
+                val dao = container.database.telemetryDao()
+                dao.getFamilyRules(childUserId)?.let { cachedEntity ->
+                    val cachedRules = FamilyRuleCache.decodeFailClosed(cachedEntity) {
+                        Log.e(
+                            "GuardianViewModel",
+                            "Cached family rules are corrupted; applying emergency-only fallback.",
+                        )
+                    }
+                    _state.update {
+                        it.copy(
+                            ageGroup = cachedRules.ageGroup,
+                            instantLocked = cachedRules.instantLocked,
+                            schedules = cachedRules.schedules,
+                        )
+                    }
+                }
+                dao.observePolicies(childUserId)
                     .collect { cached ->
                     _state.update {
                         it.copy(
@@ -687,13 +755,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private suspend fun fetchChildData() {
         val consents = container.api.getConsents()
         val auditEntries = container.api.getAuditLog()
-        val policies = container.api.getMyPolicies()
-        saveCachedPolicies(policies)
+        val policyResponse = container.api.getMyPolicies()
+        val policies = policyResponse.effectivePolicies
+        val cachedRules = saveCachedPolicies(policyResponse)
+        val familyRules = FamilyRuleCache.decode(cachedRules)
         _state.update {
             it.copy(
                 consents = consents,
                 auditEntries = auditEntries,
                 policies = policies,
+                ageGroup = policyResponse.age_group,
+                instantLocked = policyResponse.instant_locked,
+                schedules = familyRules.schedules,
                 message = null,
             )
         }
@@ -704,11 +777,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun saveCachedPolicies(policies: List<AppPolicyDto>) {
-        val childUserId = _state.value.session?.userId ?: return
-        container.database.telemetryDao().replacePolicies(
+    private suspend fun saveCachedPolicies(
+        policyResponse: com.guardianai.app.data.PoliciesMyResponse,
+    ): com.guardianai.app.data.CachedFamilyRulesEntity? {
+        val childUserId = _state.value.session?.userId ?: return null
+        val dao = container.database.telemetryDao()
+        dao.replacePolicies(
             childUserId,
-            policies.map {
+            policyResponse.effectivePolicies.map {
                 CachedPolicyEntity(
                     childUserId = childUserId,
                     packageName = it.package_name,
@@ -719,6 +795,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 )
             },
         )
+        val familyRules = FamilyRuleCache.fromResponse(policyResponse, childUserId)
+        dao.saveFamilyRules(familyRules)
+        return familyRules
     }
 
     private suspend fun loadParentChildData(child: FamilyMemberDto) {

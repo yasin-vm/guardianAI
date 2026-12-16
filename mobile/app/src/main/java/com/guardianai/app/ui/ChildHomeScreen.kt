@@ -54,11 +54,13 @@ import androidx.core.content.ContextCompat
 import com.guardianai.app.data.ConsentStatus
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.AccessibilityMonitor
+import com.guardianai.app.data.FamilyRuleEnforcement
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
 import kotlinx.coroutines.delay
+import java.time.LocalDateTime
 
 private data class ChildDestination(
     val label: String,
@@ -76,6 +78,13 @@ private val childDestinations = listOf(
 @Composable
 fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val isKidsTier = state.ageGroup == "KIDS_6_10"
+    val destinations = if (isKidsTier) {
+        listOf(childDestinations[0], childDestinations[3])
+    } else {
+        childDestinations
+    }
+    val activeTab = selectedTab.coerceIn(0, destinations.lastIndex)
     LaunchedEffect(viewModel) {
         while (true) {
             viewModel.refreshWatchdogStatus()
@@ -87,7 +96,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Child wellbeing")
+                        Text(if (isKidsTier) "My Guardian" else "Child wellbeing")
                         Text(
                             state.session?.name.orEmpty(),
                             style = MaterialTheme.typography.labelMedium,
@@ -122,9 +131,9 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                childDestinations.forEachIndexed { index, destination ->
+                destinations.forEachIndexed { index, destination ->
                     NavigationBarItem(
-                        selected = selectedTab == index,
+                        selected = activeTab == index,
                         onClick = { selectedTab = index },
                         icon = { Icon(destination.icon, contentDescription = null) },
                         label = { Text(destination.label) },
@@ -168,11 +177,90 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     )
                 }
             }
-            when (selectedTab) {
-                0 -> MyUsageScreen(state)
-                1 -> PrivacyConsentScreen(state, viewModel)
-                2 -> AuditHistoryScreen(state)
+            when {
+                isKidsTier && activeTab == 0 -> KidsOverviewScreen(state)
+                isKidsTier -> PermissionsOnboardingScreen(state, viewModel)
+                activeTab == 0 -> MyUsageScreen(state)
+                activeTab == 1 -> PrivacyConsentScreen(state, viewModel)
+                activeTab == 2 -> AuditHistoryScreen(state)
                 else -> PermissionsOnboardingScreen(state, viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun KidsOverviewScreen(state: GuardianUiState) {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(state.schedules) {
+        while (true) {
+            now = LocalDateTime.now()
+            delay(60_000L)
+        }
+    }
+    val activeSchedules = state.schedules.filter {
+        FamilyRuleEnforcement.isActiveNow(it, now)
+    }
+    val allowedPackageCount = activeSchedules.flatMap { it.allowedPackages }.distinct().size
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Today", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        "${formatMinutes(state.localUsage.sumOf { it.durationMins })} of app time",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+            }
+        }
+        item {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Family rules", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        if (state.policies.isEmpty()) {
+                            "There are no app limits right now."
+                        } else {
+                            "${state.policies.count { it.is_blocked || it.time_limit_mins != null }} app rules are active."
+                        },
+                    )
+                    if (state.instantLocked) {
+                        Text(
+                            "Your device is paused by your parent. Phone and emergency access stay available.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(
+                        if (activeSchedules.isEmpty()) {
+                            "No bedtime or school schedule is active; regular app rules apply."
+                        } else {
+                            val names = activeSchedules.joinToString(" and ") {
+                                it.scheduleType.lowercase().replaceFirstChar(Char::uppercase)
+                            }
+                            if (allowedPackageCount == 0) {
+                                "$names schedule is active; only essential apps are available."
+                            } else {
+                                "$names schedule is active; $allowedPackageCount approved study app(s) are allowed."
+                            }
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Rules are active on this device. Ask your parent if you need help.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -242,6 +330,12 @@ private fun MyUsageScreen(state: GuardianUiState) {
                         "Rules are set by your parent and stay active independently of data-sharing consent.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (state.instantLocked) {
+                        Text(
+                            "Your device is paused. Phone and emergency access stay available.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     if (state.policies.isEmpty()) {
                         Text("No app rules are currently active.")
                     } else {

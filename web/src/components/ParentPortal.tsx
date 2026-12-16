@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Clock3,
   Home,
+  Inbox,
   LoaderCircle,
   LogOut,
   RefreshCw,
@@ -13,9 +14,13 @@ import {
 import { api, ApiError } from '../api/client'
 import type {
   FamilyDetails,
+  AgeGroup,
+  ChildRequest,
   InstalledApp,
   LiveLocation,
   PairingCode,
+  Schedule,
+  ScheduleWrite,
   SafetyAlert,
   UsageSummary,
 } from '../api/client'
@@ -24,8 +29,9 @@ import { AlertsPage } from '../pages/AlertsPage'
 import { AppRulesPage } from '../pages/AppRulesPage'
 import { DashboardPage, type LoadState } from '../pages/DashboardPage'
 import { FamilyPage } from '../pages/FamilyPage'
+import { RequestsPage } from '../pages/RequestsPage'
 
-type PortalTab = 'dashboard' | 'apps' | 'family' | 'alerts'
+type PortalTab = 'dashboard' | 'apps' | 'family' | 'alerts' | 'requests'
 
 interface PortalLink {
   id: PortalTab
@@ -38,6 +44,7 @@ const portalLinks: PortalLink[] = [
   { id: 'apps', label: 'App rules', icon: Clock3 },
   { id: 'family', label: 'Family & pairing', icon: Users },
   { id: 'alerts', label: 'Safety alerts', icon: Bell },
+  { id: 'requests', label: 'Time requests', icon: Inbox },
 ]
 
 function messageFrom(error: unknown): string {
@@ -91,6 +98,15 @@ export function ParentPortal() {
   const [apps, setApps] = useState<InstalledApp[]>([])
   const [appsState, setAppsState] = useState<LoadState>('idle')
   const [appsError, setAppsError] = useState<string | null>(null)
+  const [schedules, setSchedules] = useState<Schedule[]>([])
+  const [schedulesState, setSchedulesState] = useState<LoadState>('idle')
+  const [schedulesError, setSchedulesError] = useState<string | null>(null)
+  const [isLocked, setIsLocked] = useState<boolean | null>(null)
+  const [lockState, setLockState] = useState<LoadState>('idle')
+  const [lockError, setLockError] = useState<string | null>(null)
+  const [requests, setRequests] = useState<ChildRequest[]>([])
+  const [requestsState, setRequestsState] = useState<LoadState>('idle')
+  const [requestsError, setRequestsError] = useState<string | null>(null)
   const [alerts, setAlerts] = useState<SafetyAlert[]>([])
   const [alertsState, setAlertsState] = useState<LoadState>('loading')
   const [alertsError, setAlertsError] = useState<string | null>(null)
@@ -108,6 +124,9 @@ export function ParentPortal() {
   )
   const selectedChild = children.find((child) => child.id === selectedChildId) ?? null
   const unreadAlerts = alerts.filter((alert) => !alert.is_read).length
+  const pendingRequests = requests.filter((request) =>
+    request.status === 'PENDING',
+  ).length
   const showProtectionRestoredBanner = alerts.some((alert) =>
     !alert.is_read &&
     (alert.alert_type === 'ACCESSIBILITY_RESTORED' ||
@@ -116,19 +135,29 @@ export function ParentPortal() {
   const isRefreshing = familyState === 'loading' ||
     alertsState === 'loading' ||
     (activeTab === 'dashboard' && (usageState === 'loading' || locationState === 'loading')) ||
-    (activeTab === 'apps' && appsState === 'loading')
+    (activeTab === 'apps' && (appsState === 'loading' || schedulesState === 'loading' || lockState === 'loading')) ||
+    requestsState === 'loading'
 
   function resetChildData(childId: number | null) {
     setUsage(null)
     setLocation(null)
     setLocationIsStale(false)
     setApps([])
+    setSchedules([])
+    setIsLocked(null)
+    setRequests([])
     setUsageError(null)
     setLocationError(null)
     setAppsError(null)
+    setSchedulesError(null)
+    setLockError(null)
+    setRequestsError(null)
     setUsageState(childId !== null && activeTab === 'dashboard' ? 'loading' : 'idle')
     setLocationState(childId !== null && activeTab === 'dashboard' ? 'loading' : 'idle')
     setAppsState(childId !== null && activeTab === 'apps' ? 'loading' : 'idle')
+    setSchedulesState(childId !== null && activeTab === 'apps' ? 'loading' : 'idle')
+    setLockState(childId !== null && activeTab === 'apps' ? 'ready' : 'idle')
+    setRequestsState(childId !== null ? 'loading' : 'idle')
   }
 
   function selectChild(childId: number | null) {
@@ -147,7 +176,12 @@ export function ParentPortal() {
       setLocationError(null)
     } else if (tab === 'apps') {
       setAppsState('loading')
+      setSchedulesState('loading')
+      setIsLocked(null)
+      setLockState('ready')
       setAppsError(null)
+      setSchedulesError(null)
+      setLockError(null)
     }
   }
 
@@ -169,12 +203,21 @@ export function ParentPortal() {
       setLocation(null)
       setLocationIsStale(false)
       setApps([])
+      setSchedules([])
+      setIsLocked(null)
+      setRequests([])
       setUsageError(null)
       setLocationError(null)
       setAppsError(null)
+      setSchedulesError(null)
+      setLockError(null)
+      setRequestsError(null)
       setUsageState(nextChildId === null ? 'idle' : 'loading')
       setLocationState(nextChildId === null ? 'idle' : 'loading')
       setAppsState(nextChildId === null ? 'idle' : 'loading')
+      setSchedulesState('idle')
+      setLockState('idle')
+      setRequestsState(nextChildId === null ? 'idle' : 'loading')
     }).catch((error: unknown) => {
       if (!active) return
       setFamily(null)
@@ -184,9 +227,15 @@ export function ParentPortal() {
       setLocation(null)
       setLocationIsStale(false)
       setApps([])
+      setSchedules([])
+      setIsLocked(null)
+      setRequests([])
       setUsageState('idle')
       setLocationState('idle')
       setAppsState('idle')
+      setSchedulesState('idle')
+      setLockState('idle')
+      setRequestsState('idle')
       setFamilyError(messageFrom(error))
       setFamilyState(loadStateFrom(error))
     })
@@ -233,10 +282,38 @@ export function ParentPortal() {
         setAppsError(messageFrom(error))
         setAppsState(loadStateFrom(error))
       })
+
+      api.getSchedules(selectedChildId).then((result) => {
+        if (!active || selectedChildRef.current !== selectedChildId) return
+        setSchedules(result)
+        setSchedulesState('ready')
+      }).catch((error: unknown) => {
+        if (!active || selectedChildRef.current !== selectedChildId) return
+        setSchedules([])
+        setSchedulesError(messageFrom(error))
+        setSchedulesState(loadStateFrom(error))
+      })
+
     }
 
     return () => { active = false }
   }, [activeTab, selectedChildId, refreshVersion])
+
+  useEffect(() => {
+    if (selectedChildId === null) return
+    let active = true
+    api.getChildRequests(selectedChildId).then((result) => {
+      if (!active || selectedChildRef.current !== selectedChildId) return
+      setRequests(result)
+      setRequestsState('ready')
+    }).catch((error: unknown) => {
+      if (!active || selectedChildRef.current !== selectedChildId) return
+      setRequests([])
+      setRequestsError(messageFrom(error))
+      setRequestsState(loadStateFrom(error))
+    })
+    return () => { active = false }
+  }, [selectedChildId, refreshVersion])
 
   useEffect(() => {
     let active = true
@@ -285,6 +362,109 @@ export function ParentPortal() {
     setApps(updated)
     setAppsState('ready')
     setAppsError(null)
+  }
+
+  async function reloadSchedules(childId: number) {
+    const updated = await api.getSchedules(childId)
+    if (selectedChildRef.current !== childId) return
+    setSchedules(updated)
+    setSchedulesState('ready')
+    setSchedulesError(null)
+  }
+
+  async function createSchedule(schedule: ScheduleWrite) {
+    if (selectedChildId === null) throw new Error('Select a child before creating a schedule.')
+    const childId = selectedChildId
+    setActionError(null)
+    try {
+      await api.createSchedule(childId, schedule)
+      await reloadSchedules(childId)
+    } catch (error) {
+      setActionError(messageFrom(error))
+      throw error
+    }
+  }
+
+  async function toggleSchedule(scheduleId: number, enabled: boolean) {
+    if (selectedChildId === null) throw new Error('Select a child before updating a schedule.')
+    const childId = selectedChildId
+    setActionError(null)
+    try {
+      await api.toggleSchedule(childId, scheduleId, enabled)
+      await reloadSchedules(childId)
+    } catch (error) {
+      setActionError(messageFrom(error))
+      throw error
+    }
+  }
+
+  async function deleteSchedule(scheduleId: number) {
+    if (selectedChildId === null) throw new Error('Select a child before deleting a schedule.')
+    const childId = selectedChildId
+    setActionError(null)
+    try {
+      await api.deleteSchedule(childId, scheduleId)
+      await reloadSchedules(childId)
+    } catch (error) {
+      setActionError(messageFrom(error))
+      throw error
+    }
+  }
+
+  async function setInstantLock(locked: boolean) {
+    if (selectedChildId === null) throw new Error('Select a child before changing instant lock.')
+    const childId = selectedChildId
+    setActionError(null)
+    try {
+      const updated = await api.setInstantLock(childId, locked)
+      if (selectedChildRef.current === childId) {
+        setIsLocked(updated.instant_locked)
+        setLockState('ready')
+      }
+    } catch (error) {
+      setActionError(messageFrom(error))
+      throw error
+    }
+  }
+
+  async function setChildAgeGroup(ageGroup: AgeGroup) {
+    if (selectedChildId === null) throw new Error('Select a child before changing the age group.')
+    const childId = selectedChildId
+    setActionError(null)
+    try {
+      await api.updateChildAgeGroup(childId, ageGroup)
+      if (selectedChildRef.current === childId) {
+        setFamily((current) => current ? {
+          ...current,
+          members: current.members.map((member) =>
+            member.id === childId ? { ...member, age_group: ageGroup } : member,
+          ),
+        } : current)
+      }
+    } catch (error) {
+      setActionError(messageFrom(error))
+      throw error
+    }
+  }
+
+  async function resolveRequest(request: ChildRequest, resolution: 15 | 30 | 'DENIED') {
+    if (selectedChildId === null) throw new Error('Select a child before resolving a request.')
+    const childId = selectedChildId
+    setActionError(null)
+    try {
+      const updated = await api.resolveChildRequest(
+        request.id,
+        resolution === 'DENIED'
+          ? { status: 'DENIED' }
+          : { granted_mins: resolution },
+      )
+      if (selectedChildRef.current === childId) {
+        setRequests((current) => current.map((item) => item.id === updated.id ? updated : item))
+      }
+    } catch (error) {
+      setActionError(messageFrom(error))
+      throw error
+    }
   }
 
   async function savePolicy(app: InstalledApp, rule: { timeLimitMins: number | null; isBlocked: boolean }) {
@@ -410,6 +590,7 @@ export function ParentPortal() {
                 <Icon size={18} />
                 <span>{label}</span>
                 {id === 'alerts' && unreadAlerts > 0 && <span className="nav-count">{unreadAlerts}</span>}
+                {id === 'requests' && pendingRequests > 0 && <span className="nav-count">{pendingRequests}</span>}
               </button>
             ))}
           </nav>
@@ -459,8 +640,20 @@ export function ParentPortal() {
                   apps={apps}
                   state={appsState}
                   error={appsError}
+                  schedules={schedules}
+                  schedulesState={schedulesState}
+                  schedulesError={schedulesError}
+                  isLocked={isLocked}
+                  lockState={lockState}
+                  lockError={lockError}
+                  ageGroup={selectedChild.age_group ?? null}
                   onSave={savePolicy}
                   onRemove={removePolicy}
+                  onCreateSchedule={createSchedule}
+                  onToggleSchedule={toggleSchedule}
+                  onDeleteSchedule={deleteSchedule}
+                  onSetLocked={setInstantLock}
+                  onSetAgeGroup={setChildAgeGroup}
                 />
               ) : <NoChildCard onPair={() => { setActiveTab('family'); void generatePairingCode() }} />)}
 
@@ -484,6 +677,16 @@ export function ParentPortal() {
                   showProtectionRestoredBanner={showProtectionRestoredBanner}
                 />
               )}
+
+              {activeTab === 'requests' && (selectedChild ? (
+                <RequestsPage
+                  childName={selectedChild.name}
+                  requests={requests}
+                  state={requestsState}
+                  error={requestsError}
+                  onResolve={resolveRequest}
+                />
+              ) : <NoChildCard onPair={() => { setActiveTab('family'); void generatePairingCode() }} />)}
             </>
           )}
         </main>

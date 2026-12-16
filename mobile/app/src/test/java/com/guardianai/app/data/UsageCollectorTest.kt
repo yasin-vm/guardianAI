@@ -5,6 +5,62 @@ import org.junit.Test
 
 class UsageCollectorTest {
     @Test
+    fun activeAppStatusKeepsExactTimestampFromLastResumedEventAndLabel() {
+        val resumedAt = DAY_START + 17 * MINUTE + 23_456L
+        val active = UsageCollector.activeAppStatusFromEvents(
+            events = listOf(
+                ForegroundUsageEvent(
+                    TARGET_PACKAGE,
+                    DAY_START + 4 * MINUTE,
+                    ForegroundUsageEventType.RESUMED,
+                ),
+                ForegroundUsageEvent(
+                    TARGET_PACKAGE,
+                    resumedAt,
+                    ForegroundUsageEventType.RESUMED,
+                ),
+            ),
+            screenInteractiveNow = true,
+            excludedPackages = IGNORED_PACKAGES,
+            appNameForPackage = { "Study" },
+        )
+
+        assertEquals(TARGET_PACKAGE, active?.packageName)
+        assertEquals("Study", active?.appName)
+        assertEquals(resumedAt, active?.activeSinceEpochMillis)
+    }
+
+    @Test
+    fun activeAppStatusIsNullForLauncherHomeAndScreenOff() {
+        val launcherEvent = ForegroundUsageEvent(
+            LAUNCHER_PACKAGE,
+            DAY_START + MINUTE,
+            ForegroundUsageEventType.RESUMED,
+        )
+        val activeEvent = event(2, ForegroundUsageEventType.RESUMED)
+
+        assertEquals(
+            null,
+            UsageCollector.activeAppStatusFromEvents(
+                listOf(launcherEvent),
+                screenInteractiveNow = true,
+                excludedPackages = IGNORED_PACKAGES,
+            ),
+        )
+        assertEquals(
+            null,
+            UsageCollector.activeAppStatusFromEvents(
+                listOf(
+                    activeEvent,
+                    screenEvent(3, ForegroundUsageEventType.SCREEN_NON_INTERACTIVE),
+                ),
+                screenInteractiveNow = false,
+                excludedPackages = IGNORED_PACKAGES,
+            ),
+        )
+    }
+
+    @Test
     fun resumedAndPausedEventsCountWithoutScreenInteractiveEvent() {
         val totals = UsageCollector.calculateTodayForegroundMillis(
             events = listOf(

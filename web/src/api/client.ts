@@ -21,6 +21,7 @@ export interface FamilyMember {
   name: string
   role: UserRole
   created_at: string
+  age_group?: AgeGroup | null
 }
 
 export interface FamilyDevice {
@@ -60,6 +61,16 @@ export interface UsageSummary {
   child_user_id: number
   total_mins: number
   entries: UsageEntry[]
+  active_app?: ActiveAppStatus | string | null
+  active_package?: string | null
+  active_app_name?: string | null
+  active_since?: string | null
+}
+
+export interface ActiveAppStatus {
+  package_name: string
+  app_name: string
+  started_at: string
 }
 
 export interface LocationDevice {
@@ -89,6 +100,84 @@ export interface PolicyWrite {
   app_name: string
   time_limit_mins: number | null
   is_blocked: boolean
+}
+
+export type AgeGroup = 'KIDS_6_10' | 'PRETEEN_11_14' | 'TEEN_15_17'
+export type ScheduleType = 'BEDTIME' | 'SCHOOL'
+
+export interface Schedule {
+  id: number
+  child_user_id: number
+  schedule_type: ScheduleType
+  days_of_week: number[]
+  start_time: string
+  end_time: string
+  allowed_packages: string[]
+  enabled: boolean
+}
+
+export interface ScheduleWrite {
+  schedule_type: ScheduleType
+  days_of_week: number[]
+  start_time: string
+  end_time: string
+  allowed_packages: string[]
+  enabled: boolean
+}
+
+export interface PolicyRule {
+  id: number
+  family_id: number
+  child_user_id: number
+  app_name: string
+  package_name: string
+  time_limit_mins: number | null
+  is_blocked: boolean
+  updated_at: string
+}
+
+export interface PolicySchedule {
+  id: number
+  schedule_type: ScheduleType
+  days_of_week: number[]
+  start_time: string
+  end_time: string
+  enabled: boolean
+  allowed_packages: string[]
+}
+
+export interface SmartException {
+  id: number
+  package_name: string
+  granted_mins: number
+  expires_at: string
+}
+
+export interface ChildPolicyBundle {
+  rules: PolicyRule[]
+  schedules: PolicySchedule[]
+  instant_locked: boolean
+  age_group: AgeGroup
+  smart_exceptions: SmartException[]
+}
+
+export interface InstantLock {
+  child_user_id: number
+  instant_locked: boolean
+}
+
+export type RequestStatus = 'PENDING' | 'APPROVED' | 'DENIED'
+
+export interface ChildRequest {
+  id: number
+  child_user_id: number
+  app_name: string
+  package_name: string
+  requested_mins: number
+  granted_mins: number | null
+  reason: string | null
+  status: RequestStatus
+  created_at: string
 }
 
 export interface SafetyAlert {
@@ -296,6 +385,51 @@ export const api = {
   getUsage: (childId: number, tzOffsetMins: number) =>
     request<UsageSummary>(
       `/usage/${childId}?tz_offset_mins=${encodeURIComponent(tzOffsetMins)}`,
+    ),
+
+  getSchedules: (childId: number) =>
+    request<Schedule[]>(`/policies/schedules/${childId}`),
+
+  createSchedule: (childId: number, schedule: ScheduleWrite) =>
+    request<Schedule>(`/policies/schedules/${childId}`, jsonBody('POST', schedule)),
+
+  updateSchedule: (childId: number, scheduleId: number, schedule: ScheduleWrite) =>
+    request<Schedule>(
+      `/policies/schedules/${childId}/${scheduleId}`,
+      jsonBody('PUT', schedule),
+    ),
+
+  toggleSchedule: (childId: number, scheduleId: number, enabled: boolean) =>
+    request<Schedule>(
+      `/policies/schedules/${childId}/${scheduleId}/toggle`,
+      jsonBody('POST', { enabled }),
+    ),
+
+  deleteSchedule: (childId: number, scheduleId: number) =>
+    request<void>(`/policies/schedules/${childId}/${scheduleId}`, { method: 'DELETE' }),
+
+  setInstantLock: (childId: number, isLocked: boolean) =>
+    request<InstantLock>(
+      `/policies/instant-lock/${childId}`,
+      jsonBody('POST', { instant_locked: isLocked }),
+    ),
+
+  updateChildAgeGroup: (childId: number, ageGroup: AgeGroup) =>
+    request<{ age_group: AgeGroup }>(
+      `/family/child/${childId}/age-group`,
+      jsonBody('PATCH', { age_group: ageGroup }),
+    ),
+
+  getChildRequests: (childId: number) =>
+    request<ChildRequest[]>(`/requests/${childId}`),
+
+  resolveChildRequest: (
+    requestId: number,
+    resolution: { granted_mins: 15 | 30 } | { status: 'DENIED' },
+  ) =>
+    request<ChildRequest>(
+      `/requests/${requestId}/resolve`,
+      jsonBody('POST', resolution),
     ),
 
   getLiveLocation: (childId: number) =>

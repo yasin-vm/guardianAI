@@ -58,6 +58,13 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
+            android:name=".sync.GuardianMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <service
             android:name=".data.GuardianAccessibilityService"
             android:exported="true"
             android:label="@string/app_name"

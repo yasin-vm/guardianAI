@@ -2,6 +2,8 @@ package com.guardianai.app.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 
 @Serializable
 enum class UserRole {
@@ -132,6 +134,7 @@ data class FamilyMemberDto(
     val id: Int,
     val name: String,
     val role: UserRole,
+    val age_group: String = "PRETEEN_11_14",
     val created_at: String,
 )
 
@@ -164,9 +167,16 @@ data class UsageSyncEntryDto(
 )
 
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class UsageSyncRequest(
     val device_id: Int,
     val entries: List<UsageSyncEntryDto>,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val active_package: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val active_app_name: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+    val active_since: String? = null,
 )
 
 @Serializable
@@ -191,6 +201,14 @@ data class UsageSummaryDto(
     val child_user_id: Int,
     val total_mins: Int,
     val entries: List<UsageEntryDto>,
+    val active_app: ActiveAppDto? = null,
+)
+
+@Serializable
+data class ActiveAppDto(
+    val package_name: String,
+    val app_name: String,
+    val started_at: String,
 )
 
 @Serializable
@@ -236,6 +254,77 @@ data class AppPolicyDto(
     val time_limit_mins: Int? = null,
     val is_blocked: Boolean,
     val updated_at: String,
+)
+
+@Serializable
+data class PoliciesMyResponse(
+    val rules: List<AppPolicyDto> = emptyList(),
+    val schedules: List<ScheduleDto> = emptyList(),
+    val instant_locked: Boolean = false,
+    val age_group: String = "PRETEEN_11_14",
+    val smart_exceptions: List<SmartExceptionDto> = emptyList(),
+) {
+    val effectivePolicies: List<AppPolicyDto>
+        get() = rules
+
+    val effectiveExceptions: List<SmartExceptionDto>
+        get() = smart_exceptions
+}
+
+@Serializable
+data class ScheduleDto(
+    val id: Int = 0,
+    val schedule_type: String,
+    val days_of_week: List<Int>,
+    val start_time: String,
+    val end_time: String,
+    val allowed_packages: List<String> = emptyList(),
+    val enabled: Boolean = true,
+) {
+    val effectiveDays: List<Int>
+        get() = days_of_week
+
+    val effectiveActive: Boolean
+        get() = enabled
+}
+
+@Serializable
+data class SmartExceptionDto(
+    val package_name: String,
+    val expires_at: String,
+    val id: Int? = null,
+    val granted_mins: Int,
+)
+
+@Serializable
+data class ExtraTimeRequest(
+    val app_name: String,
+    val package_name: String,
+    val requested_mins: Int,
+    val reason: String? = null,
+)
+
+@Serializable
+data class ExtraTimeRequestResponse(
+    val id: Int = 0,
+    val status: String = "PENDING",
+    val message: String? = null,
+)
+
+@Serializable
+data class FcmTokenRequest(
+    val fcm_token: String,
+    val device_id: Int? = null,
+)
+
+@Serializable
+data class AgeGroupUpdateRequest(
+    val age_group: String,
+)
+
+@Serializable
+data class InstantLockUpdateRequest(
+    val instant_locked: Boolean,
 )
 
 @Serializable

@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.CachedPolicyEntity
+import com.guardianai.app.data.FamilyRuleCache
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.UserRole
@@ -33,8 +34,9 @@ class TelemetrySyncWorker(
             val policies = container.api.getMyPolicies()
             dao.replacePolicies(
                 session.userId,
-                policies.toCachedPolicyEntities(session.userId),
+                policies.effectivePolicies.toCachedPolicyEntities(session.userId),
             )
+            dao.saveFamilyRules(FamilyRuleCache.fromResponse(policies, session.userId))
             DeviceWatchdog.reportPending(applicationContext, container.api)
             UsageSyncRepository.collectAndSync(applicationContext)
             Result.success()
