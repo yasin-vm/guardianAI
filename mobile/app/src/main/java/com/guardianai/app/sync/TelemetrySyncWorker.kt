@@ -32,9 +32,10 @@ class TelemetrySyncWorker(
                 ),
             )
             val policies = container.api.getMyPolicies()
-            dao.replacePolicies(
+            replaceCachedPolicySnapshot(
                 session.userId,
-                policies.effectivePolicies.toCachedPolicyEntities(session.userId),
+                policies.effectivePolicies,
+                dao::replacePolicies,
             )
             dao.saveFamilyRules(FamilyRuleCache.fromResponse(policies, session.userId))
             DeviceWatchdog.reportPending(applicationContext, container.api)
@@ -63,4 +64,12 @@ internal fun List<AppPolicyDto>.toCachedPolicyEntities(
         isBlocked = policy.is_blocked,
         updatedAt = policy.updated_at,
     )
+}
+
+internal suspend fun replaceCachedPolicySnapshot(
+    childUserId: Int,
+    policies: List<AppPolicyDto>,
+    replace: suspend (Int, List<CachedPolicyEntity>) -> Unit,
+) {
+    replace(childUserId, policies.toCachedPolicyEntities(childUserId))
 }

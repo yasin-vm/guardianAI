@@ -105,44 +105,11 @@ object UsageCollector {
     }
 
     fun foregroundPackage(context: Context): String? {
-        return activeAppStatus(context)?.packageName
+        return foregroundPackage(context, ACTIVE_APP_LOOKBACK_MS)
     }
 
     fun activeAppStatus(context: Context): ActiveAppStatus? {
-        if (!UsageAccess.isGranted(context)) return null
-        val manager = context.getSystemService(Context.USAGE_STATS_SERVICE)
-            as UsageStatsManager
-        val now = System.currentTimeMillis()
-        val launcherPackage = homeLauncherPackage(context)
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        fun readWindow(lookback: Long): ActiveAppStatus? {
-            val events = manager.queryEvents(now - lookback, now)
-            val event = UsageEvents.Event()
-            val foregroundEvents = mutableListOf<ForegroundUsageEvent>()
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                val type = eventType(event.eventType) ?: continue
-                foregroundEvents += ForegroundUsageEvent(event.packageName, event.timeStamp, type)
-            }
-            return activeAppStatusFromEvents(
-            events = foregroundEvents,
-            screenInteractiveNow = powerManager.isInteractive,
-            excludedPackages = buildSet {
-                add(context.packageName)
-                addAll(SYSTEM_PACKAGES)
-                launcherPackage?.let(::add)
-            },
-            ) { packageName ->
-            try {
-                context.packageManager.getApplicationLabel(
-                    context.packageManager.getApplicationInfo(packageName, 0),
-                ).toString()
-            } catch (_: Exception) {
-                packageName
-            }
-            }
-        }
-        return readWindow(5 * 60 * 1000L) ?: readWindow(FOREGROUND_LOOKBACK_MS)
+        return activeAppStatus(context, ACTIVE_APP_LOOKBACK_MS)
     }
 
     internal fun activeAppStatusFromEvents(
@@ -542,6 +509,7 @@ object UsageCollector {
     }
 
     private const val FOREGROUND_LOOKBACK_MS = 24 * 60 * 60 * 1000L
+    private const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
     private const val LAUNCHER_CACHE_TTL_MS = 5 * 60 * 1000L
     @Volatile private var cachedLauncherPackage: String? = null
     @Volatile private var cachedLauncherPackageAt = 0L

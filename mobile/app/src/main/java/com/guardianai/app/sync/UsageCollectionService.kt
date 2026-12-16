@@ -17,6 +17,7 @@ import com.guardianai.app.GuardianApplication
 import com.guardianai.app.R
 import com.guardianai.app.data.AppPolicyEnforcement
 import com.guardianai.app.data.FamilyRuleEnforcement
+import com.guardianai.app.data.GuardianAccessibilityService
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.TelemetryDatabase
@@ -81,9 +82,12 @@ class UsageCollectionService : Service() {
                     stopSelf()
                     break
                 }
-                val activePackage = if (interactive && usageGranted) {
+                val observedActivePackage = if (interactive && usageGranted) {
                     UsageCollector.foregroundPackage(this@UsageCollectionService, ACTIVE_APP_LOOKBACK_MS)
                 } else null
+                val activePackage = observedActivePackage?.takeIf { observed ->
+                    GuardianAccessibilityService.lastKnownForegroundPackage?.let { it == observed } ?: true
+                }
                 val nextExceptionExpiry = activePackage?.let {
                     enforcePolicy(it, database)
                 }
@@ -113,9 +117,10 @@ class UsageCollectionService : Service() {
                     policyRefreshJob = serviceScope.launch {
                         try {
                             val policies = container.api.getMyPolicies()
-                            database.telemetryDao().replacePolicies(
+                            replaceCachedPolicySnapshot(
                                 session.userId,
-                                policies.effectivePolicies.toCachedPolicyEntities(session.userId),
+                                policies.effectivePolicies,
+                                database.telemetryDao()::replacePolicies,
                             )
                             database.telemetryDao().saveFamilyRules(
                                 com.guardianai.app.data.FamilyRuleCache.fromResponse(
@@ -217,7 +222,9 @@ class UsageCollectionService : Service() {
             nowEpochMillis = now,
             homePackageName = UsageCollector.homeLauncherPackage(this),
         )
-        if (reason != null) {
+        if (reason != null &&
+            GuardianAccessibilityService.lastKnownForegroundPackage?.let { it == targetPackage } != false
+        ) {
             startActivity(
                 Intent(this, BlockedAppActivity::class.java)
                     .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)

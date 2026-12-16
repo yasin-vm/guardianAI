@@ -1,0 +1,81 @@
+package com.guardianai.app.sync
+
+import com.guardianai.app.data.AppPolicyDto
+import com.guardianai.app.data.CachedPolicyEntity
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class PolicyCacheSyncTest {
+    @Test
+    fun serverSnapshotRemovesDeletedAndAllowedPackages() = runBlocking {
+        val cache = mutableListOf(
+            cachedPolicy(CHILD_ID, "com.android.calculator2", "Calculator", blocked = true),
+            cachedPolicy(CHILD_ID, "com.example.video", "Video", blocked = true),
+            cachedPolicy(OTHER_CHILD_ID, "com.android.calculator2", "Calculator", blocked = true),
+        )
+
+        replaceCachedPolicySnapshot(
+            CHILD_ID,
+            listOf(serverPolicy("com.example.video", "Video")),
+        ) { childId, replacement ->
+            cache.removeAll { it.childUserId == childId }
+            cache.addAll(replacement)
+        }
+
+        assertEquals(
+            listOf(
+                OTHER_CHILD_ID to "com.android.calculator2",
+                CHILD_ID to "com.example.video",
+            ),
+            cache.map { it.childUserId to it.packageName },
+        )
+    }
+
+    @Test
+    fun emptyServerSnapshotDeletesAllCachedPoliciesForChild() = runBlocking {
+        val cache = mutableListOf(
+            cachedPolicy(CHILD_ID, "com.android.calculator2", "Calculator", blocked = true),
+            cachedPolicy(OTHER_CHILD_ID, "com.example.video", "Video", blocked = true),
+        )
+
+        replaceCachedPolicySnapshot(CHILD_ID, emptyList()) { childId, replacement ->
+            cache.removeAll { it.childUserId == childId }
+            cache.addAll(replacement)
+        }
+
+        assertEquals(
+            listOf(OTHER_CHILD_ID to "com.example.video"),
+            cache.map { it.childUserId to it.packageName },
+        )
+    }
+
+    private fun serverPolicy(packageName: String, appName: String) = AppPolicyDto(
+        id = 1,
+        family_id = 1,
+        child_user_id = CHILD_ID,
+        app_name = appName,
+        package_name = packageName,
+        is_blocked = true,
+        updated_at = "2026-12-16T00:00:00Z",
+    )
+
+    private fun cachedPolicy(
+        childId: Int,
+        packageName: String,
+        appName: String,
+        blocked: Boolean,
+    ) = CachedPolicyEntity(
+        childUserId = childId,
+        packageName = packageName,
+        appName = appName,
+        timeLimitMins = null,
+        isBlocked = blocked,
+        updatedAt = "2026-12-16T00:00:00Z",
+    )
+
+    private companion object {
+        const val CHILD_ID = 7
+        const val OTHER_CHILD_ID = 8
+    }
+}

@@ -19,15 +19,16 @@ class GuardianAccessibilityService : AccessibilityService() {
     private val restrictedPackages = ConcurrentHashMap.newKeySet<String>()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val targetPackage = event?.packageName?.toString()?.takeIf {
-            it.isNotBlank() && it != "com.android.systemui"
-        } ?: return
+        val targetPackage = event?.packageName?.toString()?.takeIf(String::isNotBlank) ?: return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
             return
         }
-        if (targetPackage == packageName) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastKnownForegroundPackage = targetPackage
+        }
+        if (targetPackage == "com.android.systemui" || targetPackage == packageName) return
         val now = SystemClock.elapsedRealtime()
         val previous = lastEventAt.put(targetPackage, now)
         if (targetPackage !in restrictedPackages && previous != null && now - previous < EVENT_DEBOUNCE_MS) return
@@ -35,6 +36,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun enforcePolicy(targetPackage: String) {
+        if (lastKnownForegroundPackage != targetPackage) return
         val database = (application as com.guardianai.app.GuardianApplication)
             .container.database
         val childUserId = (application as com.guardianai.app.GuardianApplication)
@@ -58,6 +60,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             restrictedPackages.remove(targetPackage)
             return
         }
+        if (lastKnownForegroundPackage != targetPackage) return
         restrictedPackages.add(targetPackage)
         val intent = Intent(this, BlockedAppActivity::class.java)
             .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
@@ -77,8 +80,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private companion object {
+    companion object {
         const val TAG = "GuardianAccessibility"
         const val EVENT_DEBOUNCE_MS = 1_000L
+        @Volatile
+        var lastKnownForegroundPackage: String? = null
+            private set
     }
 }

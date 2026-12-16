@@ -31,10 +31,10 @@ class UsageCollectorTest {
     }
 
     @Test
-    fun activeAppStatusIsNullForLauncherHomeAndScreenOff() {
+    fun foregroundPackageIsNullWhenLatestResumedEventIsHomeOrScreenOff() {
         val launcherEvent = ForegroundUsageEvent(
             LAUNCHER_PACKAGE,
-            DAY_START + MINUTE,
+            DAY_START + 3 * MINUTE,
             ForegroundUsageEventType.RESUMED,
         )
         val activeEvent = event(2, ForegroundUsageEventType.RESUMED)
@@ -42,7 +42,7 @@ class UsageCollectorTest {
         assertEquals(
             null,
             UsageCollector.activeAppStatusFromEvents(
-                listOf(launcherEvent),
+                listOf(activeEvent, launcherEvent),
                 screenInteractiveNow = true,
                 excludedPackages = IGNORED_PACKAGES,
             ),
