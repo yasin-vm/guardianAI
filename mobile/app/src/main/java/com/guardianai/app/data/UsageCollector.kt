@@ -69,6 +69,10 @@ data class ActiveAppStatus(
 
 object UsageCollector {
     fun foregroundPackage(context: Context, lookbackMs: Long): String? {
+        return activeAppStatus(context, lookbackMs)?.packageName
+    }
+
+    fun activeAppStatus(context: Context, lookbackMs: Long): ActiveAppStatus? {
         if (lookbackMs <= 0L || !UsageAccess.isGranted(context)) return null
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val now = System.currentTimeMillis()
@@ -89,7 +93,15 @@ object UsageCollector {
                 addAll(SYSTEM_PACKAGES)
                 launcherPackage?.let(::add)
             },
-        )?.packageName
+        ) { packageName ->
+            try {
+                context.packageManager.getApplicationLabel(
+                    context.packageManager.getApplicationInfo(packageName, 0),
+                ).toString()
+            } catch (_: Exception) {
+                packageName
+            }
+        }
     }
 
     fun foregroundPackage(context: Context): String? {

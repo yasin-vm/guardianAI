@@ -228,7 +228,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         parentDashboardRefreshJob = viewModelScope.launch {
             while (isActive) {
                 delay(PARENT_DASHBOARD_REFRESH_INTERVAL_MS)
-                if (_state.value.session?.role == UserRole.PARENT) refreshParentDashboard()
+                if (_state.value.session?.role == UserRole.PARENT && !_state.value.busy) {
+                    refreshParentDashboard()
+                }
             }
         }
     }

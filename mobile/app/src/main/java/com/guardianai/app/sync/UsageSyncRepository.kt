@@ -52,7 +52,10 @@ object UsageSyncRepository {
             val priorPending = dao.pendingEvents(BATCH_LIMIT)
                 .filter { it.dayKey != todayDayKey }
             val todayEvents = dao.eventsForDay(todayDayKey)
-            val activeApp = UsageCollector.activeAppStatus(context.applicationContext)
+            val activeApp = UsageCollector.activeAppStatus(
+                context.applicationContext,
+                ACTIVE_APP_LOOKBACK_MS,
+            )
 
             if (priorPending.isNotEmpty()) {
                 syncBatches(
@@ -65,8 +68,7 @@ object UsageSyncRepository {
                 dao.markSynced(priorPending.map { it.id })
                 priorPending.forEach {
                     dao.markSnapshotUploaded(it.packageName, it.dayKey)
-        }
-    }
+                }
             }
 
             syncBatches(
@@ -88,6 +90,7 @@ object UsageSyncRepository {
                 syncedApps = priorPending.size + todayEvents.size,
             )
         }
+    }
 
     private suspend fun syncBatches(
         api: ApiService,
@@ -128,4 +131,5 @@ object UsageSyncRepository {
     }
 
     private const val BATCH_LIMIT = 500
+    private const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
 }
