@@ -319,18 +319,33 @@ export function ParentPortal() {
   useEffect(() => {
     if (selectedChildId === null) return
     let active = true
-    api.getChildRequests(selectedChildId).then((result) => {
-      if (!active || selectedChildRef.current !== selectedChildId) return
-      setRequests(result)
-      setRequestsState('ready')
-    }).catch((error: unknown) => {
-      if (!active || selectedChildRef.current !== selectedChildId) return
-      setRequests([])
-      setRequestsError(messageFrom(error))
-      setRequestsState(loadStateFrom(error))
-    })
-    return () => { active = false }
-  }, [selectedChildId, refreshVersion])
+
+    function fetchRequests(childId: number) {
+      api.getChildRequests(childId).then((result) => {
+        if (!active || selectedChildRef.current !== childId) return
+        setRequests(result)
+        setRequestsState('ready')
+        setRequestsError(null)
+      }).catch((error: unknown) => {
+        if (!active || selectedChildRef.current !== childId) return
+        setRequests([])
+        setRequestsError(messageFrom(error))
+        setRequestsState(loadStateFrom(error))
+      })
+    }
+
+    fetchRequests(selectedChildId)
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchRequests(selectedChildId)
+      }
+    }, DASHBOARD_POLL_INTERVAL_MILLIS)
+
+    return () => {
+      active = false
+      window.clearInterval(pollTimer)
+    }
+  }, [activeTab, selectedChildId, refreshVersion])
 
   useEffect(() => {
     let active = true

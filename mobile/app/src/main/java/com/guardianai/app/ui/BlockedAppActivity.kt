@@ -126,14 +126,22 @@ private fun BlockedAppScreen(
     onBackToHome: () -> Unit,
     onRequestExtraTime: (Int, String, (String) -> Unit) -> Unit,
 ) {
-    var requestReason by remember { mutableStateOf("") }
-    var requestMessage by remember { mutableStateOf<String?>(null) }
-    var submitting by remember { mutableStateOf(false) }
+    var requestReason by remember(reason, appName) { mutableStateOf("") }
+    var requestMessage by remember(reason, appName) { mutableStateOf<String?>(null) }
+    var submitting by remember(reason, appName) { mutableStateOf(false) }
     val title = when (reason) {
         PolicyBlockReason.APP_BLOCKED -> "App Restricted"
         PolicyBlockReason.TIME_LIMIT_REACHED -> "Time Limit Reached"
         PolicyBlockReason.SCHEDULE -> "Scheduled Break"
         PolicyBlockReason.INSTANT_LOCK -> "Device Paused"
+    }
+    val message = when {
+        reason == PolicyBlockReason.INSTANT_LOCK ->
+            "Your device is paused by your parent. Phone and emergency calls remain available until your parent unpauses it."
+        appName.isBlank() ->
+            "This app is currently unavailable under your family rules."
+        else ->
+            "$appName is currently unavailable under your family rules."
     }
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -158,61 +166,59 @@ private fun BlockedAppScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (appName.isBlank()) {
-                            "This app is currently unavailable under your family rules."
-                        } else {
-                            "$appName is currently unavailable under your family rules."
-                        },
+                        message,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        "Ask your parent for more time",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    OutlinedTextField(
-                        value = requestReason,
-                        onValueChange = { requestReason = it.take(200) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Reason (optional)") },
-                        maxLines = 3,
-                        enabled = !submitting,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = {
-                                submitting = true
-                                requestMessage = null
-                                onRequestExtraTime(15, requestReason) {
-                                    requestMessage = it
-                                    submitting = false
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
+                    if (reason != PolicyBlockReason.INSTANT_LOCK) {
+                        Text(
+                            "Ask your parent for more time",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        OutlinedTextField(
+                            value = requestReason,
+                            onValueChange = { requestReason = it.take(200) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Reason (optional)") },
+                            maxLines = 3,
                             enabled = !submitting,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("+15 min")
+                            Button(
+                                onClick = {
+                                    submitting = true
+                                    requestMessage = null
+                                    onRequestExtraTime(15, requestReason) {
+                                        requestMessage = it
+                                        submitting = false
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = !submitting,
+                            ) {
+                                Text("+15 min")
+                            }
+                            Button(
+                                onClick = {
+                                    submitting = true
+                                    requestMessage = null
+                                    onRequestExtraTime(30, requestReason) {
+                                        requestMessage = it
+                                        submitting = false
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                enabled = !submitting,
+                            ) {
+                                Text("+30 min")
+                            }
                         }
-                        Button(
-                            onClick = {
-                                submitting = true
-                                requestMessage = null
-                                onRequestExtraTime(30, requestReason) {
-                                    requestMessage = it
-                                    submitting = false
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !submitting,
-                        ) {
-                            Text("+30 min")
-                        }
+                        requestMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                    requestMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Button(onClick = onBackToHome, modifier = Modifier.fillMaxWidth()) {
                         Text("Back to Home")
                     }
