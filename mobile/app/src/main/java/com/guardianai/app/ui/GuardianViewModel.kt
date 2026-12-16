@@ -43,8 +43,10 @@ import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairingCodeDto
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.PolicyWriteRequest
+import com.guardianai.app.data.AgeTierPolicyPresets
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
+import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UsageSummaryDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UserSession
@@ -84,10 +86,13 @@ import kotlin.coroutines.resume
 private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
 private const val MAX_LAST_KNOWN_AGE_MILLIS = 2 * 60 * 1_000L
 
+enum class FeedbackTone { INFO, SUCCESS, ERROR }
+
 data class GuardianUiState(
     val session: UserSession? = null,
     val busy: Boolean = false,
     val message: String? = null,
+    val messageTone: FeedbackTone = FeedbackTone.INFO,
     val consents: List<ConsentPermissionDto> = emptyList(),
     val auditEntries: List<AuditEntryDto> = emptyList(),
     val localUsage: List<LocalUsageEvent> = emptyList(),
@@ -257,12 +262,73 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             childUserId,
             AgeGroupUpdateRequest(ageGroup),
         )
+        AgeTierPolicyPresets.policyRequests(ageGroup, _state.value.childApps)
+            .forEach { policy -> container.api.upsertPolicy(childUserId, policy) }
+        val schedulesToReplace = container.api.getSchedules(childUserId)
+        schedulesToReplace.forEach { container.api.deleteSchedule(childUserId, it.id) }
+        val weekdays = listOf(0, 1, 2, 3, 4)
+        when (ageGroup) {
+            "KIDS_6_10" -> container.api.createSchedule(
+                childUserId,
+                com.guardianai.app.data.ScheduleWriteRequest(
+                    schedule_type = "BEDTIME", days_of_week = (0..6).toList(),
+                    start_time = "20:30", end_time = "07:00",
+                ),
+            )
+            "PRETEEN_11_14" -> {
+                container.api.createSchedule(
+                    childUserId,
+                    com.guardianai.app.data.ScheduleWriteRequest(
+                        schedule_type = "SCHOOL", days_of_week = weekdays,
+                        start_time = "08:00", end_time = "15:00",
+                    ),
+                )
+                container.api.createSchedule(
+                    childUserId,
+                    com.guardianai.app.data.ScheduleWriteRequest(
+                        schedule_type = "BEDTIME", days_of_week = (0..6).toList(),
+                        start_time = "22:00", end_time = "06:30",
+                    ),
+                )
+            }
+            else -> container.api.createSchedule(
+                childUserId,
+                com.guardianai.app.data.ScheduleWriteRequest(
+                    schedule_type = "BEDTIME", days_of_week = (0..6).toList(),
+                    start_time = "23:30", end_time = "06:00",
+                ),
+            )
+        }
+        val policies = container.api.getChildPolicies(childUserId)
+        val childSchedules = container.api.getSchedules(childUserId)
+        val childApps = container.api.getChildApps(childUserId)
         _state.update {
             it.copy(
                 selectedChildAgeGroup = response.age_group,
                 selectedChildInstantLocked = _state.value.selectedChild?.instant_locked ?: false,
                 selectedChild = _state.value.selectedChild?.copy(age_group = response.age_group),
-                message = "Child age tier updated.",
+                policies = policies,
+                childSchedules = childSchedules,
+                childApps = childApps,
+                message = "Age tier updated and its app and schedule presets were applied. Privacy sharing choices were not changed.",
+            )
+        }
+    }
+
+    fun clearAllChildRules(childUserId: Int) = runAction {
+        container.api.clearChildRules(childUserId)
+        val policies = container.api.getChildPolicies(childUserId)
+        val childSchedules = container.api.getSchedules(childUserId)
+        val childApps = container.api.getChildApps(childUserId)
+        val selectedChild = _state.value.selectedChild?.copy(instant_locked = false)
+        _state.update {
+            it.copy(
+                policies = policies,
+                childSchedules = childSchedules,
+                childApps = childApps,
+                selectedChild = selectedChild,
+                selectedChildInstantLocked = false,
+                message = "All app rules and schedules cleared. Instant Lock is off.",
             )
         }
     }
@@ -363,28 +429,28 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         container.api.resolveRequest(request.id, payload)
         _state.update { current -> current.copy(childRequests = current.childRequests.map {
             if (it.id == request.id) it.copy(status = if (resolution == null) "DENIED" else "APPROVED", granted_mins = resolution) else it
-        }) }
+        }, message = if (resolution == null) "Extra-time request denied." else "Extra-time request approved for $resolution minutes.") }
     }
 
     fun createChildSchedule(request: com.guardianai.app.data.ScheduleWriteRequest) = runAction {
         val childId = _state.value.selectedChild?.id ?: return@runAction
         container.api.createSchedule(childId, request)
         val schedules = container.api.getSchedules(childId)
-        _state.update { it.copy(childSchedules = schedules) }
+        _state.update { it.copy(childSchedules = schedules, message = "Schedule created.") }
     }
 
     fun toggleChildSchedule(schedule: com.guardianai.app.data.ScheduleDto, enabled: Boolean) = runAction {
         val childId = _state.value.selectedChild?.id ?: return@runAction
         container.api.toggleSchedule(childId, schedule.id, com.guardianai.app.data.ScheduleEnabledUpdate(enabled))
         val schedules = container.api.getSchedules(childId)
-        _state.update { it.copy(childSchedules = schedules) }
+        _state.update { it.copy(childSchedules = schedules, message = "Schedule updated.") }
     }
 
     fun deleteChildSchedule(schedule: com.guardianai.app.data.ScheduleDto) = runAction {
         val childId = _state.value.selectedChild?.id ?: return@runAction
         container.api.deleteSchedule(childId, schedule.id)
         val schedules = container.api.getSchedules(childId)
-        _state.update { it.copy(childSchedules = schedules) }
+        _state.update { it.copy(childSchedules = schedules, message = "Schedule removed.") }
     }
 
     fun markAlertRead(alertId: Int) = runAction {
@@ -675,7 +741,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun showMessage(message: String) {
-        _state.update { it.copy(message = message) }
+        _state.update { it.copy(message = message, messageTone = FeedbackTone.INFO) }
     }
 
     private fun activateSession(session: UserSession) {
@@ -762,8 +828,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 val dao = container.database.telemetryDao()
                 while (isActive) {
                     val zone = ZoneId.systemDefault()
-                    val now = ZonedDateTime.now(zone)
-                    val dayKey = now.toLocalDate().toString()
+                    val nowMillis = System.currentTimeMillis()
+                    val now = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMillis), zone)
+                    val dayKey = UsageCollector.localDayKey(nowMillis, zone)
                     val todayObserver = launch {
                         dao.observeDailyEvents(dayKey).collect { events ->
                             _state.update { it.copy(localUsage = events) }
@@ -923,9 +990,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private fun runAction(block: suspend () -> Unit) {
         viewModelScope.launch {
-            _state.update { it.copy(busy = true, message = null) }
+            _state.update { it.copy(busy = true, message = null, messageTone = FeedbackTone.INFO) }
             try {
                 block()
+                _state.update { current ->
+                    val isInformational = current.message == "No paired children yet." ||
+                        current.message == "Select a child to refresh apps."
+                    current.copy(
+                        messageTone = when {
+                            current.message == null || isInformational -> FeedbackTone.INFO
+                            current.session?.role == UserRole.PARENT -> FeedbackTone.SUCCESS
+                            else -> current.messageTone
+                        },
+                    )
+                }
             } catch (error: HttpException) {
                 val message = if (error.code() == 403 &&
                     _state.value.session?.role == UserRole.PARENT
@@ -934,18 +1012,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     "Request failed (HTTP ${error.code()})."
                 }
-                _state.update { it.copy(message = message) }
+                _state.update { it.copy(message = message, messageTone = FeedbackTone.ERROR) }
             } catch (error: IOException) {
                 _state.update {
-                    it.copy(message = "Could not reach GuardianAI. Check the API address and network.")
+                    it.copy(message = "Could not reach GuardianAI. Check the API address and network.", messageTone = FeedbackTone.ERROR)
                 }
             } catch (error: SecurityException) {
                 _state.update {
-                    it.copy(message = "Android permission is required for this action.")
+                    it.copy(message = "Android permission is required for this action.", messageTone = FeedbackTone.ERROR)
                 }
             } catch (error: SerializationException) {
                 _state.update {
-                    it.copy(message = "GuardianAI returned an unexpected response.")
+                    it.copy(message = "GuardianAI returned an unexpected response.", messageTone = FeedbackTone.ERROR)
                 }
             } catch (error: CancellationException) {
                 throw error

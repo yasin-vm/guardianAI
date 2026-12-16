@@ -156,6 +156,9 @@ interface ApiService {
     @GET("policies/{childUserId}")
     suspend fun getChildPolicies(@Path("childUserId") childUserId: Int): List<AppPolicyDto>
 
+    @DELETE("policies/{childUserId}/all")
+    suspend fun clearChildRules(@Path("childUserId") childUserId: Int)
+
     @PUT("policies/{childUserId}")
     suspend fun upsertPolicy(
         @Path("childUserId") childUserId: Int,

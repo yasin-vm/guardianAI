@@ -40,7 +40,12 @@ object UsageSyncRepository {
                 syncedApps = 0,
             )
             val consents = container.api.getConsents()
-            if (!hasGrantedConsent(consents, ConsentType.USAGE_SUMMARY)) {
+            if (!UsageSyncPolicy.shouldUploadToServer(
+                    role = session.role,
+                    deviceId = deviceId,
+                    sharingConsentGranted = hasGrantedConsent(consents, ConsentType.USAGE_SUMMARY),
+                )
+            ) {
                 return@withUsageSyncLock UsageSyncResult(
                     consentGranted = false,
                     syncedApps = 0,
@@ -132,4 +137,14 @@ object UsageSyncRepository {
 
     private const val BATCH_LIMIT = 500
     private const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
+}
+
+internal object UsageSyncPolicy {
+    fun shouldCollectLocally(role: UserRole): Boolean = role == UserRole.CHILD
+
+    fun shouldUploadToServer(
+        role: UserRole,
+        deviceId: Int?,
+        sharingConsentGranted: Boolean,
+    ): Boolean = role == UserRole.CHILD && deviceId != null && sharingConsentGranted
 }

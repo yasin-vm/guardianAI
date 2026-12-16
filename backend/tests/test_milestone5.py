@@ -351,9 +351,19 @@ def test_extra_time_request_approval_expiry_and_family_scoping(
         json={"status": "DENIED"},
         headers=other_family["parent_headers"],
     ).status_code == 404
+    assert client.post(
+        f"/requests/{request_id}/resolve",
+        json={"granted_mins": 0},
+        headers=family["parent_headers"],
+    ).status_code == 422
+    assert client.post(
+        f"/requests/{request_id}/resolve",
+        json={"granted_mins": 1441},
+        headers=family["parent_headers"],
+    ).status_code == 422
     resolved = client.post(
         f"/requests/{request_id}/resolve",
-        json={"granted_mins": 30},
+        json={"granted_mins": 45},
         headers=family["parent_headers"],
     )
     assert resolved.status_code == 200
@@ -362,13 +372,13 @@ def test_extra_time_request_approval_expiry_and_family_scoping(
     )
     assert datetime.now(timezone.utc) < expires_at <= datetime.now(
         timezone.utc
-    ) + timedelta(minutes=31)
-    assert resolved.json()["granted_mins"] == 30
+    ) + timedelta(minutes=46)
+    assert resolved.json()["granted_mins"] == 45
     bundle = client.get("/policies/my", headers=family["child_headers"])
     assert bundle.json()["smart_exceptions"][0] == {
         "id": request_id,
         "package_name": "com.example.game",
-        "granted_mins": 30,
+        "granted_mins": 45,
         "expires_at": resolved.json()["expires_at"],
     }
     assert client.post(

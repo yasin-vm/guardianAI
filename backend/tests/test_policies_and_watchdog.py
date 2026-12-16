@@ -111,6 +111,50 @@ def test_parent_policy_crud_and_strict_schema(client):
     ).status_code == 404
 
 
+def test_clear_all_child_rules_removes_policies_schedules_and_instant_lock(client):
+    family = _create_family(client, "clearallrules")
+    child_id = family["child"]["user"]["id"]
+    path = f"/policies/{child_id}/all"
+    parent_headers = family["parent_headers"]
+    child_headers = family["child_headers"]
+
+    assert client.put(
+        f"/policies/{child_id}",
+        json=_policy_payload(is_blocked=True),
+        headers=parent_headers,
+    ).status_code == 200
+    assert client.post(
+        f"/policies/schedules/{child_id}",
+        json={
+            "schedule_type": "BEDTIME",
+            "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+            "start_time": "21:00",
+            "end_time": "07:00",
+        },
+        headers=parent_headers,
+    ).status_code == 201
+    assert client.post(
+        f"/policies/instant-lock/{child_id}",
+        json={"instant_locked": True},
+        headers=parent_headers,
+    ).json()["instant_locked"] is True
+
+    assert client.delete(path, headers=child_headers).status_code == 403
+    other_family = _create_family(client, "clearallother")
+    assert client.delete(path, headers=other_family["parent_headers"]).status_code == 404
+
+    cleared = client.delete(path, headers=parent_headers)
+    assert cleared.status_code == 204
+    assert client.get(f"/policies/{child_id}", headers=parent_headers).json() == []
+    assert client.get(
+        f"/policies/schedules/{child_id}", headers=parent_headers
+    ).json() == []
+    bundle = client.get("/policies/my", headers=child_headers).json()
+    assert bundle["instant_locked"] is False
+    assert bundle["rules"] == []
+    assert bundle["schedules"] == []
+
+
 @pytest.mark.parametrize(
     ("package_name", "app_name"),
     [

@@ -49,7 +49,9 @@ class UsageCollectionService : Service() {
         val container = (application as GuardianApplication).container
         collectionJob = serviceScope.launch {
             var lastCollectionAt = 0L
+            var lastLocalCollectionAt = 0L
             var usageSyncJob: Job? = null
+            var localCollectionJob: Job? = null
             var lastWatchdogReportAt = 0L
             var lastInstalledAppsSyncAt = 0L
             var lastPolicyRefreshAt = 0L
@@ -81,6 +83,19 @@ class UsageCollectionService : Service() {
                 if (session?.role != UserRole.CHILD) {
                     stopSelf()
                     break
+                }
+                if (UsageSyncPolicy.shouldCollectLocally(session.role) && usageGranted &&
+                    now - lastLocalCollectionAt >= LOCAL_COLLECTION_INTERVAL_MS &&
+                    localCollectionJob?.isActive != true
+                ) {
+                    lastLocalCollectionAt = now
+                    localCollectionJob = serviceScope.launch {
+                        try {
+                            UsageCollector.collectToday(this@UsageCollectionService, database)
+                        } catch (error: SQLiteException) {
+                            Log.e(TAG, "Local usage collection could not update encrypted storage.", error)
+                        }
+                    }
                 }
                 val activePackage = if (interactive) currentForegroundPackage(usageGranted) else null
                 val nextExceptionExpiry = activePackage?.let {
@@ -277,6 +292,7 @@ class UsageCollectionService : Service() {
         const val CHANNEL_ID = "guardian-usage-collection"
         const val NOTIFICATION_ID = 2701
         const val USAGE_SYNC_INTERVAL_MS = 60 * 1000L
+        const val LOCAL_COLLECTION_INTERVAL_MS = 60 * 1000L
         const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
         const val POLICY_POLL_INTERVAL_MS = POLICY_SYNC_INTERVAL_MS
         const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L

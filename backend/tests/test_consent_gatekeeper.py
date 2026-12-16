@@ -48,6 +48,7 @@ ROUTE_ALLOWLIST = {
     ("GET", "/policies/my"): "Returns child rules and local policy state; enforcement is consent-independent.",
     ("GET", "/policies/{child_user_id}"): "Returns parent-managed family rules, not consented telemetry.",
     ("PUT", "/policies/{child_user_id}"): "Writes parent-managed family rules, not consented telemetry.",
+    ("DELETE", "/policies/{child_user_id}/all"): "Clears same-family parent-managed rules and schedules.",
     ("DELETE", "/policies/{child_user_id}/{package_name}"): "Deletes parent-managed family rules.",
     ("POST", "/policies/instant-lock/{child_user_id}"): "Sets a parent-managed lock enforced independently of consent.",
     ("GET", "/policies/schedules/{child_user_id}"): "Returns parent-managed local enforcement schedules.",

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -38,6 +39,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -124,12 +126,27 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         ) {
             state.message?.let { message ->
                 if (message != "Access Paused by Child Consent") {
-                    Text(
-                        message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
+                    val tone = state.messageTone
+                    val (containerColor, contentColor) = when (tone) {
+                        FeedbackTone.SUCCESS -> MaterialTheme.colorScheme.secondaryContainer to
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        FeedbackTone.ERROR -> MaterialTheme.colorScheme.errorContainer to
+                            MaterialTheme.colorScheme.onErrorContainer
+                        FeedbackTone.INFO -> MaterialTheme.colorScheme.tertiaryContainer to
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                    }
+                    Surface(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                    )
+                        shape = CircleShape,
+                        color = containerColor,
+                        contentColor = contentColor,
+                    ) {
+                        Text(
+                            message,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
                 }
             }
             when (selectedTab) {
@@ -232,6 +249,7 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
     var manualAppName by rememberSaveable { mutableStateOf("") }
     var manualPackageName by rememberSaveable { mutableStateOf("") }
+    var confirmClearAll by rememberSaveable { mutableStateOf(false) }
     val filteredApps = state.childApps.filter { app ->
         val matchesSearch = searchText.isBlank() ||
             app.app_name.contains(searchText, ignoreCase = true) ||
@@ -280,6 +298,19 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
             )
         }
         item {
+            Button(
+                onClick = { confirmClearAll = true },
+                enabled = selectedChild != null && !state.busy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text("Clear All Rules")
+            }
+        }
+        item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Instant Lock / Pause Device", style = MaterialTheme.typography.titleLarge)
@@ -299,7 +330,7 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                 ) {
                     Text("Child experience", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "KIDS has a simplified view. Other age tiers retain the full privacy and usage controls.",
+                        "Changing the age tier applies its app-limit and schedule defaults. Existing schedules are replaced; privacy sharing choices stay unchanged.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(
@@ -427,13 +458,14 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                                 )
                             }
                         }
-                        StatusPill(
+                        AppPolicyStatusPill(
                             label = when {
                                 app.is_blocked -> "Blocked"
                                 app.time_limit_mins != null -> "${app.time_limit_mins} min/day"
                                 else -> "Allowed"
                             },
-                            active = app.is_blocked || app.time_limit_mins != null,
+                            isBlocked = app.is_blocked,
+                            isLimited = !app.is_blocked && app.time_limit_mins != null,
                         )
                     }
                 }
@@ -478,6 +510,13 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                             RadioButton(
                                 selected = editorChoice == choice,
                                 onClick = { editorChoice = choice },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = when (choice) {
+                                        RuleEditorChoice.ALLOWED -> MaterialTheme.colorScheme.secondary
+                                        RuleEditorChoice.BLOCKED -> MaterialTheme.colorScheme.error
+                                        RuleEditorChoice.DAILY_LIMIT -> MaterialTheme.colorScheme.tertiary
+                                    },
+                                ),
                             )
                             Text(
                                 when (choice) {
@@ -534,6 +573,17 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                     },
                     enabled = selectedChild != null &&
                         (editorChoice != RuleEditorChoice.DAILY_LIMIT || parsedTimeLimit != null),
+                    colors = when (editorChoice) {
+                        RuleEditorChoice.ALLOWED -> ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                        )
+                        RuleEditorChoice.BLOCKED -> ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        )
+                        RuleEditorChoice.DAILY_LIMIT -> ButtonDefaults.buttonColors()
+                    },
                 ) {
                     Text("Save")
                 }
@@ -594,6 +644,46 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
             },
         )
     }
+
+    if (confirmClearAll && selectedChild != null) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Clear all rules?") },
+            text = {
+                Text("This removes every app limit and schedule for ${selectedChild.name} and turns off Instant Lock.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClearAll = false
+                        viewModel.clearAllChildRules(selectedChild.id)
+                    },
+                ) { Text("Clear all") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AppPolicyStatusPill(
+    label: String,
+    isBlocked: Boolean,
+    isLimited: Boolean,
+) {
+    val (background, foreground) = when {
+        isBlocked -> MaterialTheme.colorScheme.errorContainer to
+            MaterialTheme.colorScheme.onErrorContainer
+        isLimited -> MaterialTheme.colorScheme.tertiaryContainer to
+            MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.secondaryContainer to
+            MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(shape = CircleShape, color = background, contentColor = foreground) {
+        Text(label, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+    }
 }
 
 @Composable
@@ -622,17 +712,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
             Text("Extra-time requests", style = MaterialTheme.typography.titleLarge)
         }
         items(pendingRequests, key = { "request-${it.id}" }) { request ->
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${request.app_name}: ${request.requested_mins} min requested", style = MaterialTheme.typography.titleMedium)
-                    request.reason?.let { Text(it) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { viewModel.resolveChildRequest(request, 15) }) { Text("Approve 15 min") }
-                        OutlinedButton(onClick = { viewModel.resolveChildRequest(request, 30) }) { Text("Approve 30 min") }
-                        TextButton(onClick = { viewModel.resolveChildRequest(request, null) }) { Text("Deny") }
-                    }
-                }
-            }
+            ExtraTimeRequestCard(request, state.busy, viewModel::resolveChildRequest)
         }
         if (state.alerts.isEmpty()) {
             item {
@@ -669,6 +749,56 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                             Text("Mark read")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtraTimeRequestCard(
+    request: com.guardianai.app.data.ChildRequestDto,
+    busy: Boolean,
+    onResolve: (com.guardianai.app.data.ChildRequestDto, Int?) -> Unit,
+) {
+    var customMinutesText by rememberSaveable(request.id) { mutableStateOf("") }
+    val customMinutes = customMinutesText.toIntOrNull()?.takeIf { it in 1..1_440 }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "${request.app_name}: ${request.requested_mins} min requested",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            request.reason?.let { Text(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onResolve(request, 15) }, enabled = !busy) {
+                    Text("Approve 15 min")
+                }
+                OutlinedButton(onClick = { onResolve(request, 30) }, enabled = !busy) {
+                    Text("Approve 30 min")
+                }
+                TextButton(onClick = { onResolve(request, null) }, enabled = !busy) {
+                    Text("Deny")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = customMinutesText,
+                    onValueChange = { customMinutesText = it.filter(Char::isDigit).take(4) },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Custom mins") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+                OutlinedButton(
+                    onClick = { customMinutes?.let { onResolve(request, it) } },
+                    enabled = customMinutes != null && !busy,
+                ) {
+                    Text("Custom Approve")
                 }
             }
         }

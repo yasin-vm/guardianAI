@@ -477,6 +477,9 @@ object UsageCollector {
 
     fun recordedAtIso(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
 
+    internal fun localDayKey(epochMillis: Long, zoneId: ZoneId): String =
+        Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate().toString()
+
     internal fun roundedUsageMinutes(durationMs: Long): Int {
         val nonNegativeMillis = durationMs.coerceAtLeast(0L)
         val wholeMinutes = nonNegativeMillis / MINUTE_MS

@@ -51,15 +51,8 @@ class RequestResolution(str, Enum):
 class RequestResolveWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    granted_mins: int | None = Field(default=None, ge=15, le=30)
+    granted_mins: int | None = Field(default=None, ge=1, le=1440)
     status: RequestResolution | None = None
-
-    @field_validator("granted_mins")
-    @classmethod
-    def validate_granted_minutes(cls, value: int | None) -> int | None:
-        if value is not None and value not in (15, 30):
-            raise ValueError("granted_mins must be 15 or 30")
-        return value
 
     @field_validator("status")
     @classmethod

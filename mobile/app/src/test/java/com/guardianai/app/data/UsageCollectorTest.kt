@@ -2,8 +2,20 @@ package com.guardianai.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 class UsageCollectorTest {
+    @Test
+    fun localUsageDayKeyChangesAtMidnightWithoutChangingPriorDayKey() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        val justBeforeMidnight = Instant.parse("2026-12-17T18:29:59Z").toEpochMilli()
+        val justAfterMidnight = Instant.parse("2026-12-17T18:30:00Z").toEpochMilli()
+
+        assertEquals("2026-12-17", UsageCollector.localDayKey(justBeforeMidnight, zone))
+        assertEquals("2026-12-18", UsageCollector.localDayKey(justAfterMidnight, zone))
+    }
+
     @Test
     fun activeAppStatusKeepsExactTimestampFromLastResumedEventAndLabel() {
         val resumedAt = DAY_START + 17 * MINUTE + 23_456L

@@ -95,7 +95,7 @@ class BlockedAppActivity : ComponentActivity() {
                 ) { policies, familyRules -> policies to familyRules }
                     .collect { (policies, familyRules) ->
                         if (shouldDismissBlock(packageName, policies, familyRules)) {
-                            withContext(Dispatchers.Main) { finish() }
+                            withContext(Dispatchers.Main) { returnToTargetApp(packageName) }
                         }
                     }
             }
@@ -112,7 +112,7 @@ class BlockedAppActivity : ComponentActivity() {
                     val policies = dao.activePolicies(session.userId)
                     val familyRules = dao.getFamilyRules(session.userId)
                     if (shouldDismissBlock(packageName, policies, familyRules)) {
-                        withContext(Dispatchers.Main) { finish() }
+                        withContext(Dispatchers.Main) { returnToTargetApp(packageName) }
                         break
                     }
                     delay(BLOCK_SCREEN_POLICY_SYNC_INTERVAL_MS)
@@ -144,6 +144,17 @@ class BlockedAppActivity : ComponentActivity() {
         ) == null
     }
 
+    private fun returnToTargetApp(targetPackage: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(targetPackage)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            startActivity(launchIntent)
+        } else {
+            moveTaskToBack(true)
+        }
+        finish()
+    }
+
     private fun showBlockedScreen(sourceIntent: Intent) {
         val reason = sourceIntent.getStringExtra(EXTRA_REASON)
             ?.let { value -> PolicyBlockReason.entries.firstOrNull { it.name == value } }
@@ -157,11 +168,10 @@ class BlockedAppActivity : ComponentActivity() {
                     reason = reason,
                     appName = appName,
                     onBackToHome = ::returnToHome,
-                    onRequestExtraTime = { minutes, requestReason, onResult ->
+                    onRequestExtraTime = { requestReason, onResult ->
                         requestExtraTime(
                             appName,
                             packageName,
-                            minutes,
                             requestReason,
                             onResult,
                         )
@@ -174,7 +184,6 @@ class BlockedAppActivity : ComponentActivity() {
     private fun requestExtraTime(
         appName: String,
         packageName: String,
-        minutes: Int,
         reason: String,
         onResult: (String) -> Unit,
     ) {
@@ -190,7 +199,7 @@ class BlockedAppActivity : ComponentActivity() {
                     ExtraTimeRequest(
                         app_name = appName,
                         package_name = packageName,
-                        requested_mins = minutes,
+                        requested_mins = DEFAULT_REQUEST_MINUTES,
                         reason = reason.trim().takeIf(String::isNotEmpty),
                     ),
                 )
@@ -212,6 +221,7 @@ class BlockedAppActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "GuardianBlockedActivity"
+        private const val DEFAULT_REQUEST_MINUTES = 15
         const val EXTRA_REASON = "policy_block_reason"
         const val EXTRA_APP_NAME = "policy_app_name"
         const val EXTRA_PACKAGE_NAME = "policy_package_name"
@@ -223,7 +233,7 @@ private fun BlockedAppScreen(
     reason: PolicyBlockReason,
     appName: String,
     onBackToHome: () -> Unit,
-    onRequestExtraTime: (Int, String, (String) -> Unit) -> Unit,
+    onRequestExtraTime: (String, (String) -> Unit) -> Unit,
 ) {
     var requestReason by remember(reason, appName) { mutableStateOf("") }
     var requestMessage by remember(reason, appName) { mutableStateOf<String?>(null) }
@@ -271,7 +281,7 @@ private fun BlockedAppScreen(
                     )
                     if (reason != PolicyBlockReason.INSTANT_LOCK) {
                         Text(
-                            "Ask your parent for more time",
+                            "Why do you need more time?",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
                         )
@@ -279,42 +289,23 @@ private fun BlockedAppScreen(
                             value = requestReason,
                             onValueChange = { requestReason = it.take(200) },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Reason (optional)") },
+                            label = { Text("Optional short note") },
                             maxLines = 3,
                             enabled = !submitting,
                         )
-                        Row(
+                        Button(
+                            onClick = {
+                                submitting = true
+                                requestMessage = null
+                                onRequestExtraTime(requestReason) {
+                                    requestMessage = it
+                                    submitting = false
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            enabled = !submitting,
                         ) {
-                            Button(
-                                onClick = {
-                                    submitting = true
-                                    requestMessage = null
-                                    onRequestExtraTime(15, requestReason) {
-                                        requestMessage = it
-                                        submitting = false
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                enabled = !submitting,
-                            ) {
-                                Text("+15 min")
-                            }
-                            Button(
-                                onClick = {
-                                    submitting = true
-                                    requestMessage = null
-                                    onRequestExtraTime(30, requestReason) {
-                                        requestMessage = it
-                                        submitting = false
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                                enabled = !submitting,
-                            ) {
-                                Text("+30 min")
-                            }
+                            Text("Ask Parent for More Time")
                         }
                         requestMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }

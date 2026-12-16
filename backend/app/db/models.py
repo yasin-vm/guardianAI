@@ -287,7 +287,7 @@ class TimeExtensionRequest(SQLModel, table=True):
     __table_args__ = (
         sa.CheckConstraint("requested_mins IN (15, 30)", name="ck_extension_minutes"),
         sa.CheckConstraint(
-            "granted_mins IS NULL OR granted_mins IN (15, 30)",
+            "granted_mins IS NULL OR (granted_mins >= 1 AND granted_mins <= 1440)",
             name="ck_extension_granted_minutes",
         ),
     )

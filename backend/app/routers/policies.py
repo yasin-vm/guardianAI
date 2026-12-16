@@ -354,6 +354,30 @@ def list_child_policies(
     return [_to_read(policy) for policy in policies]
 
 
+@router.delete("/{child_user_id}/all", status_code=status.HTTP_204_NO_CONTENT)
+def clear_child_rules(
+    child_user_id: int,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> None:
+    """Clear app rules, schedules, and instant lock for one child."""
+    child = _family_child(session, current_user, child_user_id)
+    assert child.id is not None
+    session.exec(
+        delete(AppRestrictionPolicy).where(
+            AppRestrictionPolicy.family_id == current_user.family_id,
+            AppRestrictionPolicy.child_user_id == child.id,
+        )
+    )
+    session.exec(
+        delete(ScheduleRule).where(ScheduleRule.child_user_id == child.id)
+    )
+    child.instant_locked = False
+    session.add(child)
+    session.commit()
+    send_policy_sync(session, child.id)
+
+
 @router.put("/{child_user_id}", response_model=PolicyRead | None)
 def upsert_child_policy(
     child_user_id: int,

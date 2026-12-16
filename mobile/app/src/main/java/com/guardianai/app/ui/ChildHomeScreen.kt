@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -49,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.guardianai.app.data.ConsentStatus
@@ -78,9 +82,12 @@ private val childDestinations = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var batteryExempt by remember { mutableStateOf(false) }
     val isKidsTier = state.ageGroup == "KIDS_6_10"
     val isTeenTier = state.ageGroup == "TEEN_15_17"
+    val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
     val destinations = when {
         isKidsTier -> listOf(childDestinations[0], childDestinations[3])
         isTeenTier -> childDestinations
@@ -93,7 +100,23 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             delay(15_000L)
         }
     }
+    LaunchedEffect(context) {
+        while (true) {
+            batteryExempt = try {
+                context.getSystemService(PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(context.packageName) == true
+            } catch (_: SecurityException) {
+                false
+            }
+            delay(2_000L)
+        }
+    }
     Scaffold(
+        containerColor = when {
+            isKidsTier -> Color(0xFFFFFAF0)
+            isTeenTier -> Color(0xFFF1F5F9)
+            else -> MaterialTheme.colorScheme.background
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -150,6 +173,22 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 .fillMaxSize()
                 .padding(contentPadding),
         ) {
+            if (state.session?.role == UserRole.CHILD && !batteryExempt) {
+                GuardianCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Allow background activity so family rules stay current when GuardianAI is closed.")
+                        Button(onClick = {
+                            val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                .setData(Uri.fromParts("package", context.packageName, null))
+                            try {
+                                context.startActivity(request)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }) { Text("Allow background activity") }
+                    }
+                }
+            }
             state.watchdogMessage?.let { message ->
                 GuardianCard(
                     modifier = Modifier
@@ -196,9 +235,9 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 }
             }
             when {
-                isKidsTier && activeTab == 0 -> KidsOverviewScreen(state)
+                isKidsTier && activeTab == 0 -> KidsOverviewScreen(state, sharingEnabled)
                 isKidsTier -> PermissionsOnboardingScreen(state, viewModel)
-                activeTab == 0 -> MyUsageScreen(state)
+                activeTab == 0 -> MyUsageScreen(state, isTeenTier)
                 activeTab == 1 -> PrivacyConsentScreen(state, viewModel)
                 isTeenTier && activeTab == 2 -> AuditHistoryScreen(state)
                 else -> PermissionsOnboardingScreen(state, viewModel)
@@ -208,7 +247,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
 }
 
 @Composable
-private fun KidsOverviewScreen(state: GuardianUiState) {
+private fun KidsOverviewScreen(state: GuardianUiState, sharingEnabled: Boolean) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(state.schedules) {
         while (true) {
@@ -220,22 +259,40 @@ private fun KidsOverviewScreen(state: GuardianUiState) {
         FamilyRuleEnforcement.isActiveNow(it, now)
     }
     val allowedPackageCount = activeSchedules.flatMap { it.allowedPackages }.distinct().size
+    val screenTimeMinutes = state.localUsage.sumOf { it.durationMins }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFFFFF1D1),
+                contentColor = Color(0xFF5A3518),
+            ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Protected Mode • Kids 6–10", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "${formatMinutes(state.localUsage.sumOf { it.durationMins })} of app time",
-                        style = MaterialTheme.typography.titleLarge,
+                        "${formatMinutes(screenTimeMinutes)} of app time today",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
                     )
+                    StatusPill(
+                        label = if (sharingEnabled) "Sharing enabled" else "Sharing paused - local only",
+                        active = sharingEnabled,
+                    )
+                    LinearProgressIndicator(
+                        progress = { (screenTimeMinutes / 180f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFFE97855),
+                        trackColor = Color(0xFFFFD9A4),
+                    )
+                    Text("You are doing great! Keep finding a happy balance. Stars for every healthy choice!")
                 }
             }
         }
@@ -285,7 +342,7 @@ private fun KidsOverviewScreen(state: GuardianUiState) {
 }
 
 @Composable
-private fun MyUsageScreen(state: GuardianUiState) {
+private fun MyUsageScreen(state: GuardianUiState, isTeenTier: Boolean) {
     val totalMinutes = state.localUsage.sumOf { it.durationMins }
     val appUsage = state.localUsage
         .map { it.appName to it.durationMins }
@@ -298,6 +355,37 @@ private fun MyUsageScreen(state: GuardianUiState) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (!isTeenTier) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Balanced daily view", style = MaterialTheme.typography.titleLarge, color = Color(0xFF147D84))
+                        Text("Usage, schedules, and requests in one place.")
+                    }
+                }
+            }
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Active schedules", style = MaterialTheme.typography.titleMedium)
+                        val enabledSchedules = state.schedules.filter { it.isActive }
+                        if (enabledSchedules.isEmpty()) Text("No active schedules")
+                        enabledSchedules.forEach { schedule ->
+                            Text("${schedule.scheduleType}: ${schedule.startTime.take(5)}-${schedule.endTime.take(5)}")
+                        }
+                    }
+                }
+            }
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Extra-time request status", style = MaterialTheme.typography.titleMedium)
+                        val pending = state.childRequests.count { it.status == "PENDING" }
+                        Text(if (pending > 0) "$pending request(s) waiting for your parent" else "No requests waiting for a response")
+                    }
+                }
+            }
+        }
         item {
             GuardianCard(
                 tonal = false,
@@ -330,7 +418,7 @@ private fun MyUsageScreen(state: GuardianUiState) {
                             )
                         }
                         StatusPill(
-                            label = if (sharingEnabled) "Sync enabled" else "Device only",
+                            label = if (sharingEnabled) "Sync enabled" else "Sharing paused - local only",
                             active = sharingEnabled,
                         )
                     }

@@ -398,7 +398,7 @@ data class PolicyWriteRequest(
     val package_name: String,
     val app_name: String,
     val time_limit_mins: Int? = null,
-    val is_blocked: Boolean = false,
+    val is_blocked: Boolean,
 )
 
 @Serializable
