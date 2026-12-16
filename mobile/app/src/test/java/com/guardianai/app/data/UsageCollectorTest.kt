@@ -5,6 +5,29 @@ import org.junit.Test
 
 class UsageCollectorTest {
     @Test
+    fun resumedAndPausedEventsCountWithoutScreenInteractiveEvent() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                event(atMinute = 6, type = ForegroundUsageEventType.PAUSED),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 10 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = false,
+        )
+
+        assertEquals(MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun partialMinuteUsageRoundsAtThirtySeconds() {
+        assertEquals(1, UsageCollector.roundedUsageMinutes(59 * 1_000L))
+        assertEquals(1, UsageCollector.roundedUsageMinutes(30 * 1_000L))
+        assertEquals(0, UsageCollector.roundedUsageMinutes(29 * 1_000L))
+    }
+
+    @Test
     fun activeForegroundSessionCountsWithoutPauseEvent() {
         val now = DAY_START + 35 * MINUTE
         val totals = UsageCollector.calculateTodayForegroundMillis(
@@ -111,7 +134,6 @@ class UsageCollectorTest {
     fun screenBecomingNonInteractiveStopsTheForegroundTimer() {
         val totals = UsageCollector.calculateTodayForegroundMillis(
             events = listOf(
-                screenEvent(atMinute = 0, type = ForegroundUsageEventType.SCREEN_INTERACTIVE),
                 event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
                 screenEvent(atMinute = 15, type = ForegroundUsageEventType.SCREEN_NON_INTERACTIVE),
             ),

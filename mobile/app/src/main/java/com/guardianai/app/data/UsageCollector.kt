@@ -133,7 +133,8 @@ object UsageCollector {
                     ForegroundUsageEventType.RESUMED -> {
                         closeActiveSession(timestampMs)
                         val packageName = usageEvent.packageName ?: return@forEach
-                        if (screenOn && !keyguardShown && packageName !in excludedPackages) {
+                        screenOn = true
+                        if (!keyguardShown && packageName !in excludedPackages) {
                             activePackage = packageName
                             activeSinceMs = maxOf(startOfDayMs, timestampMs)
                         }
@@ -172,7 +173,9 @@ object UsageCollector {
 
         val openPackage = activePackage
         val openSince = activeSinceMs
-        if (openPackage != null && openSince != null && screenOn && !keyguardShown) {
+        if (openPackage != null && openSince != null &&
+            screenOn && isInteractiveNow && !keyguardShown
+        ) {
             val elapsedMs = (nowMs - openSince).coerceAtLeast(0L)
             if (elapsedMs > 0L) {
                 totals[openPackage] = (totals[openPackage] ?: 0L) + elapsedMs
@@ -207,9 +210,7 @@ object UsageCollector {
                         cumulativeTimeMs = cumulativeTime,
                     ),
                 )
-                val totalMinutes = (cumulativeTime / MINUTE_MS)
-                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                    .toInt()
+                val totalMinutes = roundedUsageMinutes(cumulativeTime)
                 if (totalMinutes == 0) continue
 
                 val appInfo = try {
@@ -333,6 +334,15 @@ object UsageCollector {
         )?.activityInfo?.packageName
 
     fun recordedAtIso(epochMillis: Long): String = Instant.ofEpochMilli(epochMillis).toString()
+
+    internal fun roundedUsageMinutes(durationMs: Long): Int {
+        val nonNegativeMillis = durationMs.coerceAtLeast(0L)
+        val wholeMinutes = nonNegativeMillis / MINUTE_MS
+        val hasRoundedMinute = nonNegativeMillis % MINUTE_MS >= MINUTE_MS / 2
+        return (wholeMinutes + if (hasRoundedMinute) 1 else 0)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+    }
 
     private const val FOREGROUND_LOOKBACK_MS = 24 * 60 * 60 * 1000L
     private const val MINUTE_MS = 60_000L

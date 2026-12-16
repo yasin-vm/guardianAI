@@ -30,6 +30,7 @@ class TelemetrySyncWorker(
         val dao = container.database.telemetryDao()
 
         return try {
+            UsageCollector.collectToday(applicationContext, container.database)
             container.api.syncInstalledApps(
                 InstalledAppsSyncRequest(
                     apps = InstalledAppCatalog.collect(applicationContext),

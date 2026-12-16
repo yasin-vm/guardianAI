@@ -41,6 +41,7 @@ import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
+import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UsageSummaryDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UserSession
@@ -168,10 +169,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshChildData() = runAction {
+        UsageCollector.collectToday(getApplication(), container.database)
+        TelemetryWork.syncNow(getApplication())
         fetchChildData()
-        if (hasGrantedConsent(_state.value.consents, ConsentType.USAGE_SUMMARY)) {
-            TelemetryWork.syncNow(getApplication())
-        }
         refreshWatchdogStatus()
     }
 
@@ -722,7 +722,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         var locationError: Throwable? = null
 
         try {
-            usage = container.api.getUsage(child.id)
+            usage = container.api.getUsage(
+                child.id,
+                ZonedDateTime.now(ZoneId.systemDefault()).offset.totalSeconds / 60,
+            )
         } catch (error: HttpException) {
             if (error.code() != 403) usageError = error
         } catch (error: IOException) {

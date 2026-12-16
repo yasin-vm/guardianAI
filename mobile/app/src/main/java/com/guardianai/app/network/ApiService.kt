@@ -43,6 +43,7 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 interface ApiService {
     @POST("auth/login")
@@ -73,7 +74,10 @@ interface ApiService {
     suspend fun getAuditLog(): List<AuditEntryDto>
 
     @GET("usage/{childUserId}")
-    suspend fun getUsage(@Path("childUserId") childUserId: Int): UsageSummaryDto
+    suspend fun getUsage(
+        @Path("childUserId") childUserId: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): UsageSummaryDto
 
     @GET("location/{childUserId}/live")
     suspend fun getLiveLocation(@Path("childUserId") childUserId: Int): LiveLocationDto

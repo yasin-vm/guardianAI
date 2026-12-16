@@ -362,6 +362,47 @@ def test_parent_usage_is_local_day_and_summed_per_package(
     ]
 
 
+def test_ist_usage_date_matches_local_today_when_recorded_at_is_utc_yesterday(
+    client: TestClient,
+) -> None:
+    family = _paired_family(client, "ist-local-date")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+    ist = timezone(timedelta(minutes=330))
+    local_today = datetime.now(timezone.utc).astimezone(ist).date()
+    recorded_at = datetime.combine(local_today, time.min, tzinfo=ist).astimezone(
+        timezone.utc
+    ) + timedelta(minutes=1)
+    assert recorded_at.date() < local_today
+
+    synced = client.post(
+        "/usage/sync",
+        json={
+            "device_id": family["device_id"],
+            "entries": [
+                {
+                    "app_name": "Study App",
+                    "package_name": "com.example.study",
+                    "category": "productivity",
+                    "duration_mins": 1,
+                    "recorded_at": recorded_at.isoformat(),
+                    "usage_date": local_today.isoformat(),
+                }
+            ],
+        },
+        headers=family["child_headers"],
+    )
+    assert synced.status_code == 201, synced.text
+
+    response = client.get(
+        f"/usage/{family['child']['id']}",
+        params={"tz_offset_mins": 330},
+        headers=family["parent_headers"],
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["total_mins"] == 1
+
+
 @pytest.mark.parametrize("tz_offset_mins", [-721, 841])
 def test_parent_usage_rejects_out_of_range_timezone_offsets(
     client: TestClient,
