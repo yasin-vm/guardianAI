@@ -62,8 +62,14 @@ interface TelemetryDao {
     @Query("SELECT * FROM usage_events WHERE dayKey = :dayKey")
     suspend fun eventsForDay(dayKey: String): List<LocalUsageEvent>
 
+    @Query("DELETE FROM usage_events WHERE packageName = :packageName AND dayKey = :dayKey")
+    suspend fun deleteDailyEvent(packageName: String, dayKey: String)
+
     @Query("SELECT * FROM usage_snapshots WHERE dayKey = :dayKey")
     suspend fun snapshotsForDay(dayKey: String): List<UsageSnapshot>
+
+    @Query("DELETE FROM usage_snapshots WHERE packageName = :packageName AND dayKey = :dayKey")
+    suspend fun deleteSnapshot(packageName: String, dayKey: String)
 
     @Query("SELECT * FROM usage_events WHERE synced = 0 ORDER BY recordedAt ASC LIMIT :limit")
     suspend fun pendingEvents(limit: Int): List<LocalUsageEvent>

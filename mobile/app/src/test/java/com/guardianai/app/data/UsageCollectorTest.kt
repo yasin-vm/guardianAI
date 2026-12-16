@@ -28,34 +28,42 @@ class UsageCollectorTest {
     }
 
     @Test
-    fun increasingAnUploadedDailyTotalMarksItsSnapshotForUpload() {
+    fun changedRoundedDailyTotalMarksItsSnapshotForUpload() {
         val previous = UsageSnapshot(
             packageName = TARGET_PACKAGE,
             dayKey = "2026-12-16",
-            cumulativeTimeMs = MINUTE,
+            cumulativeTimeMs = 3 * MINUTE,
             uploaded = true,
         )
 
         val updated = UsageCollector.snapshotForCollection(
             packageName = TARGET_PACKAGE,
             dayKey = previous.dayKey,
-            cumulativeTimeMs = 3 * MINUTE,
+            cumulativeTimeMs = MINUTE,
             previous = previous,
         )
 
-        assertEquals(3 * MINUTE, updated.cumulativeTimeMs)
+        assertEquals(MINUTE, updated.cumulativeTimeMs)
         assertEquals(false, updated.uploaded)
     }
 
     @Test
-    fun aggregateUsageFallbackIsUsedAndClampedToElapsedToday() {
-        val totals = UsageCollector.mergeUsageSources(
-            eventTotals = emptyMap(),
-            aggregateTotals = mapOf(TARGET_PACKAGE to 4 * 60 * MINUTE),
-            elapsedSinceMidnightMs = 3 * MINUTE,
+    fun usageMatchesForegroundEventsFromMidnightToNow() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                event(atMinute = -10, type = ForegroundUsageEventType.RESUMED),
+                event(atMinute = 20, type = ForegroundUsageEventType.PAUSED),
+                event(atMinute = 30, type = ForegroundUsageEventType.RESUMED),
+                event(atMinute = 50, type = ForegroundUsageEventType.PAUSED),
+                event(atMinute = 55, type = ForegroundUsageEventType.RESUMED),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 40 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
         )
 
-        assertEquals(3 * MINUTE, totals[TARGET_PACKAGE])
+        assertEquals(30 * MINUTE, totals[TARGET_PACKAGE])
     }
 
     @Test
@@ -149,6 +157,16 @@ class UsageCollectorTest {
                     timestampMs = DAY_START + 13 * MINUTE,
                     type = ForegroundUsageEventType.RESUMED,
                 ),
+                ForegroundUsageEvent(
+                    packageName = "com.android.systemui",
+                    timestampMs = DAY_START + 14 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
+                ForegroundUsageEvent(
+                    packageName = "android",
+                    timestampMs = DAY_START + 15 * MINUTE,
+                    type = ForegroundUsageEventType.RESUMED,
+                ),
             ),
             startOfDayMs = DAY_START,
             nowMs = DAY_START + 20 * MINUTE,
@@ -159,6 +177,8 @@ class UsageCollectorTest {
         assertEquals(10 * MINUTE, totals[TARGET_PACKAGE])
         assertEquals(false, totals.containsKey(GUARDIAN_PACKAGE))
         assertEquals(false, totals.containsKey(LAUNCHER_PACKAGE))
+        assertEquals(false, totals.containsKey("com.android.systemui"))
+        assertEquals(false, totals.containsKey("android"))
     }
 
     @Test
