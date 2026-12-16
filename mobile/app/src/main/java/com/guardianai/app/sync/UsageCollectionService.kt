@@ -44,6 +44,7 @@ class UsageCollectionService : Service() {
         val container = (application as GuardianApplication).container
         collectionJob = serviceScope.launch {
             var lastCollectionAt = 0L
+            var usageSyncJob: Job? = null
             var lastWatchdogReportAt = 0L
             var lastInstalledAppsSyncAt = 0L
             var lastPolicyRefreshAt = 0L
@@ -65,9 +66,23 @@ class UsageCollectionService : Service() {
                 UsageCollector.foregroundPackage(this@UsageCollectionService)?.let {
                     enforcePolicy(it, database)
                 }
-                if (now - lastCollectionAt >= COLLECTION_INTERVAL_MS) {
-                    UsageCollector.collectToday(this@UsageCollectionService, database)
+                if (now - lastCollectionAt >= USAGE_SYNC_INTERVAL_MS &&
+                    usageSyncJob?.isActive != true
+                ) {
                     lastCollectionAt = now
+                    usageSyncJob = serviceScope.launch {
+                        try {
+                            UsageSyncRepository.collectAndSync(this@UsageCollectionService)
+                        } catch (error: HttpException) {
+                            Log.w(TAG, "Usage sync failed with HTTP ${error.code()}.")
+                        } catch (error: IOException) {
+                            Log.w(TAG, "Usage sync is waiting for network access.")
+                        } catch (_: SerializationException) {
+                            Log.w(TAG, "Usage sync returned an unexpected response.")
+                        } catch (error: SQLiteException) {
+                            Log.e(TAG, "Usage sync could not update encrypted local storage.", error)
+                        }
+                    }
                 }
 
                 if (now - lastPolicyRefreshAt >= POLICY_REFRESH_INTERVAL_MS &&
@@ -184,7 +199,7 @@ class UsageCollectionService : Service() {
         const val TAG = "GuardianUsageService"
         const val CHANNEL_ID = "guardian-usage-collection"
         const val NOTIFICATION_ID = 2701
-        const val COLLECTION_INTERVAL_MS = 60 * 1000L
+        const val USAGE_SYNC_INTERVAL_MS = 60 * 1000L
         const val POLICY_REFRESH_INTERVAL_MS = 30 * 1000L
         const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
         const val POLICY_POLL_INTERVAL_MS = 5 * 1000L

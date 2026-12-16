@@ -41,13 +41,13 @@ import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
-import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UsageSummaryDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
 import com.guardianai.app.sync.TelemetryWork
+import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CancellationException
@@ -169,10 +169,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshChildData() = runAction {
-        UsageCollector.collectToday(getApplication(), container.database)
-        TelemetryWork.syncNow(getApplication())
+        val syncResult = UsageSyncRepository.collectAndSync(getApplication())
         fetchChildData()
         refreshWatchdogStatus()
+        _state.update {
+            it.copy(
+                message = if (syncResult.consentGranted) {
+                    "Usage sync complete: synced ${syncResult.syncedApps} apps."
+                } else {
+                    "Usage saved on this device; usage sharing is off."
+                },
+            )
+        }
     }
 
     fun refreshParentDashboard() = runAction {

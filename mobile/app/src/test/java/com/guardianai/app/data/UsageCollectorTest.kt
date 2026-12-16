@@ -28,6 +28,37 @@ class UsageCollectorTest {
     }
 
     @Test
+    fun increasingAnUploadedDailyTotalMarksItsSnapshotForUpload() {
+        val previous = UsageSnapshot(
+            packageName = TARGET_PACKAGE,
+            dayKey = "2026-12-16",
+            cumulativeTimeMs = MINUTE,
+            uploaded = true,
+        )
+
+        val updated = UsageCollector.snapshotForCollection(
+            packageName = TARGET_PACKAGE,
+            dayKey = previous.dayKey,
+            cumulativeTimeMs = 3 * MINUTE,
+            previous = previous,
+        )
+
+        assertEquals(3 * MINUTE, updated.cumulativeTimeMs)
+        assertEquals(false, updated.uploaded)
+    }
+
+    @Test
+    fun aggregateUsageFallbackIsUsedAndClampedToElapsedToday() {
+        val totals = UsageCollector.mergeUsageSources(
+            eventTotals = emptyMap(),
+            aggregateTotals = mapOf(TARGET_PACKAGE to 4 * 60 * MINUTE),
+            elapsedSinceMidnightMs = 3 * MINUTE,
+        )
+
+        assertEquals(3 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
     fun activeForegroundSessionCountsWithoutPauseEvent() {
         val now = DAY_START + 35 * MINUTE
         val totals = UsageCollector.calculateTodayForegroundMillis(

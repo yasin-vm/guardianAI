@@ -38,6 +38,7 @@ data class UsageSnapshot(
     val packageName: String,
     val dayKey: String,
     val cumulativeTimeMs: Long,
+    val uploaded: Boolean = false,
 )
 
 @Entity(tableName = "cached_policies", primaryKeys = ["childUserId", "packageName"])
@@ -61,6 +62,9 @@ interface TelemetryDao {
     @Query("SELECT * FROM usage_events WHERE dayKey = :dayKey")
     suspend fun eventsForDay(dayKey: String): List<LocalUsageEvent>
 
+    @Query("SELECT * FROM usage_snapshots WHERE dayKey = :dayKey")
+    suspend fun snapshotsForDay(dayKey: String): List<UsageSnapshot>
+
     @Query("SELECT * FROM usage_events WHERE synced = 0 ORDER BY recordedAt ASC LIMIT :limit")
     suspend fun pendingEvents(limit: Int): List<LocalUsageEvent>
 
@@ -69,6 +73,12 @@ interface TelemetryDao {
 
     @Upsert
     suspend fun saveSnapshot(snapshot: UsageSnapshot)
+
+    @Query(
+        "UPDATE usage_snapshots SET uploaded = 1 " +
+            "WHERE packageName = :packageName AND dayKey = :dayKey",
+    )
+    suspend fun markSnapshotUploaded(packageName: String, dayKey: String)
 
     @Query("SELECT * FROM cached_policies WHERE childUserId = :childUserId ORDER BY appName")
     fun observePolicies(childUserId: Int): Flow<List<CachedPolicyEntity>>
@@ -100,7 +110,7 @@ interface TelemetryDao {
 
 @Database(
     entities = [LocalUsageEvent::class, UsageSnapshot::class, CachedPolicyEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class TelemetryDatabase : RoomDatabase() {
@@ -155,6 +165,21 @@ abstract class TelemetryDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE usage_snapshots ADD COLUMN uploaded INTEGER NOT NULL DEFAULT 0",
+                )
+                database.execSQL(
+                    "UPDATE usage_snapshots SET uploaded = 1 WHERE EXISTS (" +
+                        "SELECT 1 FROM usage_events " +
+                        "WHERE usage_events.packageName = usage_snapshots.packageName " +
+                        "AND usage_events.dayKey = usage_snapshots.dayKey " +
+                        "AND usage_events.synced = 1)",
+                )
+            }
+        }
+
         fun create(context: Context, passphrase: ByteArray): TelemetryDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -164,6 +189,7 @@ abstract class TelemetryDatabase : RoomDatabase() {
                 .openHelperFactory(SupportFactory(passphrase))
                 .addMigrations(MIGRATION_1_2)
                 .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_3_4)
                 .build()
     }
 }

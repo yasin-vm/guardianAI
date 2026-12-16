@@ -196,21 +196,34 @@ object UsageCollector {
         val dayKey = today.toString()
         val dao = database.telemetryDao()
         val existingEvents = dao.eventsForDay(dayKey).associateBy { it.packageName }
-        val currentPackages = todayUsageMillis.keys
+        val existingSnapshots = dao.snapshotsForDay(dayKey).associateBy { it.packageName }
+        val effectiveUsageMillis = todayUsageMillis.toMutableMap()
+        existingSnapshots.forEach { (packageName, snapshot) ->
+            effectiveUsageMillis[packageName] = maxOf(
+                effectiveUsageMillis[packageName] ?: 0L,
+                snapshot.cumulativeTimeMs,
+            )
+        }
         var savedCount = 0
 
         database.withTransaction {
-            for ((packageName, cumulativeTime) in todayUsageMillis) {
+            for ((packageName, cumulativeTime) in effectiveUsageMillis) {
                 if (cumulativeTime <= 0) continue
 
-                dao.saveSnapshot(
-                    UsageSnapshot(
-                        packageName = packageName,
-                        dayKey = dayKey,
-                        cumulativeTimeMs = cumulativeTime,
-                    ),
-                )
                 val totalMinutes = roundedUsageMinutes(cumulativeTime)
+                val previousSnapshot = existingSnapshots[packageName]
+                if (previousSnapshot == null ||
+                    cumulativeTime > previousSnapshot.cumulativeTimeMs
+                ) {
+                    dao.saveSnapshot(
+                        snapshotForCollection(
+                            packageName = packageName,
+                            dayKey = dayKey,
+                            cumulativeTimeMs = cumulativeTime,
+                            previous = previousSnapshot,
+                        ),
+                    )
+                }
                 if (totalMinutes == 0) continue
 
                 val appInfo = try {
@@ -242,18 +255,6 @@ object UsageCollector {
                 )
                 savedCount += 1
             }
-            existingEvents.values
-                .filter { it.packageName !in currentPackages && it.durationMins != 0 }
-                .forEach { previous ->
-                    dao.upsertDailyEvent(
-                        previous.copy(
-                            durationMins = 0,
-                            recordedAt = now,
-                            synced = false,
-                        ),
-                    )
-                    savedCount += 1
-                }
         }
         return savedCount
     }
@@ -317,12 +318,22 @@ object UsageCollector {
                 )
             }
         }
-        return calculateTodayForegroundMillis(
+        val eventTotals = calculateTodayForegroundMillis(
             events = foregroundEvents,
             startOfDayMs = startOfDayMs,
             nowMs = nowMs,
             excludedPackages = ignoredPackages,
             isInteractiveNow = powerManager.isInteractive,
+        )
+        val aggregateTotals = manager.queryAndAggregateUsageStats(startOfDayMs, nowMs)
+            .values
+            .asSequence()
+            .filter { it.packageName !in ignoredPackages }
+            .associate { it.packageName to it.totalTimeInForeground.coerceAtLeast(0L) }
+        return mergeUsageSources(
+            eventTotals = eventTotals,
+            aggregateTotals = aggregateTotals,
+            elapsedSinceMidnightMs = (nowMs - startOfDayMs).coerceAtLeast(0L),
         )
     }
 
@@ -342,6 +353,44 @@ object UsageCollector {
         return (wholeMinutes + if (hasRoundedMinute) 1 else 0)
             .coerceAtMost(Int.MAX_VALUE.toLong())
             .toInt()
+    }
+
+    internal fun mergeUsageSources(
+        eventTotals: Map<String, Long>,
+        aggregateTotals: Map<String, Long>,
+        elapsedSinceMidnightMs: Long,
+    ): Map<String, Long> {
+        val packageNames = eventTotals.keys + aggregateTotals.keys
+        val elapsedToday = elapsedSinceMidnightMs.coerceAtLeast(0L)
+        return packageNames.associateWith { packageName ->
+            maxOf(
+                eventTotals[packageName] ?: 0L,
+                aggregateTotals[packageName] ?: 0L,
+            ).coerceAtMost(elapsedToday)
+        }.filterValues { it > 0L }
+    }
+
+    internal fun snapshotForCollection(
+        packageName: String,
+        dayKey: String,
+        cumulativeTimeMs: Long,
+        previous: UsageSnapshot?,
+    ): UsageSnapshot {
+        val total = maxOf(cumulativeTimeMs, previous?.cumulativeTimeMs ?: 0L)
+        val uploaded = if (
+            previous == null ||
+            roundedUsageMinutes(total) > roundedUsageMinutes(previous.cumulativeTimeMs)
+        ) {
+            false
+        } else {
+            previous.uploaded
+        }
+        return UsageSnapshot(
+            packageName = packageName,
+            dayKey = dayKey,
+            cumulativeTimeMs = total,
+            uploaded = uploaded,
+        )
     }
 
     private const val FOREGROUND_LOOKBACK_MS = 24 * 60 * 60 * 1000L
