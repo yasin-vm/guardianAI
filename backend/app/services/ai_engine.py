@@ -1,0 +1,307 @@
+"""Consent-bounded habit summaries and notification-preview screening."""
+
+import json
+import re
+from collections.abc import Iterable
+from datetime import date
+from typing import Any
+
+import httpx
+from sqlmodel import Session, select
+
+from app.core.config import settings
+from app.db.models import (
+    AgeGroup,
+    Device,
+    FlaggedNotificationAlert,
+    HabitInsight,
+    NotificationSeverity,
+    SystemConfig,
+    SystemLogAndConfig,
+    UsageLog,
+    User,
+    utcnow,
+)
+
+
+EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w.-])", re.I)
+URL_PATTERN = re.compile(r"\b(?:https?://|www\.)\S+", re.I)
+PHONE_PATTERN = re.compile(r"(?<!\w)\+?\d[\d\s().-]{6,}\d(?!\w)")
+HANDLE_PATTERN = re.compile(r"(?<![\w.])@[A-Za-z0-9_]{2,}")
+
+STUDY_CATEGORIES = {"study", "education", "educational", "productivity", "books", "book"}
+ENTERTAINMENT_CATEGORIES = {
+    "entertainment",
+    "social",
+    "game",
+    "games",
+    "gaming",
+    "video",
+    "music",
+    "streaming",
+}
+
+
+def scrub_pii(text: str, names: Iterable[str] = ()) -> str:
+    """Remove common contact identifiers and explicitly supplied family names."""
+    scrubbed = EMAIL_PATTERN.sub("[email]", text)
+    scrubbed = URL_PATTERN.sub("[url]", scrubbed)
+    scrubbed = PHONE_PATTERN.sub("[phone]", scrubbed)
+    scrubbed = HANDLE_PATTERN.sub("[handle]", scrubbed)
+    for name in sorted({name.strip() for name in names if name and name.strip()}, key=len, reverse=True):
+        scrubbed = re.sub(
+            rf"(?<!\w){re.escape(name)}(?!\w)",
+            "[name]",
+            scrubbed,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(r"\s+", " ", scrubbed).strip()
+
+
+def screen_notification_preview(
+    source_app: str,
+    raw_text: str,
+    names: Iterable[str] = (),
+) -> tuple[bool, NotificationSeverity | None, str | None, float, str]:
+    """Classify a consented notification preview after scrubbing all text PII."""
+    scrubbed_excerpt = scrub_pii(raw_text, names)[:500]
+    normalized = scrubbed_excerpt.casefold()
+    checks: tuple[tuple[str, NotificationSeverity, float, tuple[str, ...]], ...] = (
+        (
+            "self_harm_risk",
+            NotificationSeverity.HIGH,
+            0.96,
+            ("kill yourself", "kill myself", "end your life", "hurt yourself", "hurt myself", "self-harm", "suicide", "want to die"),
+        ),
+        (
+            "explicit_solicitation",
+            NotificationSeverity.HIGH,
+            0.97,
+            ("send nudes", "send nude", "naked picture", "explicit photo", "send explicit"),
+        ),
+        (
+            "harassment",
+            NotificationSeverity.MEDIUM,
+            0.82,
+            ("i will hurt you", "i will find you", "threaten you", "nobody likes you", "you are worthless"),
+        ),
+        (
+            "cyberbullying",
+            NotificationSeverity.LOW,
+            0.70,
+            ("loser", "ugly", "shut up", "everyone hates you", "made fun of you"),
+        ),
+    )
+    for category, severity, confidence, phrases in checks:
+        if any(phrase in normalized for phrase in phrases):
+            return True, severity, category, confidence, scrubbed_excerpt
+    return False, None, None, 0.0, scrubbed_excerpt
+
+
+def is_ai_engine_enabled(session: Session) -> bool:
+    config = session.get(SystemConfig, "ai_engine_enabled")
+    config_enabled = config is None or config.value.strip().casefold() in {"true", "1", "yes", "on"}
+    legacy_enabled = session.exec(
+        select(SystemLogAndConfig.ai_service_enabled)
+        .order_by(SystemLogAndConfig.created_at.desc(), SystemLogAndConfig.id.desc())
+        .limit(1)
+    ).first()
+    return config_enabled and legacy_enabled is not False
+
+
+def habit_breakdown(
+    usage_rows: Iterable[tuple[str, int]],
+) -> tuple[int, int, int, int]:
+    study = 0
+    entertainment = 0
+    other = 0
+    for category, duration in usage_rows:
+        minutes = max(0, int(duration))
+        normalized = category.strip().casefold()
+        if normalized in STUDY_CATEGORIES:
+            study += minutes
+        elif normalized in ENTERTAINMENT_CATEGORIES:
+            entertainment += minutes
+        else:
+            other += minutes
+    total = study + entertainment + other
+    focus_score = round(study * 100 / total) if total else 0
+    return study, entertainment, other, focus_score
+
+
+def _coaching_tip(age_group: AgeGroup, study: int, entertainment: int) -> str:
+    if age_group == AgeGroup.KIDS_6_10:
+        return "Great job checking in on your app time. Try a short stretch or play break between activities."
+    if age_group == AgeGroup.TEEN_15_17:
+        return (
+            f"You logged {study} study minutes and {entertainment} entertainment minutes. "
+            "Choose one small goal for your next focused session."
+        )
+    return (
+        f"You spent {study} minutes on study apps. Try balancing your next session "
+        "with a planned screen break."
+    )
+
+
+def _parent_fallback(study: int, entertainment: int, other: int, focus: int) -> str:
+    if study + entertainment + other == 0:
+        return "There is no app-time summary for today yet."
+    balance = "study-led" if study > entertainment else "entertainment-led" if entertainment > study else "balanced"
+    return (
+        f"Today's tracked app time was {study} study minutes, {entertainment} entertainment minutes, "
+        f"and {other} other minutes. The observed pattern was {balance}; focus score: {focus}/100."
+    )
+
+
+def _minutes_bucket(minutes: int) -> str:
+    lower = (max(0, minutes) // 30) * 30
+    return f"{lower}-{lower + 29}" if minutes else "0"
+
+
+def _log_gemini_payload(session: Session, payload: dict[str, Any]) -> None:
+    session.add(
+        SystemLogAndConfig(
+            ai_service_enabled=True,
+            event_type="GEMINI_REQUEST",
+            details=json.dumps(payload, sort_keys=True, separators=(",", ":")),
+            created_at=utcnow(),
+        )
+    )
+    session.commit()
+
+
+async def _gemini_parent_insight(
+    session: Session,
+    study: int,
+    entertainment: int,
+    other: int,
+    focus: int,
+) -> str:
+    aggregate = {
+        "study_minutes": _minutes_bucket(study),
+        "entertainment_minutes": _minutes_bucket(entertainment),
+        "other_minutes": _minutes_bucket(other),
+        "focus_score_band": "high" if focus >= 70 else "medium" if focus >= 35 else "low",
+    }
+    payload: dict[str, Any] = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": (
+                            "Give one concise, nonjudgmental parent insight about this "
+                            "anonymized daily wellbeing aggregate. Do not infer identity. "
+                            f"Aggregate: {json.dumps(aggregate, sort_keys=True)}"
+                        )
+                    }
+                ]
+            }
+        ],
+        "generationConfig": {"maxOutputTokens": 100, "temperature": 0.2},
+    }
+    _log_gemini_payload(session, payload)
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        response = await client.post(
+            url,
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json=payload,
+        )
+        response.raise_for_status()
+        body = response.json()
+    parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    generated = " ".join(str(part.get("text", "")) for part in parts).strip()
+    if not generated:
+        raise ValueError("Gemini returned no insight text")
+    return scrub_pii(generated)[:500]
+
+
+async def analyze_habit_summary(
+    session: Session,
+    child: User,
+    summary_date: date | None = None,
+    family_names: Iterable[str] = (),
+) -> HabitInsight:
+    """Create or refresh one daily aggregate, using Gemini only for bucketed data."""
+    if child.id is None:
+        raise ValueError("Child must be persisted before analysis")
+    day = summary_date or date.today()
+    usage_rows = session.exec(
+        select(UsageLog.category, UsageLog.duration_mins)
+        .join(Device, Device.id == UsageLog.device_id)
+        .where(Device.child_user_id == child.id, UsageLog.usage_date == day)
+    ).all()
+    study, entertainment, other, focus = habit_breakdown(usage_rows)
+    parent_insight = _parent_fallback(study, entertainment, other, focus)
+    if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
+        try:
+            parent_insight = await _gemini_parent_insight(
+                session, study, entertainment, other, focus
+            )
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            parent_insight = _parent_fallback(study, entertainment, other, focus)
+
+    cleaned_parent_insight = scrub_pii(parent_insight, (*family_names, child.name))
+    existing = session.exec(
+        select(HabitInsight).where(
+            HabitInsight.child_user_id == child.id,
+            HabitInsight.summary_date == day,
+        )
+    ).first()
+    if existing is None:
+        existing = HabitInsight(
+            child_user_id=child.id,
+            summary_date=day,
+            study_mins=study,
+            entertainment_mins=entertainment,
+            other_mins=other,
+            focus_score=focus,
+            coaching_tip=_coaching_tip(child.age_group, study, entertainment),
+            parent_insight=cleaned_parent_insight,
+            generated_at=utcnow(),
+        )
+    else:
+        existing.study_mins = study
+        existing.entertainment_mins = entertainment
+        existing.other_mins = other
+        existing.focus_score = focus
+        existing.coaching_tip = _coaching_tip(child.age_group, study, entertainment)
+        existing.parent_insight = cleaned_parent_insight
+        existing.generated_at = utcnow()
+    session.add(existing)
+    session.commit()
+    session.refresh(existing)
+    return existing
+
+
+def screen_and_store_notification(
+    session: Session,
+    child: User,
+    source_app: str,
+    raw_text: str,
+    family_names: Iterable[str] = (),
+) -> FlaggedNotificationAlert | None:
+    """Screen an already-consented preview; persist only the scrubbed excerpt."""
+    flagged, severity, category, confidence, excerpt = screen_notification_preview(
+        source_app, raw_text, family_names
+    )
+    if not flagged or severity is None or category is None or child.id is None:
+        return None
+    cleaned_source = scrub_pii(source_app, family_names)[:120] or "Unknown app"
+    alert = FlaggedNotificationAlert(
+        child_user_id=child.id,
+        source_app=cleaned_source,
+        scrubbed_excerpt=excerpt,
+        severity=severity,
+        category=category,
+        confidence=confidence,
+        parent_ack=False,
+        created_at=utcnow(),
+    )
+    session.add(alert)
+    session.commit()
+    session.refresh(alert)
+    return alert

@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.security import validate_security_settings
 from app.routers import (
+    ai,
     alerts,
     auth,
     consent,
@@ -62,3 +63,4 @@ app.include_router(schedules.router)
 app.include_router(requests.router)
 app.include_router(devices.router)
 app.include_router(alerts.router)
+app.include_router(ai.router)

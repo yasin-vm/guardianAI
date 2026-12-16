@@ -65,6 +65,10 @@ ROUTE_ALLOWLIST = {
     ("POST", "/alerts/watchdog"): "Reports a child Safety Net event regardless of sharing consent.",
     ("GET", "/alerts"): "Returns Safety Net alerts to an authenticated family parent.",
     ("POST", "/alerts/{alert_id}/read"): "Acknowledges a Safety Net alert in the caller's family.",
+    ("GET", "/ai/habits/{child_user_id}"): "Returns consent-gated usage aggregates and a scrubbed insight.",
+    ("GET", "/ai/habits/my"): "Returns the authenticated child's own habit summary.",
+    ("POST", "/ai/notifications/screen"): "Screens a child notification preview only after its specific consent is granted.",
+    ("GET", "/ai/flagged/{child_user_id}"): "Returns consent-gated scrubbed notification alerts with an audit event.",
 }
 
 
@@ -249,11 +253,11 @@ def test_consent_defaults_to_revoked_and_blocks_all_parent_reads(client, session
     fam = _setup_family_with_child_data(client, session, suffix="a")
     child_id = fam["child"]["id"]
 
-    # Child sees all 5 permissions defaulting to REVOKED
+    # Child sees every permission defaulting to REVOKED, including notification previews.
     consents = client.get("/consent", headers=fam["child_headers"])
     assert consents.status_code == 200
     rows = consents.json()
-    assert len(rows) == 5
+    assert len(rows) == 6
     assert all(r["status"] == "REVOKED" for r in rows)
 
     # All 4 parent read endpoints return 403 while REVOKED

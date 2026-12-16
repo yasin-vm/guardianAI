@@ -47,6 +47,7 @@ class PermissionType(str, Enum):
     live_location = "live_location"
     location_history = "location_history"
     notifications = "notifications"
+    notification_content = "notification_content"
 
 
 class ConsentStatus(str, Enum):
@@ -70,6 +71,12 @@ class AlertSeverity(str, Enum):
     INFO = "INFO"
     WARNING = "WARNING"
     CRITICAL = "CRITICAL"
+
+
+class NotificationSeverity(str, Enum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
 
 
 class AuditResult(str, Enum):
@@ -226,6 +233,63 @@ class UsageLog(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc).date(),
         index=True,
     )
+
+
+class HabitInsight(SQLModel, table=True):
+    __tablename__ = "habit_insights"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "child_user_id", "summary_date", name="uq_habit_child_summary_date"
+        ),
+        sa.CheckConstraint("study_mins >= 0", name="ck_habit_study_mins"),
+        sa.CheckConstraint(
+            "entertainment_mins >= 0", name="ck_habit_entertainment_mins"
+        ),
+        sa.CheckConstraint("other_mins >= 0", name="ck_habit_other_mins"),
+        sa.CheckConstraint("focus_score >= 0 AND focus_score <= 100", name="ck_habit_focus_score"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    summary_date: date = Field(index=True)
+    study_mins: int
+    entertainment_mins: int
+    other_mins: int
+    focus_score: int
+    coaching_tip: str = Field(sa_type=sa.Text)
+    parent_insight: str = Field(sa_type=sa.Text)
+    generated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+class FlaggedNotificationAlert(SQLModel, table=True):
+    __tablename__ = "flagged_notification_alerts"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "confidence >= 0 AND confidence <= 1", name="ck_notification_confidence"
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    source_app: str = Field(max_length=120)
+    scrubbed_excerpt: str = Field(sa_type=sa.Text)
+    severity: NotificationSeverity = Field(
+        sa_type=sa.Enum(
+            NotificationSeverity, native_enum=False, length=16, validate_strings=True
+        )
+    )
+    category: str = Field(max_length=50)
+    confidence: float
+    parent_ack: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+class SystemConfig(SQLModel, table=True):
+    __tablename__ = "system_config"
+
+    key: str = Field(primary_key=True, max_length=100)
+    value: str = Field(sa_type=sa.Text)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 
 
 class LocationHistory(SQLModel, table=True):
