@@ -362,6 +362,86 @@ def test_parent_usage_is_local_day_and_summed_per_package(
     ]
 
 
+def test_parent_usage_uses_latest_device_and_keeps_sibling_children_separate(
+    client: TestClient,
+) -> None:
+    family = _paired_family(client, "latest-device")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+
+    pairing_code = client.post(
+        "/family/pairing-code",
+        headers=family["parent_headers"],
+    ).json()["pairing_code"]
+    second_device = client.post(
+        "/family/pair",
+        json={"pairing_code": pairing_code, "device_name": "Current device"},
+        headers=family["child_headers"],
+    )
+    assert second_device.status_code == 201, second_device.text
+
+    def sync_total(
+        device_id: int,
+        duration_mins: int,
+        child_headers: dict[str, str],
+    ) -> None:
+        payload = _usage_payload(device_id)
+        payload["entries"][0]["duration_mins"] = duration_mins
+        response = client.post(
+            "/usage/sync",
+            json=payload,
+            headers=child_headers,
+        )
+        assert response.status_code == 201, response.text
+
+    sync_total(family["device_id"], 21, family["child_headers"])
+    sync_total(
+        second_device.json()["device_id"],
+        7,
+        family["child_headers"],
+    )
+
+    sibling_user, sibling_headers = _register_user(
+        client,
+        name="Sibling",
+        email="sibling_latest_device@example.com",
+        role="CHILD",
+    )
+    sibling_pairing_code = client.post(
+        "/family/pairing-code",
+        headers=family["parent_headers"],
+    ).json()["pairing_code"]
+    sibling_device = client.post(
+        "/family/pair",
+        json={"pairing_code": sibling_pairing_code, "device_name": "Sibling device"},
+        headers=sibling_headers,
+    )
+    assert sibling_device.status_code == 201, sibling_device.text
+    sibling = {
+        "child": sibling_user,
+        "child_headers": sibling_headers,
+        "parent_headers": family["parent_headers"],
+        "device_id": sibling_device.json()["device_id"],
+    }
+    _grant_consent(client, sibling, PermissionType.usage_summary.value)
+    sync_total(sibling["device_id"], 12, sibling_headers)
+
+    child_usage = client.get(
+        f"/usage/{family['child']['id']}",
+        params={"tz_offset_mins": 0},
+        headers=family["parent_headers"],
+    )
+    sibling_usage = client.get(
+        f"/usage/{sibling_user['id']}",
+        params={"tz_offset_mins": 0},
+        headers=family["parent_headers"],
+    )
+
+    assert child_usage.status_code == 200, child_usage.text
+    assert sibling_usage.status_code == 200, sibling_usage.text
+    assert child_usage.json()["total_mins"] == 7
+    assert sibling_usage.json()["total_mins"] == 12
+
+
 def test_ist_usage_date_matches_local_today_when_recorded_at_is_utc_yesterday(
     client: TestClient,
 ) -> None:
@@ -488,3 +568,169 @@ def test_telemetry_requests_reject_extra_fields_and_invalid_values(
 
     assert usage.status_code == 422
     assert location.status_code == 422
+
+
+def test_usage_sync_with_sync_date_prunes_stale_rows_for_that_day_only(
+    client: TestClient,
+    session: Session,
+) -> None:
+    family = _paired_family(client, "prune-day")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+    today = datetime.now(timezone.utc).date()
+    yesterday = today - timedelta(days=1)
+    recorded_at = datetime.now(timezone.utc).isoformat()
+
+    # Sync yesterday's entry + two entries for today
+    initial = client.post(
+        "/usage/sync",
+        json={
+            "device_id": family["device_id"],
+            "entries": [
+                {
+                    "app_name": "Yesterday App",
+                    "package_name": "com.example.yesterday",
+                    "category": "productivity",
+                    "duration_mins": 50,
+                    "recorded_at": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+                    "usage_date": yesterday.isoformat(),
+                },
+                {
+                    "app_name": "Study App",
+                    "package_name": "com.example.study",
+                    "category": "productivity",
+                    "duration_mins": 15,
+                    "recorded_at": recorded_at,
+                    "usage_date": today.isoformat(),
+                },
+                {
+                    "app_name": "Stale App",
+                    "package_name": "com.example.stale",
+                    "category": "other",
+                    "duration_mins": 5,
+                    "recorded_at": recorded_at,
+                    "usage_date": today.isoformat(),
+                },
+            ],
+        },
+        headers=family["child_headers"],
+    )
+    assert initial.status_code == 201, initial.text
+
+    # Re-sync today with sync_date and only Study App -> Stale App is pruned, Yesterday stays
+    pruned = client.post(
+        "/usage/sync",
+        json={
+            "device_id": family["device_id"],
+            "sync_date": today.isoformat(),
+            "entries": [
+                {
+                    "app_name": "Study App",
+                    "package_name": "com.example.study",
+                    "category": "productivity",
+                    "duration_mins": 18,
+                    "recorded_at": recorded_at,
+                    "usage_date": today.isoformat(),
+                }
+            ],
+        },
+        headers=family["child_headers"],
+    )
+    assert pruned.status_code == 201, pruned.text
+
+    rows = session.exec(
+        select(UsageLog).order_by(UsageLog.usage_date, UsageLog.package_name)
+    ).all()
+    assert [(r.usage_date, r.package_name, r.duration_mins) for r in rows] == [
+        (yesterday, "com.example.yesterday", 50),
+        (today, "com.example.study", 18),
+    ]
+
+    # Empty today batch with sync_date clears all today rows while preserving yesterday
+    cleared = client.post(
+        "/usage/sync",
+        json={
+            "device_id": family["device_id"],
+            "sync_date": today.isoformat(),
+            "entries": [],
+        },
+        headers=family["child_headers"],
+    )
+    assert cleared.status_code == 201, cleared.text
+
+    remaining = session.exec(select(UsageLog)).all()
+    assert [(r.usage_date, r.package_name, r.duration_mins) for r in remaining] == [
+        (yesterday, "com.example.yesterday", 50),
+    ]
+
+
+def test_parent_usage_ignores_stale_device_active_app_and_normalizes_utc(
+    client: TestClient,
+) -> None:
+    family = _paired_family(client, "stale-active")
+    _grant_consent(client, family, PermissionType.usage_summary.value)
+    now = datetime.now(timezone.utc)
+
+    # Old device reports an active app
+    assert (
+        client.post(
+            "/usage/sync",
+            json={
+                "device_id": family["device_id"],
+                "entries": [],
+                "active_package": "com.example.old",
+                "active_app_name": "Old App",
+                "active_since": now.isoformat(),
+            },
+            headers=family["child_headers"],
+        ).status_code
+        == 201
+    )
+
+    # Child re-pairs a newer device which is idle (active_package=None)
+    pairing_code = client.post(
+        "/family/pairing-code",
+        headers=family["parent_headers"],
+    ).json()["pairing_code"]
+    newer_device = client.post(
+        "/family/pair",
+        json={"pairing_code": pairing_code, "device_name": "Newer device"},
+        headers=family["child_headers"],
+    )
+    assert newer_device.status_code == 201
+    newer_id = newer_device.json()["device_id"]
+
+    assert (
+        client.post(
+            "/usage/sync",
+            json={
+                "device_id": newer_id,
+                "sync_date": now.date().isoformat(),
+                "entries": [
+                    {
+                        "app_name": "Study App",
+                        "package_name": "com.example.study",
+                        "category": "productivity",
+                        "duration_mins": 10,
+                        "recorded_at": now.isoformat(),
+                        "usage_date": now.date().isoformat(),
+                    }
+                ],
+                "active_package": None,
+                "active_app_name": None,
+                "active_since": None,
+            },
+            headers=family["child_headers"],
+        ).status_code
+        == 201
+    )
+
+    usage = client.get(
+        f"/usage/{family['child']['id']}",
+        params={"tz_offset_mins": 0},
+        headers=family["parent_headers"],
+    )
+    assert usage.status_code == 200, usage.text
+    body = usage.json()
+    assert body["total_mins"] == 10
+    assert body["active_app"] is None
+    assert body["entries"][0]["recorded_at"].endswith("Z") or "+00:00" in body["entries"][0]["recorded_at"]

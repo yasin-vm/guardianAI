@@ -171,6 +171,7 @@ data class UsageSyncEntryDto(
 data class UsageSyncRequest(
     val device_id: Int,
     val entries: List<UsageSyncEntryDto>,
+    val sync_date: String? = null,
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val active_package: String? = null,
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)

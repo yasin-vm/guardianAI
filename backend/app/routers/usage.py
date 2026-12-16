@@ -12,6 +12,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
@@ -27,6 +28,7 @@ from app.db.models import (
     UsageLog,
     User,
     UserRole,
+    utcnow,
 )
 from app.db.session import get_session
 from app.services.device_telemetry import get_owned_device, require_child_consent
@@ -72,6 +74,15 @@ class FlaggedContentResponse(BaseModel):
     entries: list[FlaggedEntryRead]
 
 
+def _parse_iso_date(value: object, field_name: str) -> object:
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(f"{field_name} must be an ISO 8601 date") from exc
+    return value
+
+
 class UsageSyncEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
@@ -95,12 +106,7 @@ class UsageSyncEntry(BaseModel):
     @field_validator("usage_date", mode="before")
     @classmethod
     def parse_usage_date(cls, value: object) -> object:
-        if isinstance(value, str):
-            try:
-                return date.fromisoformat(value)
-            except ValueError as exc:
-                raise ValueError("usage_date must be an ISO 8601 date") from exc
-        return value
+        return _parse_iso_date(value, "usage_date")
 
     @model_validator(mode="after")
     def derive_usage_date(self) -> "UsageSyncEntry":
@@ -114,9 +120,15 @@ class UsageSyncRequest(BaseModel):
 
     device_id: int = Field(gt=0)
     entries: list[UsageSyncEntry] = Field(default_factory=list, max_length=500)
+    sync_date: date | None = None
     active_package: str | None = Field(default=None, min_length=1, max_length=255)
     active_app_name: str | None = Field(default=None, min_length=1, max_length=200)
     active_since: AwareDatetime | None = None
+
+    @field_validator("sync_date", mode="before")
+    @classmethod
+    def parse_sync_date(cls, value: object) -> object:
+        return _parse_iso_date(value, "sync_date")
 
     @field_validator("active_since", mode="before")
     @classmethod
@@ -176,7 +188,8 @@ def sync_child_usage(
         device.active_package = payload.active_package
         device.active_app_name = payload.active_app_name
         device.active_since = payload.active_since
-        session.add(device)
+    device.last_seen_at = utcnow()
+    session.add(device)
 
     latest_by_package_and_day = {
         (entry.usage_date, entry.package_name): {
@@ -213,6 +226,21 @@ def sync_child_usage(
                 },
             )
         )
+    if payload.sync_date is not None:
+        synced_packages = {
+            entry.package_name
+            for entry in payload.entries
+            if (entry.usage_date or entry.recorded_at.date()) == payload.sync_date
+        }
+        prune_stmt = delete(UsageLog).where(
+            UsageLog.device_id == payload.device_id,
+            UsageLog.usage_date == payload.sync_date,
+        )
+        if synced_packages:
+            prune_stmt = prune_stmt.where(
+                UsageLog.package_name.notin_(synced_packages)  # type: ignore[attr-defined]
+            )
+        session.execute(prune_stmt)
     session.commit()
     return UsageSyncResponse(
         device_id=payload.device_id,
@@ -229,9 +257,13 @@ def get_child_usage(
     assert child.id is not None
     local_timezone = timezone(timedelta(minutes=tz_offset_mins))
     local_today = datetime.now(timezone.utc).astimezone(local_timezone).date()
-    device_ids = list(
-        session.exec(select(Device.id).where(Device.child_user_id == child.id)).all()
-    )
+    latest_device_id = session.exec(
+        select(Device.id)
+        .where(Device.child_user_id == child.id)
+        .order_by(Device.last_seen_at.desc().nullslast(), Device.id.desc())
+        .limit(1)
+    ).first()
+    device_ids = [latest_device_id] if latest_device_id is not None else []
     entries: list[UsageLog] = []
     if device_ids:
         entries = list(
@@ -265,7 +297,7 @@ def get_child_usage(
             package_name=latest.package_name,
             category=latest.category,
             duration_mins=total,
-            recorded_at=latest.recorded_at,
+            recorded_at=ensure_utc(latest.recorded_at),
         )
         for latest, total in totals_by_package.values()
         if latest.id is not None
@@ -273,23 +305,16 @@ def get_child_usage(
     summary_entries.sort(
         key=lambda entry: (-entry.duration_mins, entry.app_name.casefold(), entry.package_name)
     )
-    active_devices = session.exec(
-        select(Device).where(
-            Device.child_user_id == child.id,
-            Device.active_package.is_not(None),
-            Device.active_app_name.is_not(None),
-            Device.active_since.is_not(None),
-        )
-    ).all()
-    active_devices.sort(
-        key=lambda device: (
-            ensure_utc(device.active_since).timestamp()
-            if device.active_since is not None
-            else float("-inf")
-        ),
-        reverse=True,
-    )
-    active_device = active_devices[0] if active_devices else None
+    active_device = None
+    if latest_device_id is not None:
+        active_device = session.exec(
+            select(Device).where(
+                Device.id == latest_device_id,
+                Device.active_package.is_not(None),
+                Device.active_app_name.is_not(None),
+                Device.active_since.is_not(None),
+            )
+        ).first()
     return UsageSummaryResponse(
         child_user_id=child.id,
         total_mins=sum(entry.duration_mins for entry in summary_entries),

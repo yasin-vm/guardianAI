@@ -53,6 +53,12 @@ internal data class ForegroundUsageEvent(
     val type: ForegroundUsageEventType,
 )
 
+internal data class DailyUsageBucket(
+    val packageName: String,
+    val firstTimeStamp: Long,
+    val totalTimeInForeground: Long,
+)
+
 data class ActiveAppStatus(
     val packageName: String,
     val appName: String,
@@ -271,7 +277,6 @@ object UsageCollector {
         val dao = database.telemetryDao()
         val existingEvents = dao.eventsForDay(dayKey).associateBy { it.packageName }
         val existingSnapshots = dao.snapshotsForDay(dayKey).associateBy { it.packageName }
-        var savedCount = 0
 
         database.withTransaction {
             val packageNames = todayUsageMillis.keys +
@@ -324,10 +329,9 @@ object UsageCollector {
                         dayKey = dayKey,
                     ),
                 )
-                savedCount += 1
             }
         }
-        return savedCount
+        return totalUsageMinutes(dao.eventsForDay(dayKey))
     }
 
     private fun todayForegroundMillisByPackage(
@@ -396,8 +400,59 @@ object UsageCollector {
             excludedPackages = ignoredPackages,
             isInteractiveNow = powerManager.isInteractive,
         )
-        return eventTotals
+        val dailyBuckets = manager.queryUsageStats(
+            UsageStatsManager.INTERVAL_DAILY,
+            startOfDayMs,
+            nowMs,
+        ).map { stat ->
+            DailyUsageBucket(
+                packageName = stat.packageName,
+                firstTimeStamp = stat.firstTimeStamp,
+                totalTimeInForeground = stat.totalTimeInForeground,
+            )
+        }
+        return combineTodayForegroundMillis(
+            eventTotals = eventTotals,
+            dailyBuckets = dailyBuckets,
+            startOfDayMs = startOfDayMs,
+            nowMs = nowMs,
+            excludedPackages = ignoredPackages,
+        )
     }
+
+    internal fun combineTodayForegroundMillis(
+        eventTotals: Map<String, Long>,
+        dailyBuckets: List<DailyUsageBucket>,
+        startOfDayMs: Long,
+        nowMs: Long,
+        excludedPackages: Set<String>,
+    ): Map<String, Long> {
+        val maxTodayMillis = (nowMs - startOfDayMs).coerceAtLeast(0L)
+        val dailyBucketTotals = mutableMapOf<String, Long>()
+        dailyBuckets.asSequence()
+            .filter { it.firstTimeStamp >= startOfDayMs - MINUTE_MS }
+            .filterNot { it.packageName in excludedPackages }
+            .forEach { bucket ->
+                val duration = bucket.totalTimeInForeground.coerceAtLeast(0L)
+                dailyBucketTotals[bucket.packageName] =
+                    ((dailyBucketTotals[bucket.packageName] ?: 0L) + duration)
+                        .coerceAtMost(maxTodayMillis)
+            }
+
+        return (eventTotals.keys + dailyBucketTotals.keys)
+            .asSequence()
+            .filterNot { it in excludedPackages }
+            .associateWith { packageName ->
+                maxOf(
+                    eventTotals[packageName] ?: 0L,
+                    dailyBucketTotals[packageName] ?: 0L,
+                ).coerceAtMost(maxTodayMillis)
+            }
+            .filterValues { it > 0L }
+    }
+
+    internal fun totalUsageMinutes(events: List<LocalUsageEvent>): Int =
+        events.sumOf { it.durationMins }
 
     @Suppress("DEPRECATION")
     internal fun homeLauncherPackage(context: Context): String? =

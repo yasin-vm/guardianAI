@@ -67,6 +67,7 @@ function locationReportIsStale(location: LiveLocation): boolean {
 }
 
 const LOCATION_STALE_AFTER_MILLIS = 15 * 60 * 1000
+const DASHBOARD_POLL_INTERVAL_MILLIS = 30_000
 
 function NoChildCard({ onPair }: { onPair: () => void }) {
   return (
@@ -247,31 +248,48 @@ export function ParentPortal() {
 
     let active = true
 
-    if (activeTab === 'dashboard') {
-      api.getUsage(selectedChildId, -new Date().getTimezoneOffset()).then((result) => {
-        if (!active) return
+    function fetchDashboard(childId: number) {
+      api.getUsage(childId, -new Date().getTimezoneOffset()).then((result) => {
+        if (!active || selectedChildRef.current !== childId) return
         setUsage(result)
         setUsageState('ready')
+        setUsageError(null)
       }).catch((error: unknown) => {
-        if (!active) return
+        if (!active || selectedChildRef.current !== childId) return
         setUsage(null)
         setUsageError(messageFrom(error))
         setUsageState(loadStateFrom(error))
       })
 
-      api.getLiveLocation(selectedChildId).then((result) => {
-        if (!active) return
+      api.getLiveLocation(childId).then((result) => {
+        if (!active || selectedChildRef.current !== childId) return
         setLocation(result)
         setLocationIsStale(locationReportIsStale(result))
         setLocationState('ready')
+        setLocationError(null)
       }).catch((error: unknown) => {
-        if (!active) return
+        if (!active || selectedChildRef.current !== childId) return
         setLocation(null)
         setLocationIsStale(false)
         setLocationError(messageFrom(error))
         setLocationState(loadStateFrom(error))
       })
-    } else if (activeTab === 'apps') {
+    }
+
+    if (activeTab === 'dashboard') {
+      fetchDashboard(selectedChildId)
+      const pollTimer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          fetchDashboard(selectedChildId)
+        }
+      }, DASHBOARD_POLL_INTERVAL_MILLIS)
+      return () => {
+        active = false
+        window.clearInterval(pollTimer)
+      }
+    }
+
+    if (activeTab === 'apps') {
       api.getChildApps(selectedChildId).then((result) => {
         if (!active) return
         setApps(result)
@@ -293,7 +311,6 @@ export function ParentPortal() {
         setSchedulesError(messageFrom(error))
         setSchedulesState(loadStateFrom(error))
       })
-
     }
 
     return () => { active = false }

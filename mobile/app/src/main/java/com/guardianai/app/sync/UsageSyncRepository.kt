@@ -2,13 +2,18 @@ package com.guardianai.app.sync
 
 import android.content.Context
 import com.guardianai.app.GuardianApplication
+import com.guardianai.app.data.ActiveAppStatus
 import com.guardianai.app.data.ConsentType
+import com.guardianai.app.data.LocalUsageEvent
 import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UsageSyncEntryDto
 import com.guardianai.app.data.UsageSyncRequest
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.hasGrantedConsent
+import com.guardianai.app.network.ApiService
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class UsageSyncResult(
     val consentGranted: Boolean,
@@ -41,13 +46,59 @@ object UsageSyncRepository {
             }
 
             val dao = container.database.telemetryDao()
-            val pending = dao.pendingEvents(BATCH_LIMIT)
+            val todayDayKey = LocalDate.now(ZoneId.systemDefault()).toString()
+            val priorPending = dao.pendingEvents(BATCH_LIMIT)
+                .filter { it.dayKey != todayDayKey }
+            val todayEvents = dao.eventsForDay(todayDayKey)
             val activeApp = UsageCollector.activeAppStatus(context.applicationContext)
 
-            val response = container.api.syncUsage(
+            if (priorPending.isNotEmpty()) {
+                syncBatches(
+                    api = container.api,
+                    deviceId = deviceId,
+                    events = priorPending,
+                    syncDate = null,
+                    activeApp = activeApp,
+                )
+                dao.markSynced(priorPending.map { it.id })
+                priorPending.forEach {
+                    dao.markSnapshotUploaded(it.packageName, it.dayKey)
+                }
+            }
+
+            syncBatches(
+                api = container.api,
+                deviceId = deviceId,
+                events = todayEvents,
+                syncDate = if (todayEvents.size <= BATCH_LIMIT) todayDayKey else null,
+                activeApp = activeApp,
+            )
+            if (todayEvents.isNotEmpty()) {
+                dao.markSynced(todayEvents.map { it.id })
+                todayEvents.forEach {
+                    dao.markSnapshotUploaded(it.packageName, it.dayKey)
+                }
+            }
+
+            UsageSyncResult(
+                consentGranted = true,
+                syncedApps = priorPending.size + todayEvents.size,
+            )
+        }
+
+    private suspend fun syncBatches(
+        api: ApiService,
+        deviceId: Int,
+        events: List<LocalUsageEvent>,
+        syncDate: String?,
+        activeApp: ActiveAppStatus?,
+    ) {
+        val batches = if (events.isEmpty()) listOf(emptyList()) else events.chunked(BATCH_LIMIT)
+        batches.forEach { batch ->
+            val response = api.syncUsage(
                 UsageSyncRequest(
                     device_id = deviceId,
-                    entries = pending.map {
+                    entries = batch.map {
                         UsageSyncEntryDto(
                             app_name = it.appName,
                             package_name = it.packageName,
@@ -57,6 +108,7 @@ object UsageSyncRepository {
                             usage_date = it.dayKey,
                         )
                     },
+                    sync_date = syncDate,
                     active_package = activeApp?.packageName,
                     active_app_name = activeApp?.appName,
                     active_since = activeApp?.let {
@@ -64,15 +116,13 @@ object UsageSyncRepository {
                     },
                 ),
             )
-            if (response.accepted_count != pending.size) {
+            if (response.accepted_count != batch.size) {
                 throw IOException(
-                    "Usage sync accepted ${response.accepted_count} of ${pending.size} app totals.",
+                    "Usage sync accepted ${response.accepted_count} of ${batch.size} app totals.",
                 )
             }
-            if (pending.isNotEmpty()) dao.markSynced(pending.map { it.id })
-            pending.forEach { dao.markSnapshotUploaded(it.packageName, it.dayKey) }
-            UsageSyncResult(consentGranted = true, syncedApps = pending.size)
         }
+    }
 
     private const val BATCH_LIMIT = 500
 }

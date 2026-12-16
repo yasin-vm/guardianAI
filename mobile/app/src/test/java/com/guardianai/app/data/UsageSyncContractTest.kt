@@ -43,4 +43,18 @@ class UsageSyncContractTest {
         assertTrue(payload.contains("\"active_app_name\":\"Study\""))
         assertTrue(payload.contains("\"active_since\":\"2026-12-16T05:30:12Z\""))
     }
+
+    @Test
+    fun syncDateSerializesWhenProvided() {
+        val payload = json.encodeToString(
+            UsageSyncRequest.serializer(),
+            UsageSyncRequest(
+                device_id = 4,
+                entries = emptyList(),
+                sync_date = "2026-12-16",
+            ),
+        )
+
+        assertTrue(payload.contains("\"sync_date\":\"2026-12-16\""))
+    }
 }

@@ -238,6 +238,104 @@ class UsageCollectorTest {
     }
 
     @Test
+    fun dailyUsageBucketsRejectYesterdayAndMergeWithEventTotals() {
+        val now = DAY_START + 60 * MINUTE
+        val totals = UsageCollector.combineTodayForegroundMillis(
+            eventTotals = mapOf(
+                TARGET_PACKAGE to 12 * MINUTE,
+                "com.example.events_only" to 45 * MINUTE,
+            ),
+            dailyBuckets = listOf(
+                DailyUsageBucket(
+                    packageName = TARGET_PACKAGE,
+                    firstTimeStamp = DAY_START - MINUTE,
+                    totalTimeInForeground = 20 * MINUTE,
+                ),
+                DailyUsageBucket(
+                    packageName = "com.example.yesterday",
+                    firstTimeStamp = DAY_START - MINUTE - 1L,
+                    totalTimeInForeground = 50 * MINUTE,
+                ),
+                DailyUsageBucket(
+                    packageName = "com.example.today",
+                    firstTimeStamp = DAY_START,
+                    totalTimeInForeground = 90 * MINUTE,
+                ),
+                DailyUsageBucket(
+                    packageName = GUARDIAN_PACKAGE,
+                    firstTimeStamp = DAY_START,
+                    totalTimeInForeground = MINUTE,
+                ),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = now,
+            excludedPackages = IGNORED_PACKAGES,
+        )
+
+        assertEquals(
+            mapOf(
+                TARGET_PACKAGE to 20 * MINUTE,
+                "com.example.events_only" to 45 * MINUTE,
+                "com.example.today" to 60 * MINUTE,
+            ),
+            totals,
+        )
+    }
+
+    @Test
+    fun multiDayIntervalBucketNeverLeaksYesterdayMinutesIntoToday() {
+        val now = DAY_START + 30 * MINUTE
+        val totals = UsageCollector.combineTodayForegroundMillis(
+            eventTotals = mapOf(TARGET_PACKAGE to 5 * MINUTE),
+            dailyBuckets = listOf(
+                DailyUsageBucket(
+                    packageName = TARGET_PACKAGE,
+                    firstTimeStamp = DAY_START - 2 * 60 * MINUTE,
+                    totalTimeInForeground = 120 * MINUTE,
+                ),
+                DailyUsageBucket(
+                    packageName = "com.example.yesterday_heavy",
+                    firstTimeStamp = DAY_START - 60 * MINUTE,
+                    totalTimeInForeground = 240 * MINUTE,
+                ),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = now,
+            excludedPackages = IGNORED_PACKAGES,
+        )
+
+        assertEquals(mapOf(TARGET_PACKAGE to 5 * MINUTE), totals)
+    }
+
+    @Test
+    fun childAndParentTotalsMatchThePersistedRoundedAppRows() {
+        val todayRows = listOf(
+            LocalUsageEvent(
+                appName = "Study",
+                packageName = TARGET_PACKAGE,
+                category = "productivity",
+                durationMins = UsageCollector.roundedUsageMinutes(29 * MINUTE + 30_000L),
+                recordedAt = DAY_START,
+                dayKey = "1970-01-04",
+            ),
+            LocalUsageEvent(
+                appName = "Video",
+                packageName = "com.example.video",
+                category = "entertainment",
+                durationMins = UsageCollector.roundedUsageMinutes(30 * MINUTE + 30_000L),
+                recordedAt = DAY_START,
+                dayKey = "1970-01-04",
+            ),
+        )
+
+        val childTotal = UsageCollector.totalUsageMinutes(todayRows)
+        val parentTotal = todayRows.sumOf { it.durationMins }
+
+        assertEquals(61, childTotal)
+        assertEquals(parentTotal, childTotal)
+    }
+
+    @Test
     fun screenBecomingNonInteractiveStopsTheForegroundTimer() {
         val totals = UsageCollector.calculateTodayForegroundMillis(
             events = listOf(
