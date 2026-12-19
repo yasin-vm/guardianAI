@@ -189,6 +189,8 @@ def test_study_plan_gemini_payload_is_zero_pii_and_logged(
     assert family["child_email"] not in sent_text
     assert "task" in sent_text
     assert "study_bucket" in sent_text
+    assert "day_mode" in sent_text
+    assert "is_weekend" in sent_text
 
     glassbox = client.get(
         "/ai/glassbox/my",
@@ -198,6 +200,8 @@ def test_study_plan_gemini_payload_is_zero_pii_and_logged(
     glassbox_text = str(glassbox.json())
     assert family["child_name"] not in glassbox_text
     assert family["child_email"] not in glassbox_text
+    assert "day_mode" in glassbox_text
+    assert "is_weekend" in glassbox_text
 
 
 def test_study_plan_falls_back_without_key(

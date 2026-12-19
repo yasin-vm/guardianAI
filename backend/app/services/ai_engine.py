@@ -204,10 +204,14 @@ def _gemini_study_plan(
     entertainment_bucket: str,
     other_bucket: str,
     fatigue_level: str,
+    day_mode: str,
+    is_weekend: bool,
 ) -> str:
     aggregate = {
         "task": "study_plan",
         "age_group": age_group.value,
+        "day_mode": day_mode,
+        "is_weekend": is_weekend,
         "focus_score": max(0, min(100, focus_score)),
         "study_bucket": study_bucket,
         "entertainment_bucket": entertainment_bucket,
@@ -223,6 +227,8 @@ def _gemini_study_plan(
         entertainment_bucket,
         other_bucket,
         fatigue_level,
+        day_mode,
+        is_weekend,
     )
     cached = _STUDY_PLAN_CACHE.get(cache_key)
     if cached is not None:
@@ -237,8 +243,10 @@ def _gemini_study_plan(
                     {
                         "text": (
                             "Create a concise, encouraging study-plan coaching note "
-                            "for an anonymized child. Use only this aggregate JSON "
-                            "and do not infer identity or invent personal details: "
+                            "for an anonymized child, suitable for the supplied day mode "
+                            "and weekend flag. If day_mode is rest_tonight, calmly encourage "
+                            "rest tonight and do not suggest studying now. Use only this "
+                            "aggregate JSON and do not infer identity or invent personal details: "
                             f"{json.dumps(aggregate, sort_keys=True)}"
                         )
                     }

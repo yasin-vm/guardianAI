@@ -5,6 +5,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import com.guardianai.app.ui.formatAppDuration
+import com.guardianai.app.ui.formatClockTime12h
+import com.guardianai.app.ui.studyDayModeLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -63,7 +66,10 @@ class AiShowcaseModelsTest {
               "recent_usage_days_available":3,
               "encouraging_tip":"Try one small goal.",
               "ai_source":"gemini",
-              "coaching_note":"Try one calm focus block."
+              "coaching_note":"Try one calm focus block.",
+              "day_mode":"weekend_light",
+              "plan_label":"Today's light plan",
+              "is_weekend":true
             }
             """.trimIndent(),
         )
@@ -99,8 +105,14 @@ class AiShowcaseModelsTest {
 
         assertEquals("gemini", studyWithHybridFields.ai_source)
         assertEquals("Try one calm focus block.", studyWithHybridFields.coaching_note)
+        assertEquals("weekend_light", studyWithHybridFields.day_mode)
+        assertEquals("Today's light plan", studyWithHybridFields.plan_label)
+        assertTrue(studyWithHybridFields.is_weekend)
         assertEquals("rule_fallback", studyWithoutHybridFields.ai_source)
         assertNull(studyWithoutHybridFields.coaching_note)
+        assertEquals("weekday_after_school", studyWithoutHybridFields.day_mode)
+        assertEquals("Today's plan", studyWithoutHybridFields.plan_label)
+        assertEquals(false, studyWithoutHybridFields.is_weekend)
 
         assertEquals("gemini_layer2", notificationWithLayer.screening_layer)
         assertEquals("keyword_rules", notificationWithoutLayer.screening_layer)
@@ -108,6 +120,22 @@ class AiShowcaseModelsTest {
         assertEquals("14-day baseline", detectionMethodLabel("statistical_baseline"))
         assertEquals("Gemini Flash", studyPlanSourceLabel("gemini"))
         assertEquals("Built-in planner", studyPlanSourceLabel("rule_fallback"))
+    }
+
+    @Test
+    fun formatsUsageDurationsAndStudyPlanTimes() {
+        assertEquals("<1m", formatAppDuration(0, 2))
+        assertEquals("0m", formatAppDuration(0, 0))
+        assertEquals("1h 5m", formatAppDuration(65, 3))
+
+        assertEquals("4:30 PM", formatClockTime12h("16:30"))
+        assertEquals("9:05 AM", formatClockTime12h("09:05"))
+        assertEquals("not-a-time", formatClockTime12h("not-a-time"))
+
+        assertEquals("Weekend light", studyDayModeLabel("weekend_light"))
+        assertEquals("Rest tonight", studyDayModeLabel("rest_tonight"))
+        assertEquals("After school", studyDayModeLabel("weekday_after_school"))
+        assertEquals("After school", studyDayModeLabel("unexpected"))
     }
 
     private fun biomarkersWithHybridFieldsBaseJson(): String =

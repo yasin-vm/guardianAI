@@ -38,6 +38,7 @@ import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
@@ -48,6 +49,23 @@ fun formatMinutes(minutes: Int): String {
     val hours = safeMinutes / 60
     val remainder = safeMinutes % 60
     return if (hours > 0) "${hours}h ${remainder}m" else "${remainder}m"
+}
+
+fun formatAppDuration(minutes: Int, launchCount: Int?): String =
+    if (minutes == 0 && (launchCount ?: 0) > 0) "<1m" else formatMinutes(minutes)
+
+fun formatClockTime12h(hhmm: String): String =
+    try {
+        LocalTime.parse(hhmm, DateTimeFormatter.ofPattern("HH:mm"))
+            .format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+    } catch (_: DateTimeParseException) {
+        hhmm
+    }
+
+fun studyDayModeLabel(dayMode: String): String = when (dayMode) {
+    "weekend_light" -> "Weekend light"
+    "rest_tonight" -> "Rest tonight"
+    else -> "After school"
 }
 
 fun formatOpens(opens: Int?): String = when (opens) {
@@ -225,7 +243,7 @@ fun AppActivityRowCard(
                     )
                 }
                 Text(
-                    formatMinutes(minutes),
+                    formatAppDuration(minutes, launchCount),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
                 )

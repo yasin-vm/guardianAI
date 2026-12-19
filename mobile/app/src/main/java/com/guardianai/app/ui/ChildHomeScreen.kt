@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -95,6 +96,7 @@ private data class ChildDestination(
 
 private val childDestinations = listOf(
     ChildDestination("Usage", Icons.Default.BarChart),
+    ChildDestination("Study", Icons.AutoMirrored.Filled.MenuBook),
     ChildDestination("Privacy", Icons.Default.PrivacyTip),
     ChildDestination("Access Log", Icons.Default.History),
     ChildDestination("Setup", Icons.Default.Settings),
@@ -120,9 +122,14 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val isTeenTier = state.ageGroup == "TEEN_15_17"
     val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
     val destinations = when {
-        isKidsTier -> listOf(childDestinations[0], childDestinations[3])
+        isKidsTier -> listOf(childDestinations[0], childDestinations[1], childDestinations[4])
         isTeenTier -> childDestinations
-        else -> listOf(childDestinations[0], childDestinations[1], childDestinations[3])
+        else -> listOf(
+            childDestinations[0],
+            childDestinations[1],
+            childDestinations[2],
+            childDestinations[4],
+        )
     }
     val activeTab = selectedTab.coerceIn(0, destinations.lastIndex)
     val sosLocationPermissionLauncher = rememberLauncherForActivityResult(
@@ -153,6 +160,13 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     Manifest.permission.ACCESS_COARSE_LOCATION,
                 ),
             )
+        }
+    }
+    val onRefreshChild: () -> Unit = {
+        if (!pullRefreshing && !state.busy) {
+            pullRefreshing = true
+            pullRefreshStarted = false
+            viewModel.refreshChildData()
         }
     }
     LaunchedEffect(lifecycleOwner, viewModel) {
@@ -277,24 +291,25 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             when {
                 activeTab == 0 -> PullToRefreshBox(
                     isRefreshing = pullRefreshing,
-                    onRefresh = {
-                        if (!pullRefreshing && !state.busy) {
-                            pullRefreshing = true
-                            pullRefreshStarted = false
-                            viewModel.refreshChildData()
-                        }
-                    },
+                    onRefresh = onRefreshChild,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (isKidsTier) {
-                        KidsOverviewScreen(state, sharingEnabled, batteryExempt)
+                        KidsOverviewScreen(state, viewModel, sharingEnabled, batteryExempt)
                     } else {
                         MyUsageScreen(state, viewModel, isTeenTier, batteryExempt)
                     }
                 }
-                isKidsTier -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
-                activeTab == 1 -> PrivacyConsentScreen(state, viewModel, batteryExempt)
-                isTeenTier && activeTab == 2 -> AuditHistoryScreen(state, batteryExempt)
+                activeTab == 1 -> PullToRefreshBox(
+                    isRefreshing = pullRefreshing,
+                    onRefresh = onRefreshChild,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    StudyHubScreen(state)
+                }
+                !isKidsTier && activeTab == 2 ->
+                    PrivacyConsentScreen(state, viewModel, batteryExempt)
+                isTeenTier && activeTab == 3 -> AuditHistoryScreen(state, batteryExempt)
                 else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
             }
         }
@@ -445,6 +460,7 @@ private fun ChildStatusCards(
 @Composable
 private fun KidsOverviewScreen(
     state: GuardianUiState,
+    viewModel: GuardianViewModel,
     sharingEnabled: Boolean,
     batteryExempt: Boolean,
 ) {
@@ -459,6 +475,8 @@ private fun KidsOverviewScreen(
         FamilyRuleEnforcement.isActiveNow(it, now)
     }
     val allowedPackageCount = activeSchedules.flatMap { it.allowedPackages }.distinct().size
+    val appUsage = state.localUsage.sortedByDescending { it.durationMins }
+    val peakMinutes = appUsage.maxOfOrNull { it.durationMins }?.coerceAtLeast(1) ?: 1
     val screenTimeMinutes = state.localUsage.sumOf { it.durationMins }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -466,10 +484,18 @@ private fun KidsOverviewScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { ChildStatusCards(state, batteryExempt) }
-        item { HabitCoachCard(state) }
         item { DigitalBiomarkersCard(state) }
-        item { PrivateStudyPlanCard(state) }
-        item { GlassboxCard(state) }
+        item {
+            UsageHeroCard(
+                eyebrow = "TODAY · ON THIS DEVICE",
+                totalMinutes = screenTimeMinutes,
+                statusLabel = if (sharingEnabled) "Sync enabled" else "Sharing paused - local only",
+                sharingEnabled = sharingEnabled,
+                unlockCount = state.localUnlockCount,
+                averageUnlocks14d = null,
+                checkinSignal = null,
+            )
+        }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -543,6 +569,42 @@ private fun KidsOverviewScreen(
                 }
             }
         }
+        item { Text("App activity", style = MaterialTheme.typography.titleLarge) }
+        if (appUsage.isEmpty()) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("No activity recorded today.")
+                        Text(
+                            "Enable Usage Access in Setup to start saving your usage privately on this device.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(appUsage, key = { it.packageName }) { app ->
+                AppActivityRowCard(
+                    appName = app.appName,
+                    category = app.category,
+                    minutes = app.durationMins,
+                    launchCount = app.launchCount,
+                    peakMinutes = peakMinutes,
+                    onClick = {
+                        viewModel.openAppUsageDetail(
+                            packageName = app.packageName,
+                            appName = app.appName,
+                            category = app.category,
+                            isParentView = false,
+                        )
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -557,6 +619,8 @@ private fun MyUsageScreen(
     val appUsage = state.localUsage.sortedByDescending { it.durationMins }
     val peakMinutes = appUsage.maxOfOrNull { it.durationMins }?.coerceAtLeast(1) ?: 1
     val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
+    val enabledSchedules = state.schedules.filter { it.isActive }
+    val pendingRequests = state.childRequests.count { it.status == "PENDING" }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -564,37 +628,23 @@ private fun MyUsageScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { ChildStatusCards(state, batteryExempt) }
-        item { HabitCoachCard(state) }
         item { DigitalBiomarkersCard(state) }
-        item { PrivateStudyPlanCard(state) }
-        item { GlassboxCard(state) }
         if (!isTeenTier) {
-            item {
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Balanced daily view", style = MaterialTheme.typography.titleLarge, color = Color(0xFF147D84))
-                        Text("Usage, schedules, and requests in one place.")
-                    }
-                }
-            }
-            item {
+            if (enabledSchedules.isNotEmpty()) item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Active schedules", style = MaterialTheme.typography.titleMedium)
-                        val enabledSchedules = state.schedules.filter { it.isActive }
-                        if (enabledSchedules.isEmpty()) Text("No active schedules")
                         enabledSchedules.forEach { schedule ->
                             Text("${schedule.scheduleType}: ${schedule.startTime.take(5)}-${schedule.endTime.take(5)}")
                         }
                     }
                 }
             }
-            item {
+            if (pendingRequests > 0) item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Extra-time request status", style = MaterialTheme.typography.titleMedium)
-                        val pending = state.childRequests.count { it.status == "PENDING" }
-                        Text(if (pending > 0) "$pending request(s) waiting for your parent" else "No requests waiting for a response")
+                        Text("$pendingRequests request(s) waiting for your parent")
                     }
                 }
             }
@@ -697,6 +747,19 @@ private fun MyUsageScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StudyHubScreen(state: GuardianUiState) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item { HabitCoachCard(state) }
+        item { PrivateStudyPlanCard(state) }
+        item { GlassboxCard(state) }
     }
 }
 
@@ -860,10 +923,17 @@ private fun PrivateStudyPlanCard(state: GuardianUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                StatusPill(
-                    label = studyPlanSourceLabel(plan.ai_source),
-                    active = plan.ai_source == "gemini",
-                )
+                Text(plan.plan_label, style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusPill(
+                        label = studyDayModeLabel(plan.day_mode),
+                        active = plan.day_mode != "rest_tonight",
+                    )
+                    StatusPill(
+                        label = studyPlanSourceLabel(plan.ai_source),
+                        active = plan.ai_source == "gemini",
+                    )
+                }
                 Text(
                     "${plan.focus_block_mins} min focus · ${plan.break_mins} min break",
                     style = MaterialTheme.typography.bodyMedium,
@@ -877,7 +947,8 @@ private fun PrivateStudyPlanCard(state: GuardianUiState) {
                 }
                 plan.blocks.forEach { block ->
                     Text(
-                        "${block.start_time}–${block.end_time} · ${block.focus}",
+                        "${formatClockTime12h(block.start_time)}–" +
+                            "${formatClockTime12h(block.end_time)} · ${block.focus}",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

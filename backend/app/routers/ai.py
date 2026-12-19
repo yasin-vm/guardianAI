@@ -1,7 +1,8 @@
 """Privacy-gated habit insights and consented notification-preview screening."""
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.db.models import (
     Alert,
     AlertSeverity,
+    AgeGroup,
     AuditResult,
     ConsentPermission,
     ConsentStatus,
@@ -160,6 +162,244 @@ class StudyPlanRead(BaseModel):
     encouraging_tip: str
     ai_source: str = "rule_fallback"
     coaching_note: str | None = None
+    day_mode: str = "weekday_after_school"
+    plan_label: str = "Today's plan"
+    is_weekend: bool = False
+
+
+@dataclass(frozen=True)
+class _StudyPlanSchedule:
+    focus_block_mins: int
+    break_mins: int
+    blocks: list[StudyPlanBlockRead]
+    day_mode: str
+    plan_label: str
+    is_weekend: bool
+    encouraging_tip: str
+
+
+@dataclass(frozen=True)
+class _StudyPlanAgeSettings:
+    weekday_focus: int
+    weekday_break: int
+    weekday_blocks: int
+    weekday_start: time
+    weekday_latest_start: time
+    bedtime: time
+    weekend_focus: int
+    weekend_break: int
+    weekend_blocks: int
+
+
+_STUDY_PLAN_AGE_SETTINGS: dict[AgeGroup, _StudyPlanAgeSettings] = {
+    AgeGroup.KIDS_6_10: _StudyPlanAgeSettings(
+        weekday_focus=20,
+        weekday_break=10,
+        weekday_blocks=2,
+        weekday_start=time(16, 30),
+        weekday_latest_start=time(18, 0),
+        bedtime=time(20, 0),
+        weekend_focus=20,
+        weekend_break=10,
+        weekend_blocks=2,
+    ),
+    AgeGroup.PRETEEN_11_14: _StudyPlanAgeSettings(
+        weekday_focus=30,
+        weekday_break=8,
+        weekday_blocks=2,
+        weekday_start=time(17, 0),
+        weekday_latest_start=time(19, 30),
+        bedtime=time(21, 30),
+        weekend_focus=25,
+        weekend_break=10,
+        weekend_blocks=2,
+    ),
+    AgeGroup.TEEN_15_17: _StudyPlanAgeSettings(
+        weekday_focus=45,
+        weekday_break=10,
+        weekday_blocks=3,
+        weekday_start=time(17, 0),
+        weekday_latest_start=time(21, 0),
+        bedtime=time(22, 30),
+        weekend_focus=35,
+        weekend_break=10,
+        weekend_blocks=2,
+    ),
+}
+
+
+def _quarter_hour_at_or_after(value: datetime) -> datetime:
+    rounded = value.replace(second=0, microsecond=0)
+    remainder = rounded.minute % 15
+    if remainder or value.second or value.microsecond:
+        rounded += timedelta(minutes=15 - remainder if remainder else 15)
+    return rounded
+
+
+_WEEKDAY_STUDY_FOCUSES = {
+    AgeGroup.KIDS_6_10: (
+        "Try one playful homework task or a short reading activity",
+        "Finish one small homework task or enjoy shared reading",
+    ),
+    AgeGroup.PRETEEN_11_14: (
+        "Choose one homework task and work through it",
+        "Review class notes or practice a few problems",
+    ),
+    AgeGroup.TEEN_15_17: (
+        "Prioritize one assignment or exam topic",
+        "Work through focused practice or project tasks",
+        "Review key points and plan the next study step",
+    ),
+}
+_WEEKEND_STUDY_FOCUSES = {
+    AgeGroup.KIDS_6_10: (
+        "Optional light reading or a small creative activity",
+        "Optional hobby time or a little relaxed reading",
+    ),
+    AgeGroup.PRETEEN_11_14: (
+        "Optional light review of one topic",
+        "Optional hobby project or relaxed practice",
+    ),
+    AgeGroup.TEEN_15_17: (
+        "Optional review of key ideas",
+        "Optional progress on a small personal project",
+    ),
+}
+
+
+def _build_study_plan_blocks(
+    age_group: AgeGroup,
+    plan_date: date,
+    *,
+    is_weekend: bool,
+    first_start: datetime,
+    focus_mins: int,
+    break_mins: int,
+    max_blocks: int,
+    bedtime: time,
+) -> list[StudyPlanBlockRead]:
+    focus_texts = (
+        _WEEKEND_STUDY_FOCUSES[age_group]
+        if is_weekend
+        else _WEEKDAY_STUDY_FOCUSES[age_group]
+    )
+    blocks: list[StudyPlanBlockRead] = []
+    block_start = first_start
+    for number, focus in enumerate(focus_texts[:max_blocks], start=1):
+        block_end = block_start + timedelta(minutes=focus_mins)
+        if block_end.date() != plan_date or block_end.time() > bedtime:
+            break
+        blocks.append(
+            StudyPlanBlockRead(
+                block_number=number,
+                start_time=block_start.strftime("%H:%M"),
+                end_time=block_end.strftime("%H:%M"),
+                focus=focus,
+            )
+        )
+        block_start = block_end + timedelta(minutes=break_mins)
+    return blocks
+
+
+def _study_plan_schedule(
+    age_group: AgeGroup,
+    local_now: datetime,
+) -> _StudyPlanSchedule:
+    """Build age-appropriate blocks within local-day study and bedtime windows."""
+    local_now = local_now.replace(tzinfo=None)
+    age_settings = _STUDY_PLAN_AGE_SETTINGS[age_group]
+    is_weekend = local_now.weekday() in (5, 6)
+    rest_tonight = local_now.time() >= age_settings.bedtime
+    plan_date = local_now.date() + timedelta(days=1) if rest_tonight else local_now.date()
+    plan_is_weekend = plan_date.weekday() in (5, 6)
+
+    def day_settings(weekend: bool) -> tuple[int, int, int, time]:
+        if weekend:
+            return (
+                age_settings.weekend_focus,
+                age_settings.weekend_break,
+                age_settings.weekend_blocks,
+                time(10, 30),
+            )
+        return (
+            age_settings.weekday_focus,
+            age_settings.weekday_break,
+            age_settings.weekday_blocks,
+            age_settings.weekday_start,
+        )
+
+    focus_mins, break_mins, max_blocks, default_start = day_settings(plan_is_weekend)
+    if plan_is_weekend and not rest_tonight:
+        start_slot = time(10, 30) if local_now.time() < time(12, 0) else time(16, 30)
+        default_start = start_slot
+    first_start = datetime.combine(plan_date, default_start)
+    if not rest_tonight:
+        if plan_is_weekend and local_now.time() >= default_start:
+            first_start = max(first_start, _quarter_hour_at_or_after(local_now))
+        elif not plan_is_weekend and local_now.time() >= time(15, 30):
+            first_start = max(first_start, _quarter_hour_at_or_after(local_now))
+            if first_start.time() > age_settings.weekday_latest_start:
+                rest_tonight = True
+        if rest_tonight:
+            plan_date = local_now.date() + timedelta(days=1)
+            plan_is_weekend = plan_date.weekday() in (5, 6)
+            focus_mins, break_mins, max_blocks, default_start = day_settings(plan_is_weekend)
+            first_start = datetime.combine(plan_date, default_start)
+
+    blocks = _build_study_plan_blocks(
+        age_group,
+        plan_date,
+        is_weekend=plan_is_weekend,
+        first_start=first_start,
+        focus_mins=focus_mins,
+        break_mins=break_mins,
+        max_blocks=max_blocks,
+        bedtime=age_settings.bedtime,
+    )
+
+    if not blocks and not rest_tonight:
+        rest_tonight = True
+        plan_date = local_now.date() + timedelta(days=1)
+        plan_is_weekend = plan_date.weekday() in (5, 6)
+        focus_mins, break_mins, max_blocks, default_start = day_settings(plan_is_weekend)
+        first_start = datetime.combine(plan_date, default_start)
+        blocks = _build_study_plan_blocks(
+            age_group,
+            plan_date,
+            is_weekend=plan_is_weekend,
+            first_start=first_start,
+            focus_mins=focus_mins,
+            break_mins=break_mins,
+            max_blocks=max_blocks,
+            bedtime=age_settings.bedtime,
+        )
+
+    day_mode = "rest_tonight" if rest_tonight else (
+        "weekend_light" if plan_is_weekend else "weekday_after_school"
+    )
+    if rest_tonight:
+        plan_label = "Tomorrow's light plan" if plan_is_weekend else "Tomorrow's plan"
+        encouraging_tip = "It's time to rest tonight; tomorrow is a fresh chance to try a light plan."
+    elif plan_is_weekend:
+        plan_label = "Today's light plan"
+        encouraging_tip = (
+            "Keep study optional and light today; leave plenty of time for rest, outdoor play, "
+            "and hobbies."
+        )
+    else:
+        plan_label = "Today's plan"
+        encouraging_tip = (
+            "Start after school with one manageable task, then take a real break between blocks."
+        )
+    return _StudyPlanSchedule(
+        focus_block_mins=focus_mins,
+        break_mins=break_mins,
+        blocks=blocks,
+        day_mode=day_mode,
+        plan_label=plan_label,
+        is_weekend=is_weekend,
+        encouraging_tip=encouraging_tip,
+    )
 
 
 class RecommendationRead(BaseModel):
@@ -298,7 +538,11 @@ def get_my_study_plan(
     session: Session = Depends(get_session),
 ) -> StudyPlanRead:
     assert current_user.id is not None
-    local_date = habit_summary_date(tz_offset_mins)
+    local_now = (
+        datetime.now(timezone.utc) + timedelta(minutes=tz_offset_mins)
+    ).replace(tzinfo=None)
+    local_date = local_now.date()
+    schedule = _study_plan_schedule(current_user.age_group, local_now)
     recent_start = local_date - timedelta(days=7)
     rows = session.exec(
         select(UsageLog)
@@ -321,40 +565,7 @@ def get_my_study_plan(
     recent_entertainment = sum(day[1] for day in recent_usage)
     recent_other = sum(day[2] for day in recent_usage)
 
-    focus_mins, break_mins = {
-        "KIDS_6_10": (20, 5),
-        "PRETEEN_11_14": (30, 8),
-        "TEEN_15_17": (45, 10),
-    }[current_user.age_group.value]
-    local_now = datetime.now(timezone.utc) + timedelta(minutes=tz_offset_mins)
-    first_start = local_now.replace(second=0, microsecond=0) + timedelta(minutes=30)
-    rounded_minute = ((first_start.minute + 14) // 15) * 15
-    first_start = first_start.replace(minute=0) + timedelta(minutes=rounded_minute)
-    block_focuses = (
-        "Start with one small school or study task",
-        "Review notes or read a short section",
-        "Practice questions or finish one creative task",
-    )
-    blocks: list[StudyPlanBlockRead] = []
-    block_start = first_start
-    for number, focus in enumerate(block_focuses, start=1):
-        block_end = block_start + timedelta(minutes=focus_mins)
-        blocks.append(
-            StudyPlanBlockRead(
-                block_number=number,
-                start_time=block_start.strftime("%H:%M"),
-                end_time=block_end.strftime("%H:%M"),
-                focus=focus,
-            )
-        )
-        block_start = block_end + timedelta(minutes=break_mins)
-
-    if not recent_usage:
-        tip = "Try one short focus block, then decide together what feels manageable."
-    elif recent_entertainment > recent_study:
-        tip = "A short study block before entertainment can make the day feel more balanced."
-    else:
-        tip = "You're building a steady routine; keep each block focused on one small goal."
+    tip = schedule.encouraging_tip
     focus_score = round(recent_study * 100 / (recent_study + recent_entertainment + recent_other)) if (
         recent_study + recent_entertainment + recent_other
     ) else 0
@@ -379,6 +590,8 @@ def get_my_study_plan(
                 entertainment_bucket=_minutes_bucket(recent_entertainment),
                 other_bucket=_minutes_bucket(recent_other),
                 fatigue_level=fatigue_level,
+                day_mode=schedule.day_mode,
+                is_weekend=schedule.is_weekend,
             )
             ai_source = "gemini"
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
@@ -387,9 +600,9 @@ def get_my_study_plan(
     return StudyPlanRead(
         local_date=local_date,
         age_group=current_user.age_group.value,
-        focus_block_mins=focus_mins,
-        break_mins=break_mins,
-        blocks=blocks,
+        focus_block_mins=schedule.focus_block_mins,
+        break_mins=schedule.break_mins,
+        blocks=schedule.blocks,
         recent_usage_study_mins=recent_study,
         recent_usage_entertainment_mins=recent_entertainment,
         recent_usage_other_mins=recent_other,
@@ -397,6 +610,9 @@ def get_my_study_plan(
         encouraging_tip=tip,
         ai_source=ai_source,
         coaching_note=coaching_note,
+        day_mode=schedule.day_mode,
+        plan_label=schedule.plan_label,
+        is_weekend=schedule.is_weekend,
     )
 
 

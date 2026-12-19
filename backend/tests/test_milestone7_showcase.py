@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from app.db.models import (
     AIInsight,
+    AgeGroup,
     AppRestrictionPolicy,
     Device,
     DeviceDailyStat,
@@ -14,6 +15,7 @@ from app.db.models import (
     SystemLogAndConfig,
     UsageLog,
 )
+from app.routers.ai import _study_plan_schedule
 from app.services.ai_engine import habit_summary_date
 from scripts.seed_demo_data import seed_demo_usage
 
@@ -327,7 +329,7 @@ def test_glassbox_shows_logged_aggregate_payload_without_pii(
     assert capped.json()[0]["payload"]["sequence"] == 10
 
 
-def test_study_plan_is_child_only_and_returns_three_age_appropriate_blocks(
+def test_study_plan_is_child_only_and_returns_age_appropriate_blocks(
     client: TestClient, session: Session
 ) -> None:
     family = _family(client, "studyplan")
@@ -363,12 +365,116 @@ def test_study_plan_is_child_only_and_returns_three_age_appropriate_blocks(
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["local_date"] == today.isoformat()
-    assert result["focus_block_mins"] == 30
-    assert result["break_mins"] == 8
-    assert len(result["blocks"]) == 3
+    if result["day_mode"] == "weekend_light":
+        assert result["focus_block_mins"] == 25
+        assert result["break_mins"] == 10
+    else:
+        assert result["focus_block_mins"] == 30
+        assert result["break_mins"] == 8
+    assert 1 <= len(result["blocks"]) <= 2
     assert result["recent_usage_study_mins"] == 45
     assert result["recent_usage_entertainment_mins"] == 60
     assert result["encouraging_tip"]
+    assert result["day_mode"] in {"weekday_after_school", "weekend_light", "rest_tonight"}
+    assert result["plan_label"]
+
+
+@pytest.mark.parametrize(
+    ("age_group", "focus_mins", "break_mins", "block_count", "start_time", "bedtime"),
+    [
+        (AgeGroup.KIDS_6_10, 20, 10, 2, "16:30", "20:00"),
+        (AgeGroup.PRETEEN_11_14, 30, 8, 2, "17:00", "21:30"),
+        (AgeGroup.TEEN_15_17, 45, 10, 3, "17:00", "22:30"),
+    ],
+)
+def test_weekday_study_plan_respects_age_tiers_and_school_hours(
+    age_group: AgeGroup,
+    focus_mins: int,
+    break_mins: int,
+    block_count: int,
+    start_time: str,
+    bedtime: str,
+) -> None:
+    plan = _study_plan_schedule(age_group, datetime(2026, 12, 21, 9, 0))
+
+    assert plan.day_mode == "weekday_after_school"
+    assert not plan.is_weekend
+    assert len(plan.blocks) == block_count
+    assert plan.focus_block_mins == focus_mins
+    assert plan.break_mins == break_mins
+    assert plan.blocks[0].start_time == start_time
+    assert all(block.start_time >= "15:30" for block in plan.blocks)
+    assert all(block.end_time <= bedtime for block in plan.blocks)
+    for previous, following in zip(plan.blocks, plan.blocks[1:]):
+        previous_end = datetime.strptime(previous.end_time, "%H:%M")
+        next_start = datetime.strptime(following.start_time, "%H:%M")
+        assert int((next_start - previous_end).total_seconds() // 60) == break_mins
+
+
+@pytest.mark.parametrize(
+    ("local_now", "expected_start"),
+    [
+        (datetime(2026, 12, 26, 9, 0), "10:30"),
+        (datetime(2026, 12, 27, 14, 0), "16:30"),
+    ],
+)
+def test_weekend_study_plan_is_light_and_not_all_day(
+    local_now: datetime,
+    expected_start: str,
+) -> None:
+    plan = _study_plan_schedule(AgeGroup.PRETEEN_11_14, local_now)
+
+    assert plan.day_mode == "weekend_light"
+    assert plan.is_weekend
+    assert plan.plan_label == "Today's light plan"
+    assert 1 <= len(plan.blocks) <= 2
+    assert plan.focus_block_mins == 25
+    assert plan.break_mins == 10
+    assert plan.blocks[0].start_time == expected_start
+    assert all(block.end_time <= "21:30" for block in plan.blocks)
+    assert "rest" in plan.encouraging_tip
+    assert "hobbies" in plan.encouraging_tip
+
+
+def test_late_night_study_plan_suggests_tomorrow_without_midnight_spillover() -> None:
+    plan = _study_plan_schedule(
+        AgeGroup.TEEN_15_17,
+        datetime(2026, 12, 21, 23, 0),
+    )
+
+    assert plan.day_mode == "rest_tonight"
+    assert plan.plan_label == "Tomorrow's plan"
+    assert not plan.is_weekend
+    assert "rest tonight" in plan.encouraging_tip
+    assert plan.blocks[0].start_time == "17:00"
+    for block in plan.blocks:
+        start = datetime.strptime(block.start_time, "%H:%M")
+        end = datetime.strptime(block.end_time, "%H:%M")
+        assert start < end
+        assert end.time() <= time(22, 30)
+
+
+def test_late_weekend_study_plan_marks_local_weekend_but_schedules_tomorrow() -> None:
+    plan = _study_plan_schedule(
+        AgeGroup.PRETEEN_11_14,
+        datetime(2026, 12, 27, 23, 0),
+    )
+
+    assert plan.day_mode == "rest_tonight"
+    assert plan.is_weekend
+    assert plan.plan_label == "Tomorrow's plan"
+    assert plan.focus_block_mins == 30
+
+
+def test_weekday_school_hours_plan_starts_after_school() -> None:
+    plan = _study_plan_schedule(
+        AgeGroup.PRETEEN_11_14,
+        datetime(2026, 12, 21, 15, 0),
+    )
+
+    assert plan.day_mode == "weekday_after_school"
+    assert plan.blocks[0].start_time == "17:00"
+    assert all(block.start_time >= "15:30" for block in plan.blocks)
 
 
 def test_recommendations_are_consent_gated_and_read_only(

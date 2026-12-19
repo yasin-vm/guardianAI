@@ -812,6 +812,9 @@ data class StudyPlanDto(
     val encouraging_tip: String,
     val ai_source: String = "rule_fallback",
     val coaching_note: String? = null,
+    val day_mode: String = "weekday_after_school",
+    val plan_label: String = "Today's plan",
+    val is_weekend: Boolean = false,
 )
 
 @Serializable
