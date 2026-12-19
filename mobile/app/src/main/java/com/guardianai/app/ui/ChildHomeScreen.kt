@@ -257,9 +257,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     state, sharingEnabled, batteryExempt,
                 )
                 isKidsTier -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
-                activeTab == 0 -> MyUsageScreen(
-                    state, isTeenTier, batteryExempt,
-                )
+                activeTab == 0 -> MyUsageScreen(state, viewModel, isTeenTier, batteryExempt)
                 activeTab == 1 -> PrivacyConsentScreen(state, viewModel, batteryExempt)
                 isTeenTier && activeTab == 2 -> AuditHistoryScreen(state, batteryExempt)
                 else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
@@ -284,6 +282,14 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             sosNote = ""
         },
     )
+    state.appDetailState?.let { detail ->
+        AppUsageDetailSheet(
+            detail = detail,
+            onDismiss = viewModel::dismissAppUsageDetail,
+            onShiftWeek = viewModel::shiftAppDetailWeek,
+            onRetry = viewModel::retryAppUsageDetail,
+        )
+    }
 }
 
 @Composable
@@ -508,14 +514,13 @@ private fun KidsOverviewScreen(
 @Composable
 private fun MyUsageScreen(
     state: GuardianUiState,
+    viewModel: GuardianViewModel,
     isTeenTier: Boolean,
     batteryExempt: Boolean,
 ) {
     val totalMinutes = state.localUsage.sumOf { it.durationMins }
-    val appUsage = state.localUsage
-        .map { it.appName to it.durationMins }
-        .sortedByDescending { it.second }
-    val peakMinutes = appUsage.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+    val appUsage = state.localUsage.sortedByDescending { it.durationMins }
+    val peakMinutes = appUsage.maxOfOrNull { it.durationMins }?.coerceAtLeast(1) ?: 1
     val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
 
     LazyColumn(
@@ -557,43 +562,15 @@ private fun MyUsageScreen(
             }
         }
         item {
-            GuardianCard(
-                tonal = false,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        "TODAY · ON THIS DEVICE",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                formatMinutes(totalMinutes),
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                "Total app time",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        StatusPill(
-                            label = if (sharingEnabled) "Sync enabled" else "Sharing paused - local only",
-                            active = sharingEnabled,
-                        )
-                    }
-                }
-            }
+            UsageHeroCard(
+                eyebrow = "TODAY · ON THIS DEVICE",
+                totalMinutes = totalMinutes,
+                statusLabel = if (sharingEnabled) "Sync enabled" else "Sharing paused - local only",
+                sharingEnabled = sharingEnabled,
+                unlockCount = state.localUnlockCount,
+                averageUnlocks14d = null,
+                checkinSignal = null,
+            )
         }
         item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
@@ -664,31 +641,22 @@ private fun MyUsageScreen(
                 }
             }
         } else {
-            items(appUsage, key = { it.first }) { (appName, minutes) ->
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(appName, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                formatMinutes(minutes),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { (minutes.toFloat() / peakMinutes).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.secondary,
-                            trackColor = MaterialTheme.colorScheme.secondaryContainer,
+            items(appUsage, key = { it.packageName }) { app ->
+                AppActivityRowCard(
+                    appName = app.appName,
+                    category = app.category,
+                    minutes = app.durationMins,
+                    launchCount = app.launchCount,
+                    peakMinutes = peakMinutes,
+                    onClick = {
+                        viewModel.openAppUsageDetail(
+                            packageName = app.packageName,
+                            appName = app.appName,
+                            category = app.category,
+                            isParentView = false,
                         )
-                    }
-                }
+                    },
+                )
             }
         }
     }
@@ -1251,10 +1219,4 @@ private fun PermissionsOnboardingScreen(
             }
         }
     }
-}
-
-private fun formatMinutes(minutes: Int): String {
-    val hours = minutes / 60
-    val remainder = minutes % 60
-    return if (hours > 0) "${hours}h ${remainder}m" else "${remainder}m"
 }

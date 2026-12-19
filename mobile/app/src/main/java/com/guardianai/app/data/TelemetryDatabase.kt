@@ -28,9 +28,17 @@ data class LocalUsageEvent(
     val packageName: String,
     val category: String,
     val durationMins: Int,
+    val launchCount: Int? = null,
     val recordedAt: Long,
     val dayKey: String,
     val synced: Boolean = false,
+)
+
+@Entity(tableName = "daily_device_stats")
+data class DailyDeviceStatEntity(
+    @PrimaryKey val dayKey: String,
+    val unlockCount: Int,
+    val updatedAt: Long,
 )
 
 @Entity(tableName = "usage_snapshots", primaryKeys = ["packageName", "dayKey"])
@@ -71,6 +79,15 @@ interface TelemetryDao {
 
     @Query("SELECT * FROM usage_events WHERE dayKey = :dayKey")
     suspend fun eventsForDay(dayKey: String): List<LocalUsageEvent>
+
+    @Upsert
+    suspend fun saveDailyDeviceStat(stat: DailyDeviceStatEntity)
+
+    @Query("SELECT * FROM daily_device_stats WHERE dayKey = :dayKey")
+    suspend fun dailyDeviceStatForDay(dayKey: String): DailyDeviceStatEntity?
+
+    @Query("SELECT * FROM daily_device_stats WHERE dayKey = :dayKey")
+    fun observeDailyDeviceStat(dayKey: String): Flow<DailyDeviceStatEntity?>
 
     @Query("DELETE FROM usage_events WHERE packageName = :packageName AND dayKey = :dayKey")
     suspend fun deleteDailyEvent(packageName: String, dayKey: String)
@@ -142,8 +159,9 @@ interface TelemetryDao {
         UsageSnapshot::class,
         CachedPolicyEntity::class,
         CachedFamilyRulesEntity::class,
+        DailyDeviceStatEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class TelemetryDatabase : RoomDatabase() {
@@ -229,6 +247,19 @@ abstract class TelemetryDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE usage_events ADD COLUMN launchCount INTEGER")
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS daily_device_stats (" +
+                        "dayKey TEXT NOT NULL, " +
+                        "unlockCount INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(dayKey))",
+                )
+            }
+        }
+
         fun create(context: Context, passphrase: ByteArray): TelemetryDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -240,6 +271,7 @@ abstract class TelemetryDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_2_3)
                 .addMigrations(MIGRATION_3_4)
                 .addMigrations(MIGRATION_4_5)
+                .addMigrations(MIGRATION_5_6)
                 .build()
     }
 }

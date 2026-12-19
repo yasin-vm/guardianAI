@@ -101,6 +101,7 @@ import kotlinx.coroutines.awaitCancellation
 @Composable
 fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingRuleEditorApp by remember { mutableStateOf<ParentInstalledAppDto?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(selectedTab, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -199,12 +200,46 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 }
             }
             when (selectedTab) {
-                0 -> ParentDashboard(state, viewModel) { selectedTab = 3 }
+                0 -> ParentDashboard(
+                    state = state,
+                    viewModel = viewModel,
+                    onViewSafetyAlerts = { selectedTab = 3 },
+                )
                 1 -> ParentFamilyScreen(state, viewModel)
-                2 -> ParentRulesScreen(state, viewModel)
+                2 -> ParentRulesScreen(
+                    state = state,
+                    viewModel = viewModel,
+                    initialEditorApp = pendingRuleEditorApp,
+                    onInitialEditorConsumed = { pendingRuleEditorApp = null },
+                )
                 else -> ParentAlertsScreen(state, viewModel)
             }
         }
+    }
+    state.appDetailState?.let { detail ->
+        AppUsageDetailSheet(
+            detail = detail,
+            onDismiss = viewModel::dismissAppUsageDetail,
+            onShiftWeek = viewModel::shiftAppDetailWeek,
+            onRetry = viewModel::retryAppUsageDetail,
+            onSetRuleClick = if (detail.isParentView) {
+                {
+                    val app = state.childApps.firstOrNull {
+                        it.package_name == detail.packageName
+                    } ?: ParentInstalledAppDto(
+                        package_name = detail.packageName,
+                        app_name = detail.appName,
+                        category = detail.category,
+                        is_blocked = false,
+                    )
+                    viewModel.dismissAppUsageDetail()
+                    pendingRuleEditorApp = app
+                    selectedTab = 2
+                }
+            } else {
+                null
+            },
+        )
     }
 }
 
@@ -381,7 +416,12 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
 }
 
 @Composable
-private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+private fun ParentRulesScreen(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    initialEditorApp: ParentInstalledAppDto?,
+    onInitialEditorConsumed: () -> Unit,
+) {
     val children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD }
     val selectedChild = state.selectedChild
     var searchText by rememberSaveable { mutableStateOf("") }
@@ -393,6 +433,21 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
     var manualAppName by rememberSaveable { mutableStateOf("") }
     var manualPackageName by rememberSaveable { mutableStateOf("") }
     var confirmClearAll by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(initialEditorApp) {
+        initialEditorApp?.let { requestedApp ->
+            val app = state.childApps.firstOrNull {
+                it.package_name == requestedApp.package_name
+            } ?: requestedApp
+            editorChoice = when {
+                app.is_blocked -> RuleEditorChoice.BLOCKED
+                app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
+                else -> RuleEditorChoice.ALLOWED
+            }
+            timeLimitText = app.time_limit_mins?.toString().orEmpty()
+            editorApp = app
+            onInitialEditorConsumed()
+        }
+    }
     val filteredApps = state.childApps.filter { app ->
         val matchesSearch = searchText.isBlank() ||
             app.app_name.contains(searchText, ignoreCase = true) ||
@@ -1090,7 +1145,7 @@ private fun ParentDashboard(
             )
         }
         item {
-            UsageDashboardCard(state)
+            UsageDashboardCard(state, viewModel)
         }
         item {
             ParentAiInsightsCard(state, onViewSafetyAlerts)
@@ -1752,53 +1807,76 @@ private fun ChildSelector(
 }
 
 @Composable
-private fun UsageDashboardCard(state: GuardianUiState) {
-    GuardianCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Usage", style = MaterialTheme.typography.titleMedium)
-                if (state.usagePausedByConsent) {
-                    StatusPill(label = "Paused", active = false)
-                } else {
-                    StatusPill(label = "Consent checked", active = true)
-                }
-            }
-            if (state.usagePausedByConsent) {
-                ConsentPausedBanner()
-            } else {
+private fun UsageDashboardCard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    var showAllApps by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf(false)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Usage", style = MaterialTheme.typography.titleMedium)
+        when {
+            state.usagePausedByConsent -> ConsentPausedBanner()
+            state.childUsage == null && state.parentUsageLoading ->
+                UsageLoadingCard("Loading app usage...")
+            state.childUsage == null -> Text(
+                "Select a child to view consented usage.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> {
                 val usage = state.childUsage
-                if (usage == null) {
+                UsageHeroCard(
+                    eyebrow = "TODAY · REPORTED USAGE",
+                    totalMinutes = usage.total_mins,
+                    statusLabel = "Consent checked",
+                    sharingEnabled = true,
+                    unlockCount = usage.unlock_count_today,
+                    averageUnlocks14d = usage.unlock_count_avg_14d,
+                    checkinSignal = usage.checkin_signal,
+                )
+                Text("App activity", style = MaterialTheme.typography.titleLarge)
+                if (usage.entries.isEmpty()) {
                     Text(
-                        "Select a child to view consented usage.",
+                        "No shared usage has been uploaded yet.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    Text(
-                        "${usage.total_mins} minutes reported",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    usage.entries.take(8).forEach { entry ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(entry.app_name)
-                            Text("${entry.duration_mins} min")
-                        }
+                    val peakMinutes = usage.entries.maxOfOrNull {
+                        it.duration_mins
+                    }?.coerceAtLeast(1) ?: 1
+                    val visibleEntries = if (showAllApps) {
+                        usage.entries
+                    } else {
+                        usage.entries.take(8)
                     }
-                    if (usage.entries.isEmpty()) {
-                        Text(
-                            "No shared usage has been uploaded yet.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    visibleEntries.forEach { entry ->
+                        AppActivityRowCard(
+                            appName = entry.app_name,
+                            category = entry.category,
+                            minutes = entry.duration_mins,
+                            launchCount = entry.launch_count,
+                            peakMinutes = peakMinutes,
+                            onClick = {
+                                viewModel.openAppUsageDetail(
+                                    packageName = entry.package_name,
+                                    appName = entry.app_name,
+                                    category = entry.category,
+                                    isParentView = true,
+                                )
+                            },
                         )
+                    }
+                    if (usage.entries.size > 8) {
+                        TextButton(
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            onClick = { showAllApps = !showAllApps },
+                        ) {
+                            Text(
+                                if (showAllApps) "Show less" else
+                                    "Show all (${usage.entries.size})",
+                            )
+                        }
                     }
                 }
             }

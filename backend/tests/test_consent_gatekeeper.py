@@ -44,6 +44,8 @@ ROUTE_ALLOWLIST = {
     ("GET", "/consent/history"): "Returns the authenticated child's consent history.",
     ("GET", "/consent/audit-log"): "Returns the authenticated child's access audit.",
     ("POST", "/usage/sync"): "Accepts consent-gated child usage and active-app uploads.",
+    ("GET", "/usage/my/apps/{package_name}/history"): "Returns the authenticated child's own app history.",
+    ("GET", "/usage/my/daily-stats"): "Returns the authenticated child's own weekly device statistics.",
     ("POST", "/location/update"): "Accepts consent-gated child location uploads.",
     ("POST", "/location/geofences/{child_user_id}"): "Creates child-scoped geofence rules for a same-family child.",
     ("GET", "/location/geofences/{child_user_id}"): "Returns same-family child-scoped geofence rules.",

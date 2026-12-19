@@ -54,6 +54,7 @@ object UsageSyncRepository {
 
             val dao = container.database.telemetryDao()
             val todayDayKey = LocalDate.now(ZoneId.systemDefault()).toString()
+            val unlockCount = dao.dailyDeviceStatForDay(todayDayKey)?.unlockCount
             val priorPending = dao.pendingEvents(BATCH_LIMIT)
                 .filter { it.dayKey != todayDayKey }
             val todayEvents = dao.eventsForDay(todayDayKey)
@@ -69,6 +70,7 @@ object UsageSyncRepository {
                     events = priorPending,
                     syncDate = null,
                     activeApp = activeApp,
+                    unlockCount = null,
                 )
                 dao.markSynced(priorPending.map { it.id })
                 priorPending.forEach {
@@ -82,6 +84,7 @@ object UsageSyncRepository {
                 events = todayEvents,
                 syncDate = if (todayEvents.size <= BATCH_LIMIT) todayDayKey else null,
                 activeApp = activeApp,
+                unlockCount = unlockCount,
             )
             if (todayEvents.isNotEmpty()) {
                 dao.markSynced(todayEvents.map { it.id })
@@ -103,9 +106,10 @@ object UsageSyncRepository {
         events: List<LocalUsageEvent>,
         syncDate: String?,
         activeApp: ActiveAppStatus?,
+        unlockCount: Int?,
     ) {
         val batches = if (events.isEmpty()) listOf(emptyList()) else events.chunked(BATCH_LIMIT)
-        batches.forEach { batch ->
+        batches.forEachIndexed { index, batch ->
             val response = api.syncUsage(
                 UsageSyncRequest(
                     device_id = deviceId,
@@ -117,6 +121,7 @@ object UsageSyncRepository {
                             duration_mins = it.durationMins,
                             recorded_at = UsageCollector.recordedAtIso(it.recordedAt),
                             usage_date = it.dayKey,
+                            launch_count = it.launchCount,
                         )
                     },
                     sync_date = syncDate,
@@ -125,6 +130,7 @@ object UsageSyncRepository {
                     active_since = activeApp?.let {
                         UsageCollector.recordedAtIso(it.activeSinceEpochMillis)
                     },
+                    unlock_count = if (index == batches.lastIndex) unlockCount else null,
                 ),
             )
             if (response.accepted_count != batch.size) {

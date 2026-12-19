@@ -177,6 +177,7 @@ data class UsageSyncEntryDto(
     val duration_mins: Int,
     val recorded_at: String,
     val usage_date: String,
+    val launch_count: Int? = null,
 )
 
 @Serializable
@@ -191,6 +192,7 @@ data class UsageSyncRequest(
     val active_app_name: String? = null,
     @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val active_since: String? = null,
+    val unlock_count: Int? = null,
 )
 
 @Serializable
@@ -208,6 +210,7 @@ data class UsageEntryDto(
     val category: String,
     val duration_mins: Int,
     val recorded_at: String,
+    val launch_count: Int? = null,
 )
 
 @Serializable
@@ -216,6 +219,58 @@ data class UsageSummaryDto(
     val total_mins: Int,
     val entries: List<UsageEntryDto>,
     val active_app: ActiveAppDto? = null,
+    val unlock_count_today: Int? = null,
+    val unlock_count_avg_14d: Double? = null,
+    val checkin_signal: String? = null,
+)
+
+@Serializable
+data class AppUsageDayDto(
+    val date: String,
+    val label: String,
+    val duration_mins: Int,
+    val launch_count: Int? = null,
+    val is_today: Boolean,
+)
+
+@Serializable
+data class AppUsageHistoryDto(
+    val package_name: String,
+    val app_name: String,
+    val category: String,
+    val week_start: String,
+    val week_end: String,
+    val week_offset: Int,
+    val total_mins: Int,
+    val avg_daily_mins_14d: Double,
+    val today_mins: Int,
+    val today_launch_count: Int? = null,
+    val avg_session_mins: Double? = null,
+    val peak_day_date: String? = null,
+    val peak_day_mins: Int,
+    val days: List<AppUsageDayDto>,
+    val has_older_data: Boolean,
+    val has_newer_data: Boolean,
+)
+
+@Serializable
+data class DailyStatsDayDto(
+    val date: String,
+    val label: String,
+    val total_mins: Int,
+    val unlock_count: Int? = null,
+    val is_today: Boolean,
+)
+
+@Serializable
+data class DailyStatsWeekDto(
+    val week_start: String,
+    val week_end: String,
+    val week_offset: Int,
+    val avg_unlocks_14d: Double? = null,
+    val days: List<DailyStatsDayDto>,
+    val has_older_data: Boolean,
+    val has_newer_data: Boolean,
 )
 
 @Serializable

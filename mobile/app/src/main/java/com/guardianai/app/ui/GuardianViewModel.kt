@@ -23,6 +23,7 @@ import androidx.work.WorkManager
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.AlertDto
 import com.guardianai.app.data.AiRecommendationDto
+import com.guardianai.app.data.AppUsageHistoryDto
 import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.AuditEntryDto
 import com.guardianai.app.data.CachedPolicyEntity
@@ -124,6 +125,17 @@ private fun aiUnavailableMessage(error: HttpException): String =
 
 enum class FeedbackTone { INFO, SUCCESS, ERROR }
 
+data class AppUsageDetailState(
+    val packageName: String,
+    val appName: String,
+    val category: String,
+    val isParentView: Boolean,
+    val weekOffset: Int = 0,
+    val loading: Boolean = true,
+    val error: String? = null,
+    val history: AppUsageHistoryDto? = null,
+)
+
 data class GuardianUiState(
     val session: UserSession? = null,
     val busy: Boolean = false,
@@ -132,10 +144,13 @@ data class GuardianUiState(
     val consents: List<ConsentPermissionDto> = emptyList(),
     val auditEntries: List<AuditEntryDto> = emptyList(),
     val localUsage: List<LocalUsageEvent> = emptyList(),
+    val localUnlockCount: Int? = null,
     val family: FamilyDetailsDto? = null,
     val pairingCode: PairingCodeDto? = null,
     val selectedChild: FamilyMemberDto? = null,
     val childUsage: UsageSummaryDto? = null,
+    val parentUsageLoading: Boolean = false,
+    val appDetailState: AppUsageDetailState? = null,
     val childLocation: LiveLocationDto? = null,
     val policies: List<AppPolicyDto> = emptyList(),
     val ageGroup: String = "PRETEEN_11_14",
@@ -183,6 +198,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     )
     val state: StateFlow<GuardianUiState> = _state.asStateFlow()
     private var usageObservation: Job? = null
+    private var appUsageHistoryJob: Job? = null
     private var policyObservation: Job? = null
     private var familyRulesObservation: Job? = null
     private var parentDashboardRefreshJob: Job? = null
@@ -285,6 +301,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             ?.let { current -> children.firstOrNull { it.id == current.id } }
             ?: children.firstOrNull()
         val selectedChildChanged = selected?.id != _state.value.selectedChild?.id
+        if (selectedChildChanged) {
+            appUsageHistoryJob?.cancel()
+            appUsageHistoryJob = null
+        }
         _state.update {
             it.copy(
                 family = family,
@@ -292,6 +312,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 selectedChildAgeGroup = selected?.age_group ?: "PRETEEN_11_14",
                 selectedChildInstantLocked = selected?.instant_locked ?: false,
                 childUsage = if (selectedChildChanged) null else it.childUsage,
+                parentUsageLoading = if (selectedChildChanged) selected != null else it.parentUsageLoading,
+                appDetailState = if (selectedChildChanged) null else it.appDetailState,
                 childLocation = if (selectedChildChanged) null else it.childLocation,
                 policies = if (selectedChildChanged) emptyList() else it.policies,
                 childApps = if (selectedChildChanged) emptyList() else it.childApps,
@@ -356,12 +378,16 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectChild(child: FamilyMemberDto) = runAction {
+        appUsageHistoryJob?.cancel()
+        appUsageHistoryJob = null
         _state.update {
             it.copy(
                 selectedChild = child,
                 selectedChildAgeGroup = child.age_group,
                 selectedChildInstantLocked = child.instant_locked,
                 childUsage = null,
+                parentUsageLoading = true,
+                appDetailState = null,
                 childLocation = null,
                 policies = emptyList(),
                 childApps = emptyList(),
@@ -385,6 +411,151 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             )
         }
         loadParentChildData(child)
+    }
+
+    fun openAppUsageDetail(
+        packageName: String,
+        appName: String,
+        category: String,
+        isParentView: Boolean,
+    ) {
+        appUsageHistoryJob?.cancel()
+        val current = _state.value
+        val role = current.session?.role
+        val selectedChildId = if (isParentView) current.selectedChild?.id else null
+        val detail = AppUsageDetailState(
+            packageName = packageName,
+            appName = appName,
+            category = category,
+            isParentView = isParentView,
+        )
+        _state.update { it.copy(appDetailState = detail) }
+
+        when {
+            isParentView && role != UserRole.PARENT -> {
+                updateAppUsageDetail(detail, loading = false, error = "Parent access is unavailable.")
+            }
+            !isParentView && role != UserRole.CHILD -> {
+                updateAppUsageDetail(detail, loading = false, error = "Child access is unavailable.")
+            }
+            isParentView && current.usagePausedByConsent -> {
+                updateAppUsageDetail(
+                    detail,
+                    loading = false,
+                    error = "Hidden by child's privacy setting.",
+                )
+            }
+            isParentView && selectedChildId == null -> {
+                updateAppUsageDetail(detail, loading = false, error = "Select a child first.")
+            }
+            else -> loadAppUsageHistory(detail, selectedChildId)
+        }
+    }
+
+    fun shiftAppDetailWeek(delta: Int) {
+        val detail = _state.value.appDetailState ?: return
+        val nextOffset = clampUsageWeekOffset(detail.weekOffset, delta)
+        if (nextOffset == detail.weekOffset) return
+        appUsageHistoryJob?.cancel()
+        val nextDetail = detail.copy(
+            weekOffset = nextOffset,
+            loading = true,
+            error = null,
+            history = null,
+        )
+        _state.update { it.copy(appDetailState = nextDetail) }
+        val childId = if (detail.isParentView) _state.value.selectedChild?.id else null
+        loadAppUsageHistory(nextDetail, childId)
+    }
+
+    fun retryAppUsageDetail() {
+        val detail = _state.value.appDetailState ?: return
+        appUsageHistoryJob?.cancel()
+        val retryDetail = detail.copy(loading = true, error = null, history = null)
+        _state.update { it.copy(appDetailState = retryDetail) }
+        val childId = if (detail.isParentView) _state.value.selectedChild?.id else null
+        loadAppUsageHistory(retryDetail, childId)
+    }
+
+    fun dismissAppUsageDetail() {
+        appUsageHistoryJob?.cancel()
+        appUsageHistoryJob = null
+        _state.update { it.copy(appDetailState = null) }
+    }
+
+    private fun loadAppUsageHistory(detail: AppUsageDetailState, childUserId: Int?) {
+        if (detail.isParentView && childUserId == null) {
+            updateAppUsageDetail(detail, loading = false, error = "Select a child first.")
+            return
+        }
+        appUsageHistoryJob = viewModelScope.launch {
+            try {
+                val history = if (detail.isParentView) {
+                    container.api.getChildAppUsageHistory(
+                        childUserId = requireNotNull(childUserId),
+                        packageName = detail.packageName,
+                        weekOffset = detail.weekOffset,
+                        tzOffsetMins = currentUtcOffsetMinutes(),
+                    )
+                } else {
+                    container.api.getMyAppUsageHistory(
+                        packageName = detail.packageName,
+                        weekOffset = detail.weekOffset,
+                        tzOffsetMins = currentUtcOffsetMinutes(),
+                    )
+                }
+                updateAppUsageDetail(detail, loading = false, history = history)
+            } catch (error: HttpException) {
+                val message = if (error.code() == 403 && detail.isParentView) {
+                    _state.update { it.copy(usagePausedByConsent = true) }
+                    "Hidden by child's privacy setting."
+                } else {
+                    "Could not load app history (HTTP ${error.code()})."
+                }
+                updateAppUsageDetail(detail, loading = false, error = message)
+            } catch (error: IOException) {
+                updateAppUsageDetail(
+                    detail,
+                    loading = false,
+                    error = "Could not reach GuardianAI. Check the connection and retry.",
+                )
+            } catch (error: SerializationException) {
+                updateAppUsageDetail(
+                    detail,
+                    loading = false,
+                    error = "GuardianAI returned an unexpected history response.",
+                )
+            } catch (error: CancellationException) {
+                throw error
+            }
+        }
+    }
+
+    private fun updateAppUsageDetail(
+        request: AppUsageDetailState,
+        loading: Boolean,
+        error: String? = null,
+        history: AppUsageHistoryDto? = null,
+    ) {
+        _state.update { current ->
+            val active = current.appDetailState
+            if (
+                active == null ||
+                active.packageName != request.packageName ||
+                active.isParentView != request.isParentView ||
+                active.weekOffset != request.weekOffset
+            ) {
+                current
+            } else {
+                current.copy(
+                    appDetailState = active.copy(
+                        loading = loading,
+                        error = error,
+                        history = history,
+                    ),
+                )
+            }
+        }
     }
 
     fun setChildAgeGroup(childUserId: Int, ageGroup: String) = runAction {
@@ -1258,10 +1429,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                             _state.update { it.copy(localUsage = events) }
                         }
                     }
+                    val deviceStatsObserver = launch {
+                        dao.observeDailyDeviceStat(dayKey).collect { stat ->
+                            _state.update { it.copy(localUnlockCount = stat?.unlockCount) }
+                        }
+                    }
                     val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(zone)
                     delay(Duration.between(now, nextMidnight).toMillis().coerceAtLeast(1L))
                     todayObserver.cancelAndJoin()
-                    _state.update { it.copy(localUsage = emptyList()) }
+                    deviceStatsObserver.cancelAndJoin()
+                    _state.update {
+                        it.copy(localUsage = emptyList(), localUnlockCount = null)
+                    }
                 }
             }
         }
@@ -1499,6 +1678,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         var aiDataError: Throwable? = null
 
         if (fetchUsage) {
+            val showUsageLoading = currentState.childUsage == null &&
+                !currentState.usagePausedByConsent &&
+                !preserveMessage
+            if (showUsageLoading) {
+                _state.update { state ->
+                    if (state.selectedChild?.id == child.id) {
+                        state.copy(parentUsageLoading = true)
+                    } else {
+                        state
+                    }
+                }
+            }
             try {
                 usage = container.api.getUsage(
                     child.id,
@@ -1510,6 +1701,16 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 usageError = error
             } catch (error: SerializationException) {
                 usageError = error
+            } finally {
+                if (showUsageLoading) {
+                    _state.update { state ->
+                        if (state.selectedChild?.id == child.id) {
+                            state.copy(parentUsageLoading = false)
+                        } else {
+                            state
+                        }
+                    }
+                }
             }
         }
 
@@ -1604,6 +1805,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update {
             it.copy(
                 childUsage = usage,
+                parentUsageLoading = if (it.selectedChild?.id == child.id) {
+                    false
+                } else {
+                    it.parentUsageLoading
+                },
                 childLocation = location,
                 policies = policies,
                 childApps = childApps,
@@ -1621,6 +1827,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 message = if (preserveMessage) it.message else null,
             )
         }
+
         usageError?.let { throw it }
         locationError?.let { throw it }
         aiDataError?.let { throw it }
@@ -1693,6 +1900,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 }
+
+internal fun clampUsageWeekOffset(currentOffset: Int, delta: Int): Int =
+    (currentOffset + delta).coerceIn(0, 12)
 
 fun ConsentType.apiValue(): String = when (this) {
     ConsentType.USAGE_SUMMARY -> "usage_summary"

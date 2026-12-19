@@ -61,6 +61,13 @@ internal data class DailyUsageBucket(
     val totalTimeInForeground: Long,
 )
 
+private data class TodayUsageMetrics(
+    val foregroundMillisByPackage: Map<String, Long>,
+    val launchCountsByPackage: Map<String, Int>,
+    val launchCountsAvailable: Boolean,
+    val unlockCount: Int?,
+)
+
 data class ActiveAppStatus(
     val packageName: String,
     val appName: String,
@@ -162,6 +169,7 @@ object UsageCollector {
             UsageEvents.Event.SCREEN_NON_INTERACTIVE ->
                 ForegroundUsageEventType.SCREEN_NON_INTERACTIVE
             UsageEvents.Event.KEYGUARD_SHOWN -> ForegroundUsageEventType.KEYGUARD_SHOWN
+            UsageEvents.Event.KEYGUARD_HIDDEN -> ForegroundUsageEventType.KEYGUARD_HIDDEN
             UsageEvents.Event.DEVICE_SHUTDOWN -> ForegroundUsageEventType.DEVICE_SHUTDOWN
             else -> {
                 @Suppress("DEPRECATION")
@@ -271,72 +279,122 @@ object UsageCollector {
         }.filterValues { it > 0L }
     }
 
+    internal fun calculateTodayLaunchCounts(
+        events: List<ForegroundUsageEvent>,
+        startOfDayMs: Long,
+        nowMs: Long,
+        excludedPackages: Set<String>,
+    ): Map<String, Int> {
+        val counts = mutableMapOf<String, Int>()
+        var previousForegroundPackage: String? = null
+        events.asSequence()
+            .filter { it.timestampMs in startOfDayMs..nowMs }
+            .sortedBy { it.timestampMs }
+            .filter { it.type == ForegroundUsageEventType.RESUMED }
+            .forEach { usageEvent ->
+                val packageName = usageEvent.packageName ?: return@forEach
+                if (packageName != previousForegroundPackage &&
+                    packageName !in excludedPackages
+                ) {
+                    counts[packageName] = (counts[packageName] ?: 0) + 1
+                }
+                previousForegroundPackage = packageName
+            }
+        return counts
+    }
+
+    internal fun calculateTodayUnlockCount(
+        events: List<ForegroundUsageEvent>,
+        startOfDayMs: Long,
+        nowMs: Long,
+    ): Int = events.count {
+        it.type == ForegroundUsageEventType.KEYGUARD_HIDDEN &&
+            it.timestampMs in startOfDayMs..nowMs
+    }
+
     suspend fun collectToday(context: Context, database: TelemetryDatabase): Int {
         return withContext(Dispatchers.IO) {
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
-        val startOfDay = today.atStartOfDay(zone).toInstant().toEpochMilli()
-        val now = System.currentTimeMillis()
-        val todayUsageMillis = todayForegroundMillisByPackage(context, startOfDay, now)
-        val dayKey = today.toString()
-        val dao = database.telemetryDao()
-        val existingEvents = dao.eventsForDay(dayKey).associateBy { it.packageName }
-        val existingSnapshots = dao.snapshotsForDay(dayKey).associateBy { it.packageName }
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            val startOfDay = today.atStartOfDay(zone).toInstant().toEpochMilli()
+            val now = System.currentTimeMillis()
+            val metrics = todayUsageMetrics(context, startOfDay, now)
+            val dayKey = today.toString()
+            val dao = database.telemetryDao()
+            val existingEvents = dao.eventsForDay(dayKey).associateBy { it.packageName }
+            val existingSnapshots = dao.snapshotsForDay(dayKey).associateBy { it.packageName }
 
-        database.withTransaction {
-            val packageNames = todayUsageMillis.keys +
-                existingEvents.keys +
-                existingSnapshots.keys
-            for (packageName in packageNames) {
-                val cumulativeTime = todayUsageMillis[packageName] ?: 0L
-                val totalMinutes = roundedUsageMinutes(cumulativeTime)
-                val previousSnapshot = existingSnapshots[packageName]
-                if (totalMinutes == 0) {
-                    dao.deleteDailyEvent(packageName, dayKey)
-                    dao.deleteSnapshot(packageName, dayKey)
-                    continue
+            database.withTransaction {
+                if (metrics.unlockCount != null) {
+                    dao.saveDailyDeviceStat(
+                        DailyDeviceStatEntity(
+                            dayKey = dayKey,
+                            unlockCount = metrics.unlockCount,
+                            updatedAt = now,
+                        ),
+                    )
                 }
+                val packageNames = metrics.foregroundMillisByPackage.keys +
+                    metrics.launchCountsByPackage.keys +
+                    existingEvents.keys +
+                    existingSnapshots.keys
+                for (packageName in packageNames) {
+                    val cumulativeTime = metrics.foregroundMillisByPackage[packageName] ?: 0L
+                    val totalMinutes = roundedUsageMinutes(cumulativeTime)
+                    val launchCount = if (metrics.launchCountsAvailable) {
+                        metrics.launchCountsByPackage[packageName] ?: 0
+                    } else {
+                        existingEvents[packageName]?.launchCount
+                    }
+                    val previousSnapshot = existingSnapshots[packageName]
+                    if (totalMinutes == 0 && (launchCount ?: 0) == 0) {
+                        dao.deleteDailyEvent(packageName, dayKey)
+                        dao.deleteSnapshot(packageName, dayKey)
+                        continue
+                    }
 
-                val snapshot = snapshotForCollection(
-                    packageName = packageName,
-                    dayKey = dayKey,
-                    cumulativeTimeMs = cumulativeTime,
-                    previous = previousSnapshot,
-                )
-                if (snapshot != previousSnapshot) {
-                    dao.saveSnapshot(snapshot)
-                }
-
-                val appInfo = try {
-                    context.packageManager.getApplicationInfo(packageName, 0)
-                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-                    null
-                }
-                val appName = appInfo?.let(context.packageManager::getApplicationLabel)
-                    ?.toString()
-                    ?: packageName
-                val category = appInfo?.category?.toUsageCategory() ?: "other"
-                if (existingEvents[packageName]?.let {
-                        it.durationMins == totalMinutes &&
-                            it.appName == appName &&
-                            it.category == category
-                    } == true
-                ) {
-                    continue
-                }
-                dao.upsertDailyEvent(
-                    LocalUsageEvent(
-                        appName = appName,
+                    val snapshot = snapshotForCollection(
                         packageName = packageName,
-                        category = category,
-                        durationMins = totalMinutes,
-                        recordedAt = now,
                         dayKey = dayKey,
-                    ),
-                )
+                        cumulativeTimeMs = cumulativeTime,
+                        previous = previousSnapshot,
+                    )
+                    if (snapshot != previousSnapshot) {
+                        dao.saveSnapshot(snapshot)
+                    }
+
+                    val appInfo = try {
+                        context.packageManager.getApplicationInfo(packageName, 0)
+                    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                        null
+                    }
+                    val appName = appInfo?.let(context.packageManager::getApplicationLabel)
+                        ?.toString()
+                        ?: packageName
+                    val category = appInfo?.category?.toUsageCategory() ?: "other"
+                    if (existingEvents[packageName]?.let {
+                            it.durationMins == totalMinutes &&
+                                it.launchCount == launchCount &&
+                                it.appName == appName &&
+                                it.category == category
+                        } == true
+                    ) {
+                        continue
+                    }
+                    dao.upsertDailyEvent(
+                        LocalUsageEvent(
+                            appName = appName,
+                            packageName = packageName,
+                            category = category,
+                            durationMins = totalMinutes,
+                            launchCount = launchCount,
+                            recordedAt = now,
+                            dayKey = dayKey,
+                        ),
+                    )
+                }
             }
-        }
-        totalUsageMinutes(dao.eventsForDay(dayKey))
+            totalUsageMinutes(dao.eventsForDay(dayKey))
         }
     }
 
@@ -348,7 +406,22 @@ object UsageCollector {
             .toEpochMilli(),
         nowMs: Long = System.currentTimeMillis(),
     ): Map<String, Long> {
-        if (!UsageAccess.isGranted(context)) return emptyMap()
+        return todayUsageMetrics(context, startOfDayMs, nowMs).foregroundMillisByPackage
+    }
+
+    private fun todayUsageMetrics(
+        context: Context,
+        startOfDayMs: Long,
+        nowMs: Long,
+    ): TodayUsageMetrics {
+        if (!UsageAccess.isGranted(context)) {
+            return TodayUsageMetrics(
+                foregroundMillisByPackage = emptyMap(),
+                launchCountsByPackage = emptyMap(),
+                launchCountsAvailable = false,
+                unlockCount = null,
+            )
+        }
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE)
             as UsageStatsManager
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -406,6 +479,17 @@ object UsageCollector {
             excludedPackages = ignoredPackages,
             isInteractiveNow = powerManager.isInteractive,
         )
+        val launchCounts = calculateTodayLaunchCounts(
+            events = foregroundEvents,
+            startOfDayMs = startOfDayMs,
+            nowMs = nowMs,
+            excludedPackages = ignoredPackages,
+        )
+        val unlockCount = calculateTodayUnlockCount(
+            events = foregroundEvents,
+            startOfDayMs = startOfDayMs,
+            nowMs = nowMs,
+        )
         val dailyBuckets = manager.queryUsageStats(
             UsageStatsManager.INTERVAL_DAILY,
             startOfDayMs,
@@ -417,12 +501,17 @@ object UsageCollector {
                 totalTimeInForeground = stat.totalTimeInForeground,
             )
         }
-        return combineTodayForegroundMillis(
-            eventTotals = eventTotals,
-            dailyBuckets = dailyBuckets,
-            startOfDayMs = startOfDayMs,
-            nowMs = nowMs,
-            excludedPackages = ignoredPackages,
+        return TodayUsageMetrics(
+            foregroundMillisByPackage = combineTodayForegroundMillis(
+                eventTotals = eventTotals,
+                dailyBuckets = dailyBuckets,
+                startOfDayMs = startOfDayMs,
+                nowMs = nowMs,
+                excludedPackages = ignoredPackages,
+            ),
+            launchCountsByPackage = launchCounts,
+            launchCountsAvailable = true,
+            unlockCount = unlockCount,
         )
     }
 

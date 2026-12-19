@@ -214,6 +214,10 @@ class UsageLog(SQLModel, table=True):
     __tablename__ = "usage_logs"
     __table_args__ = (
         sa.CheckConstraint("duration_mins >= 0", name="ck_usage_duration"),
+        sa.CheckConstraint(
+            "launch_count IS NULL OR launch_count >= 0",
+            name="ck_usage_launch_count",
+        ),
         sa.UniqueConstraint(
             "device_id",
             "usage_date",
@@ -228,11 +232,33 @@ class UsageLog(SQLModel, table=True):
     package_name: str = Field(max_length=255, index=True)
     category: str = Field(default="other", max_length=50)
     duration_mins: int = Field(default=0)
+    launch_count: int | None = Field(default=None)
     recorded_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
     usage_date: date = Field(
         default_factory=lambda: datetime.now(timezone.utc).date(),
         index=True,
     )
+
+
+class DeviceDailyStat(SQLModel, table=True):
+    __tablename__ = "device_daily_stats"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "device_id",
+            "stat_date",
+            name="uq_device_daily_stats_device_date",
+        ),
+        sa.CheckConstraint(
+            "unlock_count IS NULL OR unlock_count >= 0",
+            name="ck_device_daily_stats_unlock_count",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    device_id: int = Field(foreign_key="devices.id", index=True)
+    stat_date: date = Field(index=True)
+    unlock_count: int | None = Field(default=None)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 
 
 class HabitInsight(SQLModel, table=True):

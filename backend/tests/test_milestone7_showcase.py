@@ -9,6 +9,7 @@ from app.db.models import (
     AIInsight,
     AppRestrictionPolicy,
     Device,
+    DeviceDailyStat,
     ScheduleRule,
     SystemLogAndConfig,
     UsageLog,
@@ -454,3 +455,26 @@ def test_demo_seeder_is_repeatable_without_duplicate_day_app_rows(
         row.category for row in seeded
     }
     assert any(row.recorded_at.hour >= 22 for row in seeded)
+    assert all(row.launch_count is not None for row in seeded)
+    original_launch_count = seeded[0].launch_count
+
+    seeded_stats = session.exec(
+        select(DeviceDailyStat).where(
+            DeviceDailyStat.device_id == device.id,
+            DeviceDailyStat.stat_date >= end_date - timedelta(days=29),
+            DeviceDailyStat.stat_date <= end_date,
+        )
+    ).all()
+    assert len(seeded_stats) == 30
+    assert all(stat.unlock_count is not None for stat in seeded_stats)
+
+    seeded[0].launch_count = None
+    seeded_stats[0].unlock_count = None
+    session.add_all([seeded[0], seeded_stats[0]])
+    session.commit()
+    third_insert_count = seed_demo_usage(session, child.email, today=end_date)
+    session.refresh(seeded[0])
+    session.refresh(seeded_stats[0])
+    assert third_insert_count == 0
+    assert seeded[0].launch_count == original_launch_count
+    assert seeded_stats[0].unlock_count is not None

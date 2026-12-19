@@ -41,6 +41,8 @@ import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.TokenStore
 import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.UsageSummaryDto
+import com.guardianai.app.data.AppUsageHistoryDto
+import com.guardianai.app.data.DailyStatsWeekDto
 import com.guardianai.app.data.UsageSyncRequest
 import com.guardianai.app.data.UsageSyncResponse
 import com.guardianai.app.data.ChildHabitInsightDto
@@ -105,6 +107,34 @@ interface ApiService {
         @Path("childUserId") childUserId: Int,
         @Query("tz_offset_mins") tzOffsetMins: Int,
     ): UsageSummaryDto
+
+    @GET("usage/my/apps/{packageName}/history")
+    suspend fun getMyAppUsageHistory(
+        @Path("packageName") packageName: String,
+        @Query("week_offset") weekOffset: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): AppUsageHistoryDto
+
+    @GET("usage/my/daily-stats")
+    suspend fun getMyDailyStats(
+        @Query("week_offset") weekOffset: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): DailyStatsWeekDto
+
+    @GET("usage/{childUserId}/apps/{packageName}/history")
+    suspend fun getChildAppUsageHistory(
+        @Path("childUserId") childUserId: Int,
+        @Path("packageName") packageName: String,
+        @Query("week_offset") weekOffset: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): AppUsageHistoryDto
+
+    @GET("usage/{childUserId}/daily-stats")
+    suspend fun getChildDailyStats(
+        @Path("childUserId") childUserId: Int,
+        @Query("week_offset") weekOffset: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): DailyStatsWeekDto
 
     @GET("ai/habits/my")
     suspend fun getMyHabitInsight(

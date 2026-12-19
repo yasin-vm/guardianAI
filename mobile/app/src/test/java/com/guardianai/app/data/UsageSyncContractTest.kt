@@ -57,4 +57,29 @@ class UsageSyncContractTest {
 
         assertTrue(payload.contains("\"sync_date\":\"2026-12-16\""))
     }
+
+    @Test
+    fun opensAndUnlockCountsSerializeWithBackendFieldNames() {
+        val payload = json.encodeToString(
+            UsageSyncRequest.serializer(),
+            UsageSyncRequest(
+                device_id = 4,
+                entries = listOf(
+                    UsageSyncEntryDto(
+                        app_name = "Study",
+                        package_name = "com.example.study",
+                        category = "productivity",
+                        duration_mins = 30,
+                        recorded_at = "2026-12-16T05:30:12Z",
+                        usage_date = "2026-12-16",
+                        launch_count = 3,
+                    ),
+                ),
+                unlock_count = 42,
+            ),
+        )
+
+        assertTrue(payload.contains("\"launch_count\":3"))
+        assertTrue(payload.contains("\"unlock_count\":42"))
+    }
 }
