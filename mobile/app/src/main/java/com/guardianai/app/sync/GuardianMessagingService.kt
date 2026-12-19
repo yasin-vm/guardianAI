@@ -3,6 +3,7 @@ package com.guardianai.app.sync
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
@@ -16,7 +17,7 @@ import com.guardianai.app.ui.MainActivity
 class GuardianMessagingService : FirebaseMessagingService() {
     override fun onCreate() {
         super.onCreate()
-        createEmergencyChannel()
+        ensureEmergencyChannel(this)
     }
 
     override fun onNewToken(token: String) {
@@ -70,7 +71,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
 
     private fun showNotification(title: String, body: String, urgent: Boolean = false) {
         createFamilyChannel()
-        if (urgent) createEmergencyChannel()
+        if (urgent) ensureEmergencyChannel(this)
         val channelId = if (urgent) EMERGENCY_CHANNEL_ID else FAMILY_CHANNEL_ID
         val notificationId = if (urgent) System.currentTimeMillis().toInt() else FAMILY_NOTIFICATION_ID
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -109,30 +110,77 @@ class GuardianMessagingService : FirebaseMessagingService() {
         }
     }
 
-    private fun createEmergencyChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                EMERGENCY_CHANNEL_ID,
-                "Emergency alerts",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 200, 400)
-                setSound(
-                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                )
-            }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-    }
+    companion object {
+        private const val FAMILY_CHANNEL_ID = "guardian_family_updates"
+        private const val EMERGENCY_CHANNEL_ID = "guardian_emergency_alerts"
+        private const val FAMILY_NOTIFICATION_ID = 5102
+        private const val SOS_NOTIFICATION_ID_BASE = 0x53000000
 
-    private companion object {
-        const val FAMILY_CHANNEL_ID = "guardian_family_updates"
-        const val EMERGENCY_CHANNEL_ID = "guardian_emergency_alerts"
-        const val FAMILY_NOTIFICATION_ID = 5102
+        fun showLocalSosNotification(context: Context, sosId: Int): Boolean {
+            val appContext = context.applicationContext
+            ensureEmergencyChannel(appContext)
+            val notificationManager = NotificationManagerCompat.from(appContext)
+            if (!notificationManager.areNotificationsEnabled()) return false
+            val notificationId = SOS_NOTIFICATION_ID_BASE + sosId
+            val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                appContext,
+                notificationId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(appContext, EMERGENCY_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("Emergency SOS")
+                .setContentText("An active emergency SOS needs your attention.")
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(false)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .build()
+            return try {
+                notificationManager.notify(notificationId, notification)
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+
+        fun cancelLocalSosNotification(context: Context, sosId: Int) {
+            val notificationId = SOS_NOTIFICATION_ID_BASE + sosId
+            try {
+                NotificationManagerCompat.from(context.applicationContext)
+                    .cancel(notificationId)
+            } catch (_: SecurityException) {
+                // Notification permission is optional; resolving the SOS must still succeed.
+            }
+        }
+
+        private fun ensureEmergencyChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    EMERGENCY_CHANNEL_ID,
+                    "Emergency alerts",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 400, 200, 400)
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                }
+                context.getSystemService(NotificationManager::class.java)
+                    .createNotificationChannel(channel)
+            }
+        }
     }
 }

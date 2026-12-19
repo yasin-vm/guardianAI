@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.People
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.FamilyMemberDto
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceLocation
+import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.UserRole
@@ -103,9 +108,12 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         "Rules" to Icons.Default.Tune,
         "Alerts" to Icons.Default.Notifications,
     )
+    val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                expandedHeight = 88.dp,
                 title = {
                     Column {
                         Text(state.family?.family_name ?: "Family wellbeing")
@@ -120,11 +128,8 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     IconButton(onClick = viewModel::refreshParentDashboard, enabled = !state.busy) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
-                    OutlinedButton(
-                        onClick = viewModel::signOut,
-                        modifier = Modifier.padding(end = 12.dp),
-                    ) {
-                        Text("Sign out")
+                    IconButton(onClick = viewModel::signOut) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -148,8 +153,16 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(contentPadding),
+                .padding(contentPadding)
+                .consumeWindowInsets(contentPadding),
         ) {
+            if (activeSosEvents.isNotEmpty()) {
+                PinnedEmergencySosBanner(
+                    events = activeSosEvents,
+                    busy = state.busy,
+                    onResolve = viewModel::resolveSos,
+                )
+            }
             state.message?.let { message ->
                 if (message != "Access Paused by Child Consent") {
                     val tone = state.messageTone
@@ -180,6 +193,58 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 1 -> ParentFamilyScreen(state, viewModel)
                 2 -> ParentRulesScreen(state, viewModel)
                 else -> ParentAlertsScreen(state, viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinnedEmergencySosBanner(
+    events: List<SosEventDto>,
+    busy: Boolean,
+    onResolve: (Int) -> Unit,
+) {
+    val latestEvent = events.maxByOrNull { it.created_at } ?: return
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.error,
+        contentColor = MaterialTheme.colorScheme.onError,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    if (events.size == 1) "Emergency SOS" else "${events.size} active Emergency SOS alerts",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "Latest · ${formatLocalTimestamp(latestEvent.created_at)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            TextButton(
+                onClick = { onResolve(latestEvent.id) },
+                enabled = !busy,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text(
+                    if (events.size == 1) "Resolve" else "Resolve latest",
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
@@ -292,8 +357,8 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
             Row(
@@ -719,8 +784,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
     val reviewedNotifications = state.flaggedNotifications.filter { it.parent_ack }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
             Row(
@@ -951,7 +1016,7 @@ private fun ParentDashboard(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
@@ -1490,7 +1555,7 @@ private fun ConsentPausedBanner() {
 private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {

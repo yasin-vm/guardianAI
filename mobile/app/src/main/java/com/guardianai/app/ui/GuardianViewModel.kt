@@ -41,6 +41,7 @@ import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.SosTriggerState
 import com.guardianai.app.data.canSubmit
 import com.guardianai.app.data.isValidGeofence
+import com.guardianai.app.data.unnotifiedActiveSosIds
 import com.guardianai.app.data.consentGatedAccessForHttpCode
 import com.guardianai.app.data.ConsentGatedAccess
 import com.guardianai.app.data.FamilyDetailsDto
@@ -70,6 +71,7 @@ import com.guardianai.app.sync.DeviceWatchdog
 import com.guardianai.app.sync.FcmRegistration
 import com.guardianai.app.sync.TelemetryWork
 import com.guardianai.app.sync.GuardianNotificationListenerService
+import com.guardianai.app.sync.GuardianMessagingService
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
 import com.guardianai.app.sync.syncChildPoliciesToCache
@@ -159,6 +161,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private var policyObservation: Job? = null
     private var familyRulesObservation: Job? = null
     private var parentDashboardRefreshJob: Job? = null
+    private val notifiedActiveSosIds = mutableSetOf<Int>()
 
     init {
         GuardianNotificationListenerService.ensureBound(getApplication())
@@ -788,6 +791,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun resolveSos(sosId: Int) = runAction {
         val resolved = container.api.resolveSos(sosId)
+        GuardianMessagingService.cancelLocalSosNotification(getApplication(), sosId)
         _state.update { current ->
             current.copy(
                 selectedChildSosEvents = current.selectedChildSosEvents.map {
@@ -1371,6 +1375,17 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun notifyForActiveSos(sosEvents: List<SosEventDto>) {
+        unnotifiedActiveSosIds(sosEvents, notifiedActiveSosIds).forEach { sosId ->
+            if (GuardianMessagingService.showLocalSosNotification(getApplication(), sosId)) {
+                notifiedActiveSosIds += sosId
+            }
+        }
+        sosEvents.asSequence()
+            .filter { it.resolved && it.id in notifiedActiveSosIds }
+            .forEach { GuardianMessagingService.cancelLocalSosNotification(getApplication(), it.id) }
+    }
+
     private suspend fun loadParentChildData(
         child: FamilyMemberDto,
         skipConsentPausedReads: Boolean = false,
@@ -1382,6 +1397,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val schedules = container.api.getSchedules(child.id)
         val geofences = container.api.getChildGeofences(child.id)
         val sosEvents = container.api.getChildSosEvents(child.id)
+        notifyForActiveSos(sosEvents)
         _state.update { it.copy(selectedChildAgeGroup = child.age_group, selectedChildInstantLocked = child.instant_locked,
             childRequests = requests, childSchedules = schedules,
             selectedChildGeofences = geofences, selectedChildSosEvents = sosEvents) }
