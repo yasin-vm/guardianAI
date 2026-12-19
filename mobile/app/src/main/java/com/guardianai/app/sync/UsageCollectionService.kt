@@ -54,7 +54,9 @@ class UsageCollectionService : Service() {
             var localCollectionJob: Job? = null
             var lastWatchdogReportAt = 0L
             var lastInstalledAppsSyncAt = 0L
+            var lastPolicySyncAt = 0L
             var installedAppsSyncJob: Job? = null
+            var policySyncJob: Job? = null
             var watchdogReportJob: Job? = null
             var lastWatchdogInspectAt = 0L
             var wasProtectionPaused: Boolean? = null
@@ -81,6 +83,29 @@ class UsageCollectionService : Service() {
                 if (session?.role != UserRole.CHILD) {
                     stopSelf()
                     break
+                }
+                if (interactive && now - lastPolicySyncAt >= POLICY_SYNC_INTERVAL_MS &&
+                    policySyncJob?.isActive != true
+                ) {
+                    lastPolicySyncAt = now
+                    policySyncJob = serviceScope.launch {
+                        try {
+                            syncChildPoliciesToCache(
+                                container.api,
+                                database.telemetryDao(),
+                                session.userId,
+                                minIntervalMs = POLICY_SYNC_INTERVAL_MS,
+                            )
+                        } catch (error: HttpException) {
+                            Log.w(TAG, "Policy sync failed with HTTP ${error.code()}.")
+                        } catch (error: IOException) {
+                            Log.w(TAG, "Policy sync is waiting for network access.")
+                        } catch (_: SerializationException) {
+                            Log.w(TAG, "Policy sync returned an unexpected response.")
+                        } catch (error: SQLiteException) {
+                            Log.e(TAG, "Policy sync could not update encrypted local storage.", error)
+                        }
+                    }
                 }
                 if (UsageSyncPolicy.shouldCollectLocally(session.role) && usageGranted &&
                     now - lastLocalCollectionAt >= LOCAL_COLLECTION_INTERVAL_MS &&

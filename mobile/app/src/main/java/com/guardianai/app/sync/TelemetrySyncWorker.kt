@@ -29,7 +29,12 @@ class TelemetrySyncWorker(
                     apps = InstalledAppCatalog.collect(applicationContext),
                 ),
             )
-            syncChildPoliciesToCache(container.api, dao, session.userId)
+            syncChildPoliciesToCache(
+                container.api,
+                dao,
+                session.userId,
+                minIntervalMs = POLICY_SYNC_INTERVAL_MS,
+            )
             DeviceWatchdog.reportPending(applicationContext, container.api)
             UsageSyncRepository.collectAndSync(applicationContext)
             Result.success()

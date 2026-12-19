@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.guardianai.app.data.FamilyMemberDto
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceLocation
@@ -367,7 +370,7 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("App rules", style = MaterialTheme.typography.headlineSmall)
+                    Text("App rules", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "Set clear limits for ${selectedChild?.name ?: "your child"}’s apps.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -404,7 +407,7 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
         item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Instant Lock / Pause Device", style = MaterialTheme.typography.titleLarge)
+                    Text("Instant Lock / Pause Device", style = MaterialTheme.typography.titleMedium)
                     Text(if (state.selectedChildInstantLocked) "On — restricted apps are paused" else "Off — normal family rules apply")
                     Button(onClick = { selectedChild?.let { viewModel.setChildInstantLock(it.id, !state.selectedChildInstantLocked) } }, enabled = selectedChild != null && !state.busy) {
                         Text(if (state.selectedChildInstantLocked) "Resume device" else "Pause device now")
@@ -419,7 +422,7 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Child experience", style = MaterialTheme.typography.titleLarge)
+                    Text("Child experience", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Changing the age tier applies its app-limit and schedule defaults. Existing schedules are replaced; privacy sharing choices stay unchanged.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -793,7 +796,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Safety & device alerts", style = MaterialTheme.typography.headlineSmall)
+                Text("Safety & device alerts", style = MaterialTheme.typography.titleLarge)
                 if (state.alerts.any { !it.is_read }) {
                     OutlinedButton(onClick = viewModel::markAllAlertsRead, enabled = !state.busy) {
                         Text("Mark all read")
@@ -810,12 +813,12 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         }
         val pendingRequests = state.childRequests.filter { it.status == "PENDING" }
         if (pendingRequests.isNotEmpty()) item {
-            Text("Extra-time requests", style = MaterialTheme.typography.titleLarge)
+            Text("Extra-time requests", style = MaterialTheme.typography.titleMedium)
         }
         items(pendingRequests, key = { "request-${it.id}" }) { request ->
             ExtraTimeRequestCard(request, state.busy, viewModel::resolveChildRequest)
         }
-        item { Text("Flagged safety alerts", style = MaterialTheme.typography.titleLarge) }
+        item { Text("Flagged safety alerts", style = MaterialTheme.typography.titleMedium) }
         if (state.flaggedNotificationsPausedByConsent) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
@@ -1020,7 +1023,7 @@ private fun ParentDashboard(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Wellbeing dashboard", style = MaterialTheme.typography.headlineSmall)
+            Text("Wellbeing dashboard", style = MaterialTheme.typography.titleLarge)
         }
         item {
             ChildSelector(
@@ -1070,7 +1073,7 @@ private fun ParentAiInsightsCard(state: GuardianUiState, onViewSafetyAlerts: () 
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("AI Habit Insight", style = MaterialTheme.typography.titleLarge)
+                Text("AI Habit Insight", style = MaterialTheme.typography.titleMedium)
                 val unreviewedCount = if (
                     state.flaggedNotificationsPausedByConsent || state.selectedChild == null
                 ) {
@@ -1146,7 +1149,7 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Safe Zones & SOS", style = MaterialTheme.typography.titleLarge)
+            Text("Safe Zones & SOS", style = MaterialTheme.typography.titleMedium)
             Text("SOS Emergency", style = MaterialTheme.typography.titleMedium)
             if (activeSosEvents.isEmpty()) {
                 Text("No active SOS alerts.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1192,19 +1195,61 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                     )
                 }
                 state.selectedChildGeofences.forEach { zone ->
-                    Row(
+                    val alertSummary = when {
+                        zone.notify_on_entry && zone.notify_on_exit -> "Entry & Exit alerts"
+                        zone.notify_on_entry -> "Entry alerts"
+                        zone.notify_on_exit -> "Exit alerts"
+                        else -> "Alerts off"
+                    }
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(zone.name, style = MaterialTheme.typography.titleSmall)
-                            Text("${zone.radius_meters} m · ${zone.latitude}, ${zone.longitude}")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    zone.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "${zone.radius_meters} m radius · $alertSummary",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    String.format(
+                                        Locale.US,
+                                        "%.4f, %.4f",
+                                        zone.latitude,
+                                        zone.longitude,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = { viewModel.deleteGeofence(zone.id) },
+                                enabled = !state.busy,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) { Text("Remove") }
                         }
-                        TextButton(
-                            onClick = { viewModel.deleteGeofence(zone.id) },
-                            enabled = !state.busy,
-                        ) { Text("Remove") }
                     }
                 }
                 OutlinedTextField(
@@ -1432,7 +1477,7 @@ private fun UsageDashboardCard(state: GuardianUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Usage", style = MaterialTheme.typography.titleLarge)
+                Text("Usage", style = MaterialTheme.typography.titleMedium)
                 if (state.usagePausedByConsent) {
                     StatusPill(label = "Paused", active = false)
                 } else {
@@ -1451,7 +1496,7 @@ private fun UsageDashboardCard(state: GuardianUiState) {
                 } else {
                     Text(
                         "${usage.total_mins} minutes reported",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
                     usage.entries.take(8).forEach { entry ->
@@ -1487,7 +1532,7 @@ private fun LocationDashboardCard(state: GuardianUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Live location", style = MaterialTheme.typography.titleLarge)
+                Text("Live location", style = MaterialTheme.typography.titleMedium)
                 if (state.locationPausedByConsent) {
                     StatusPill(label = "Paused", active = false)
                 } else {
@@ -1559,7 +1604,7 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Your family", style = MaterialTheme.typography.headlineSmall)
+            Text("Your family", style = MaterialTheme.typography.titleLarge)
         }
         item {
             GuardianCard(
@@ -1570,7 +1615,7 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Add a child device", style = MaterialTheme.typography.titleLarge)
+                    Text("Add a child device", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Generate a short-lived, single-use code for your child to pair their device.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1615,7 +1660,7 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
             }
         }
         item {
-            Text("Family members", style = MaterialTheme.typography.titleLarge)
+            Text("Family members", style = MaterialTheme.typography.titleMedium)
         }
         items(state.family?.members.orEmpty(), key = { it.id }) { member ->
             GuardianCard(modifier = Modifier.fillMaxWidth()) {

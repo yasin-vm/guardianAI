@@ -11,6 +11,48 @@ import org.junit.Test
 
 class PolicyCacheSyncTest {
     @Test
+    fun policySyncGateSkipsASecondPollInsideTheMinimumInterval() = runBlocking {
+        var now = 1_000L
+        val gate = PolicySyncGate { now }
+        var requestCount = 0
+
+        assertEquals(
+            "first",
+            gate.runIfDue(CHILD_ID, POLICY_SYNC_INTERVAL_MS) {
+                requestCount += 1
+                "first"
+            },
+        )
+        now += 3_000L
+        assertNull(
+            gate.runIfDue(CHILD_ID, POLICY_SYNC_INTERVAL_MS) {
+                requestCount += 1
+                "duplicate"
+            },
+        )
+        assertEquals(1, requestCount)
+
+        now += POLICY_SYNC_INTERVAL_MS
+        assertEquals(
+            "next",
+            gate.runIfDue(CHILD_ID, POLICY_SYNC_INTERVAL_MS) {
+                requestCount += 1
+                "next"
+            },
+        )
+        assertEquals(2, requestCount)
+
+        assertEquals(
+            "explicit",
+            gate.runIfDue(CHILD_ID, minIntervalMs = 0L) {
+                requestCount += 1
+                "explicit"
+            },
+        )
+        assertEquals(3, requestCount)
+    }
+
+    @Test
     fun fifteenSecondPolicySyncReplacementClearsTheCurrentBlockReason() = runBlocking {
         assertEquals(15_000L, POLICY_SYNC_INTERVAL_MS)
         val cache = mutableListOf(

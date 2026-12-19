@@ -72,6 +72,7 @@ import com.guardianai.app.sync.FcmRegistration
 import com.guardianai.app.sync.TelemetryWork
 import com.guardianai.app.sync.GuardianNotificationListenerService
 import com.guardianai.app.sync.GuardianMessagingService
+import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
 import com.guardianai.app.sync.syncChildPoliciesToCache
@@ -729,7 +730,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 container.api,
                 container.database.telemetryDao(),
                 session.userId,
-            )
+                minIntervalMs = POLICY_SYNC_INTERVAL_MS,
+            ) ?: return
             val familyRules = withContext(Dispatchers.IO) {
                 FamilyRuleCache.decode(
                     container.database.telemetryDao().getFamilyRules(session.userId),

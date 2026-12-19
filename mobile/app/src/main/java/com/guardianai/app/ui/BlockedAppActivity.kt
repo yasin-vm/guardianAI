@@ -103,7 +103,12 @@ class BlockedAppActivity : ComponentActivity() {
             try {
                 while (isActive && !isFinishing) {
                     try {
-                        syncChildPoliciesToCache(container.api, dao, session.userId)
+                        syncChildPoliciesToCache(
+                            container.api,
+                            dao,
+                            session.userId,
+                            minIntervalMs = BLOCK_SCREEN_POLICY_SYNC_INTERVAL_MS,
+                        )
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {

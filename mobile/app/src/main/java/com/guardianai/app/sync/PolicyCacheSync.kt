@@ -7,32 +7,63 @@ import com.guardianai.app.data.PoliciesMyResponse
 import com.guardianai.app.data.TelemetryDao
 import com.guardianai.app.network.ApiService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal const val POLICY_SYNC_INTERVAL_MS = 15_000L
 internal const val BLOCK_SCREEN_POLICY_SYNC_INTERVAL_MS = 15_000L
 
+internal class PolicySyncGate(
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    private val mutex = Mutex()
+    private val lastSyncAt = mutableMapOf<Int, Long>()
+
+    suspend fun <T> runIfDue(
+        childUserId: Int,
+        minIntervalMs: Long,
+        sync: suspend () -> T,
+    ): T? = mutex.withLock {
+        require(minIntervalMs >= 0L)
+        val now = nowMillis()
+        if (minIntervalMs > 0L &&
+            lastSyncAt[childUserId]?.let { now - it < minIntervalMs } == true
+        ) {
+            return@withLock null
+        }
+        val result = sync()
+        lastSyncAt[childUserId] = nowMillis()
+        result
+    }
+}
+
+private val policySyncGate = PolicySyncGate()
+
 internal suspend fun syncChildPoliciesToCache(
     api: ApiService,
     dao: TelemetryDao,
     childUserId: Int,
-): PoliciesMyResponse = withContext(Dispatchers.IO) {
-    val response = api.getMyPolicies()
-    val currentPolicies = dao.policiesForChild(childUserId)
-    replaceCachedPolicySnapshot(
-        childUserId,
-        response.effectivePolicies,
-        currentPolicies,
-        dao::replacePolicies,
-    )
-    val familyRules = FamilyRuleCache.fromResponse(response, childUserId)
-    val cachedFamilyRules = dao.getFamilyRules(childUserId)
-    if (cachedFamilyRules == null ||
-        familyRules.copy(updatedAt = cachedFamilyRules.updatedAt) != cachedFamilyRules
-    ) {
-        dao.saveFamilyRules(familyRules)
+    minIntervalMs: Long = 0L,
+): PoliciesMyResponse? = policySyncGate.runIfDue(childUserId, minIntervalMs) {
+    withContext(Dispatchers.IO) {
+        val response = api.getMyPolicies()
+        val currentPolicies = dao.policiesForChild(childUserId)
+        replaceCachedPolicySnapshot(
+            childUserId,
+            response.effectivePolicies,
+            currentPolicies,
+            dao::replacePolicies,
+        )
+        val familyRules = FamilyRuleCache.fromResponse(response, childUserId)
+        val cachedFamilyRules = dao.getFamilyRules(childUserId)
+        if (cachedFamilyRules == null ||
+            familyRules.copy(updatedAt = cachedFamilyRules.updatedAt) != cachedFamilyRules
+        ) {
+            dao.saveFamilyRules(familyRules)
+        }
+        response
     }
-    response
 }
 
 internal suspend fun replaceCachedPolicySnapshot(

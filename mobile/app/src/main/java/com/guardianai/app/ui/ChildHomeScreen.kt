@@ -252,11 +252,11 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             when {
                 isKidsTier && activeTab == 0 -> KidsOverviewScreen(
                     state, sharingEnabled, batteryExempt,
-                ) { showSosConfirmation = true }
+                )
                 isKidsTier -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
                 activeTab == 0 -> MyUsageScreen(
                     state, isTeenTier, batteryExempt,
-                ) { showSosConfirmation = true }
+                )
                 activeTab == 1 -> PrivacyConsentScreen(state, viewModel, batteryExempt)
                 isTeenTier && activeTab == 2 -> AuditHistoryScreen(state, batteryExempt)
                 else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
@@ -281,52 +281,6 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             sosNote = ""
         },
     )
-}
-
-@Composable
-private fun SosEmergencyCard(
-    sharingLocation: Boolean,
-    triggerState: SosTriggerState,
-    locationUnavailable: Boolean,
-    onRequestConfirmation: () -> Unit,
-) {
-    GuardianCard(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("SOS Emergency", style = MaterialTheme.typography.titleLarge)
-            StatusPill(
-                label = if (sharingLocation) "Location sharing ON" else "Paused — SOS still active",
-                active = sharingLocation,
-            )
-            Button(
-                onClick = onRequestConfirmation,
-                enabled = triggerState != SosTriggerState.SENDING,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text(if (triggerState == SosTriggerState.SENDING) "Sending SOS…" else "Send Emergency SOS")
-            }
-            if (triggerState == SosTriggerState.SENT) {
-                Text(
-                    if (locationUnavailable) {
-                        "SOS sent. Location could not be determined."
-                    } else {
-                        "SOS sent with current location."
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (triggerState == SosTriggerState.FAILED) {
-                Text("SOS could not be sent. Please try again.", color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
 }
 
 @Composable
@@ -449,7 +403,6 @@ private fun KidsOverviewScreen(
     state: GuardianUiState,
     sharingEnabled: Boolean,
     batteryExempt: Boolean,
-    onRequestSosConfirmation: () -> Unit,
 ) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(state.schedules) {
@@ -469,14 +422,6 @@ private fun KidsOverviewScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { ChildStatusCards(state, batteryExempt) }
-        item {
-            SosEmergencyCard(
-                sharingLocation = hasGrantedConsent(state.consents, ConsentType.LIVE_LOCATION),
-                triggerState = state.sosTriggerState,
-                locationUnavailable = state.sosLocationUnavailable,
-                onRequestConfirmation = onRequestSosConfirmation,
-            )
-        }
         item { HabitCoachCard(state) }
         item {
             Surface(
@@ -559,7 +504,6 @@ private fun MyUsageScreen(
     state: GuardianUiState,
     isTeenTier: Boolean,
     batteryExempt: Boolean,
-    onRequestSosConfirmation: () -> Unit,
 ) {
     val totalMinutes = state.localUsage.sumOf { it.durationMins }
     val appUsage = state.localUsage
@@ -574,14 +518,6 @@ private fun MyUsageScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { ChildStatusCards(state, batteryExempt) }
-        item {
-            SosEmergencyCard(
-                sharingLocation = hasGrantedConsent(state.consents, ConsentType.LIVE_LOCATION),
-                triggerState = state.sosTriggerState,
-                locationUnavailable = state.sosLocationUnavailable,
-                onRequestConfirmation = onRequestSosConfirmation,
-            )
-        }
         item { HabitCoachCard(state) }
         if (!isTeenTier) {
             item {
@@ -885,6 +821,11 @@ private fun PrivacyConsentScreen(
                     )
                     Text(
                         "Location is shared only while Live location consent is on. You can update it whenever you choose.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Emergency SOS still works when location sharing is paused.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
