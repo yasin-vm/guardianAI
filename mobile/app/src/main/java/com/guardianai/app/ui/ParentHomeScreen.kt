@@ -77,12 +77,26 @@ import com.guardianai.app.data.selectGeocoderResult
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(selectedTab) { viewModel.setParentDashboardActive(selectedTab == 0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(selectedTab, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                viewModel.setParentDashboardActive(selectedTab == 0)
+                awaitCancellation()
+            } finally {
+                viewModel.setParentDashboardActive(false)
+            }
+        }
+    }
     val destinations = listOf(
         "Dashboard" to Icons.Default.Home,
         "Family" to Icons.Default.People,

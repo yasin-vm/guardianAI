@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -30,6 +30,7 @@ PHONE_PATTERN = re.compile(r"(?<!\w)\+?\d[\d\s().-]{6,}\d(?!\w)")
 HANDLE_PATTERN = re.compile(r"(?<![\w.])@[A-Za-z0-9_]{2,}")
 
 STUDY_CATEGORIES = {"study", "education", "educational", "productivity", "books", "book"}
+HABIT_INSIGHT_TTL = timedelta(minutes=10)
 ENTERTAINMENT_CATEGORIES = {
     "entertainment",
     "social",
@@ -40,6 +41,17 @@ ENTERTAINMENT_CATEGORIES = {
     "music",
     "streaming",
 }
+
+
+def habit_summary_date(
+    tz_offset_mins: int = 0,
+    now: datetime | None = None,
+) -> date:
+    """Return the date at the caller's UTC offset."""
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return (current.astimezone(timezone.utc) + timedelta(minutes=tz_offset_mins)).date()
 
 
 def scrub_pii(text: str, names: Iterable[str] = ()) -> str:
@@ -170,7 +182,7 @@ def _log_gemini_payload(session: Session, payload: dict[str, Any]) -> None:
     session.commit()
 
 
-async def _gemini_parent_insight(
+def _gemini_parent_insight(
     session: Session,
     study: int,
     entertainment: int,
@@ -204,8 +216,8 @@ async def _gemini_parent_insight(
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent"
     )
-    async with httpx.AsyncClient(timeout=12.0) as client:
-        response = await client.post(
+    with httpx.Client(timeout=12.0) as client:
+        response = client.post(
             url,
             headers={"x-goog-api-key": settings.gemini_api_key},
             json=payload,
@@ -219,7 +231,15 @@ async def _gemini_parent_insight(
     return scrub_pii(generated)[:500]
 
 
-async def analyze_habit_summary(
+def _habit_insight_is_fresh(insight: HabitInsight, now: datetime) -> bool:
+    generated_at = insight.generated_at
+    if generated_at.tzinfo is None:
+        generated_at = generated_at.replace(tzinfo=timezone.utc)
+    age = now - generated_at.astimezone(timezone.utc)
+    return timedelta(0) <= age < HABIT_INSIGHT_TTL
+
+
+def analyze_habit_summary(
     session: Session,
     child: User,
     summary_date: date | None = None,
@@ -228,29 +248,38 @@ async def analyze_habit_summary(
     """Create or refresh one daily aggregate, using Gemini only for bucketed data."""
     if child.id is None:
         raise ValueError("Child must be persisted before analysis")
-    day = summary_date or date.today()
+    day = summary_date or datetime.now(timezone.utc).date()
     usage_rows = session.exec(
         select(UsageLog.category, UsageLog.duration_mins)
         .join(Device, Device.id == UsageLog.device_id)
         .where(Device.child_user_id == child.id, UsageLog.usage_date == day)
     ).all()
     study, entertainment, other, focus = habit_breakdown(usage_rows)
-    parent_insight = _parent_fallback(study, entertainment, other, focus)
-    if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
-        try:
-            parent_insight = await _gemini_parent_insight(
-                session, study, entertainment, other, focus
-            )
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
-            parent_insight = _parent_fallback(study, entertainment, other, focus)
-
-    cleaned_parent_insight = scrub_pii(parent_insight, (*family_names, child.name))
     existing = session.exec(
         select(HabitInsight).where(
             HabitInsight.child_user_id == child.id,
             HabitInsight.summary_date == day,
         )
     ).first()
+    now = utcnow()
+    if (
+        existing is not None
+        and (existing.study_mins, existing.entertainment_mins, existing.other_mins)
+        == (study, entertainment, other)
+        and _habit_insight_is_fresh(existing, now)
+    ):
+        return existing
+
+    parent_insight = _parent_fallback(study, entertainment, other, focus)
+    if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
+        try:
+            parent_insight = _gemini_parent_insight(
+                session, study, entertainment, other, focus
+            )
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            parent_insight = _parent_fallback(study, entertainment, other, focus)
+
+    cleaned_parent_insight = scrub_pii(parent_insight, (*family_names, child.name))
     if existing is None:
         existing = HabitInsight(
             child_user_id=child.id,
@@ -261,7 +290,7 @@ async def analyze_habit_summary(
             focus_score=focus,
             coaching_tip=_coaching_tip(child.age_group, study, entertainment),
             parent_insight=cleaned_parent_insight,
-            generated_at=utcnow(),
+            generated_at=now,
         )
     else:
         existing.study_mins = study
@@ -270,7 +299,7 @@ async def analyze_habit_summary(
         existing.focus_score = focus
         existing.coaching_tip = _coaching_tip(child.age_group, study, entertainment)
         existing.parent_insight = cleaned_parent_insight
-        existing.generated_at = utcnow()
+        existing.generated_at = now
     session.add(existing)
     session.commit()
     session.refresh(existing)

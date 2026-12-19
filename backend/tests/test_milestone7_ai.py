@@ -1,5 +1,4 @@
-import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -19,10 +18,13 @@ from app.db.models import (
     PermissionType,
     UsageLog,
     User,
+    utcnow,
 )
+from app.services import ai_engine
 from app.services.ai_engine import (
     analyze_habit_summary,
     habit_breakdown,
+    habit_summary_date,
     scrub_pii,
     screen_notification_preview,
 )
@@ -135,7 +137,7 @@ def test_offline_habit_analysis_by_age_group(
     )
     session.commit()
 
-    insight = asyncio.run(analyze_habit_summary(session, child, summary_date=day))
+    insight = analyze_habit_summary(session, child, summary_date=day)
 
     assert insight.study_mins == 42
     assert insight.entertainment_mins == 38
@@ -143,6 +145,102 @@ def test_offline_habit_analysis_by_age_group(
     assert insight.focus_score == 52
     assert expected_tip in insight.coaching_tip
     assert session.exec(select(HabitInsight)).all() == [insight]
+
+
+def test_habit_summary_date_uses_caller_offset_across_utc_midnight() -> None:
+    now = datetime(2026, 12, 17, 23, 30, tzinfo=timezone.utc)
+    assert habit_summary_date(60, now) == date(2026, 12, 18)
+    assert habit_summary_date(-720, now) == date(2026, 12, 17)
+
+
+def test_habit_insight_cache_skips_gemini_until_stale_or_usage_changes(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = User(
+        role="CHILD",
+        name="Cache Child",
+        email="habit-cache@example.com",
+        password_hash="not-used",
+    )
+    session.add(child)
+    session.commit()
+    session.refresh(child)
+    assert child.id is not None
+    device = Device(child_user_id=child.id, device_name="Cache Test")
+    session.add(device)
+    session.commit()
+    session.refresh(device)
+    assert device.id is not None
+    day = date(2026, 12, 17)
+    session.add_all(
+        [
+            UsageLog(
+                device_id=device.id,
+                app_name="Study app",
+                package_name="org.study",
+                category="education",
+                duration_mins=42,
+                usage_date=day,
+            ),
+            UsageLog(
+                device_id=device.id,
+                app_name="Video app",
+                package_name="com.video",
+                category="entertainment",
+                duration_mins=38,
+                usage_date=day,
+            ),
+            HabitInsight(
+                child_user_id=child.id,
+                summary_date=day,
+                study_mins=42,
+                entertainment_mins=38,
+                other_mins=0,
+                focus_score=52,
+                coaching_tip="Cached tip",
+                parent_insight="Cached insight",
+                generated_at=utcnow() - timedelta(minutes=5),
+            ),
+        ]
+    )
+    session.commit()
+
+    gemini_calls: list[tuple[int, int, int, int]] = []
+
+    def fake_gemini(
+        _session: Session,
+        study: int,
+        entertainment: int,
+        other: int,
+        focus: int,
+    ) -> str:
+        gemini_calls.append((study, entertainment, other, focus))
+        return "Updated aggregate insight"
+
+    monkeypatch.setattr(ai_engine, "_gemini_parent_insight", fake_gemini)
+    monkeypatch.setattr(ai_engine, "is_ai_engine_enabled", lambda _session: True)
+    monkeypatch.setattr(ai_engine.settings, "gemini_api_key", "test-key")
+
+    cached = analyze_habit_summary(session, child, summary_date=day)
+    assert cached.parent_insight == "Cached insight"
+    assert gemini_calls == []
+
+    study_log = session.exec(
+        select(UsageLog).where(UsageLog.device_id == device.id, UsageLog.category == "education")
+    ).one()
+    study_log.duration_mins = 45
+    session.add(study_log)
+    session.commit()
+    changed = analyze_habit_summary(session, child, summary_date=day)
+    assert changed.study_mins == 45
+    assert gemini_calls == [(45, 38, 0, 54)]
+
+    changed.generated_at = utcnow() - timedelta(minutes=11)
+    session.add(changed)
+    session.commit()
+    analyze_habit_summary(session, child, summary_date=day)
+    assert len(gemini_calls) == 2
 
 
 def test_habit_breakdown_handles_empty_and_negative_values() -> None:
@@ -249,10 +347,13 @@ def test_parent_habit_read_requires_usage_consent_and_audits_both_results(
         headers=family["child_headers"],
     )
     assert granted.status_code == 200
+    expected_date = habit_summary_date(-720)
     allowed = client.get(
-        f"/ai/habits/{child_id}", headers=family["parent_headers"]
+        f"/ai/habits/{child_id}?tz_offset_mins=-720",
+        headers=family["parent_headers"],
     )
     assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["summary_date"] == expected_date.isoformat()
     assert "coaching_tip" not in allowed.json()
     audit = session.exec(
         select(AuditLog).where(
@@ -265,10 +366,20 @@ def test_parent_habit_read_requires_usage_consent_and_audits_both_results(
 
 def test_child_habit_endpoint_returns_only_child_coaching(client: TestClient) -> None:
     family = _family(client, "childhabit")
-    response = client.get("/ai/habits/my", headers=family["child_headers"])
+    expected_date = habit_summary_date(840)
+    response = client.get(
+        "/ai/habits/my?tz_offset_mins=840",
+        headers=family["child_headers"],
+    )
     assert response.status_code == 200, response.text
+    assert response.json()["summary_date"] == expected_date.isoformat()
     assert response.json()["coaching_tip"]
     assert "parent_insight" not in response.json()
+    invalid_offset = client.get(
+        "/ai/habits/my?tz_offset_mins=841",
+        headers=family["child_headers"],
+    )
+    assert invalid_offset.status_code == 422
 
 
 def test_parent_flagged_read_requires_notification_consent_and_audits(

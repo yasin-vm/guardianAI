@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
@@ -24,6 +24,7 @@ from app.db.models import (
 from app.db.session import get_session
 from app.services.ai_engine import (
     analyze_habit_summary,
+    habit_summary_date,
     is_ai_engine_enabled,
     screen_and_store_notification,
 )
@@ -103,28 +104,32 @@ def _require_ai_enabled(session: Session) -> None:
 
 
 @router.get("/habits/my", response_model=ChildHabitInsightRead)
-async def get_my_habit_insight(
+def get_my_habit_insight(
     current_user: User = Depends(require_roles(UserRole.CHILD)),
+    tz_offset_mins: int = Query(default=0, ge=-720, le=840),
     session: Session = Depends(get_session),
 ) -> ChildHabitInsightRead:
     _require_ai_enabled(session)
-    insight = await analyze_habit_summary(
+    insight = analyze_habit_summary(
         session,
         current_user,
+        summary_date=habit_summary_date(tz_offset_mins),
         family_names=_family_names(session, current_user),
     )
     return ChildHabitInsightRead.model_validate(insight)
 
 
 @router.get("/habits/{child_user_id}", response_model=ParentHabitInsightRead)
-async def get_child_habit_insight(
+def get_child_habit_insight(
     child: User = Depends(require_consent(PermissionType.usage_summary, "usage")),
+    tz_offset_mins: int = Query(default=0, ge=-720, le=840),
     session: Session = Depends(get_session),
 ) -> ParentHabitInsightRead:
     _require_ai_enabled(session)
-    insight = await analyze_habit_summary(
+    insight = analyze_habit_summary(
         session,
         child,
+        summary_date=habit_summary_date(tz_offset_mins),
         family_names=_family_names(session, child),
     )
     return ParentHabitInsightRead.model_validate(insight)

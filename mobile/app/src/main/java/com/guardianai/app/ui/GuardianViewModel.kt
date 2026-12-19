@@ -149,7 +149,7 @@ data class GuardianUiState(
 )
 
 class GuardianViewModel(application: Application) : AndroidViewModel(application) {
-    private companion object { const val PARENT_DASHBOARD_REFRESH_INTERVAL_MS = 15_000L }
+    private companion object { const val PARENT_DASHBOARD_REFRESH_INTERVAL_MS = 30_000L }
     private val container = (application as GuardianApplication).container
     private val _state = MutableStateFlow(
         GuardianUiState(session = container.tokenStore.currentSession()),
@@ -244,6 +244,13 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshParentDashboard() = runAction {
+        refreshParentDashboardData(skipConsentPausedReads = false, preserveMessage = false)
+    }
+
+    private suspend fun refreshParentDashboardData(
+        skipConsentPausedReads: Boolean,
+        preserveMessage: Boolean,
+    ) {
         val family = container.api.getFamily()
         val children = family.members.filter { it.role == UserRole.CHILD }
         val selected = _state.value.selectedChild
@@ -271,10 +278,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 selectedChildGeofences = if (selectedChildChanged) emptyList() else it.selectedChildGeofences,
                 selectedChildSosEvents = if (selectedChildChanged) emptyList() else it.selectedChildSosEvents,
                 selectedGeofenceLocation = if (selectedChildChanged) null else it.selectedGeofenceLocation,
-                message = if (selected == null) "No paired children yet." else null,
+                message = when {
+                    preserveMessage -> it.message
+                    selected == null -> "No paired children yet."
+                    else -> null
+                },
             )
         }
-        selected?.let { loadParentChildData(it) }
+        selected?.let {
+            loadParentChildData(
+                it,
+                skipConsentPausedReads = skipConsentPausedReads,
+                preserveMessage = preserveMessage,
+            )
+        }
         val alerts = container.api.getAlerts()
         _state.update { it.copy(alerts = alerts) }
     }
@@ -287,10 +304,16 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
         if (parentDashboardRefreshJob?.isActive == true) return
         parentDashboardRefreshJob = viewModelScope.launch {
+            while (isActive && _state.value.busy) {
+                delay(250L)
+            }
+            if (isActive && _state.value.session?.role == UserRole.PARENT) {
+                refreshParentDashboardSilently(skipConsentPausedReads = false)
+            }
             while (isActive) {
                 delay(PARENT_DASHBOARD_REFRESH_INTERVAL_MS)
                 if (_state.value.session?.role == UserRole.PARENT && !_state.value.busy) {
-                    refreshParentDashboard()
+                    refreshParentDashboardSilently(skipConsentPausedReads = true)
                 }
             }
         }
@@ -1331,7 +1354,28 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         familyRules
     }
 
-    private suspend fun loadParentChildData(child: FamilyMemberDto) {
+    private suspend fun refreshParentDashboardSilently(skipConsentPausedReads: Boolean) {
+        try {
+            refreshParentDashboardData(
+                skipConsentPausedReads = skipConsentPausedReads,
+                preserveMessage = true,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: HttpException) {
+            Log.w("GuardianViewModel", "Background parent refresh failed", error)
+        } catch (error: IOException) {
+            Log.w("GuardianViewModel", "Background parent refresh failed", error)
+        } catch (error: SerializationException) {
+            Log.w("GuardianViewModel", "Background parent refresh failed", error)
+        }
+    }
+
+    private suspend fun loadParentChildData(
+        child: FamilyMemberDto,
+        skipConsentPausedReads: Boolean = false,
+        preserveMessage: Boolean = false,
+    ) {
         val policies = container.api.getChildPolicies(child.id)
         val childApps = container.api.getChildApps(child.id)
         val requests = container.api.getChildRequests(child.id)
@@ -1341,65 +1385,87 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(selectedChildAgeGroup = child.age_group, selectedChildInstantLocked = child.instant_locked,
             childRequests = requests, childSchedules = schedules,
             selectedChildGeofences = geofences, selectedChildSosEvents = sosEvents) }
-        var usage: UsageSummaryDto? = null
-        var location: LiveLocationDto? = null
+        val currentState = _state.value
+        val skipPausedReads = skipConsentPausedReads &&
+            currentState.selectedChild?.id == child.id
+        val fetchUsage = !skipPausedReads || !currentState.usagePausedByConsent
+        val fetchLocation = !skipPausedReads || !currentState.locationPausedByConsent
+        val fetchHabitInsight = !skipPausedReads || !currentState.parentHabitPausedByConsent
+        val fetchFlaggedNotifications =
+            !skipPausedReads || !currentState.flaggedNotificationsPausedByConsent
+        var usage: UsageSummaryDto? = if (fetchUsage) null else currentState.childUsage
+        var location: LiveLocationDto? = if (fetchLocation) null else currentState.childLocation
         var usageError: Throwable? = null
         var locationError: Throwable? = null
-        var parentHabitInsight: ParentHabitInsightDto? = null
-        var flaggedNotifications: List<FlaggedNotificationDto> = emptyList()
-        var parentHabitPausedByConsent = false
-        var flaggedNotificationsPausedByConsent = false
+        var usagePausedByConsent = !fetchUsage && currentState.usagePausedByConsent
+        var locationPausedByConsent = !fetchLocation && currentState.locationPausedByConsent
+        var parentHabitInsight: ParentHabitInsightDto? =
+            if (fetchHabitInsight) null else currentState.parentHabitInsight
+        var flaggedNotifications: List<FlaggedNotificationDto> =
+            if (fetchFlaggedNotifications) emptyList() else currentState.flaggedNotifications
+        var parentHabitPausedByConsent =
+            !fetchHabitInsight && currentState.parentHabitPausedByConsent
+        var flaggedNotificationsPausedByConsent =
+            !fetchFlaggedNotifications && currentState.flaggedNotificationsPausedByConsent
         var aiDataError: Throwable? = null
 
-        try {
-            usage = container.api.getUsage(
-                child.id,
-                ZonedDateTime.now(ZoneId.systemDefault()).offset.totalSeconds / 60,
-            )
-        } catch (error: HttpException) {
-            if (error.code() != 403) usageError = error
-        } catch (error: IOException) {
-            usageError = error
-        } catch (error: SerializationException) {
-            usageError = error
+        if (fetchUsage) {
+            try {
+                usage = container.api.getUsage(
+                    child.id,
+                    ZonedDateTime.now(ZoneId.systemDefault()).offset.totalSeconds / 60,
+                )
+            } catch (error: HttpException) {
+                if (error.code() == 403) usagePausedByConsent = true else usageError = error
+            } catch (error: IOException) {
+                usageError = error
+            } catch (error: SerializationException) {
+                usageError = error
+            }
         }
 
-        try {
-            location = container.api.getLiveLocation(child.id)
-        } catch (error: HttpException) {
-            if (error.code() != 403) locationError = error
-        } catch (error: IOException) {
-            locationError = error
-        } catch (error: SerializationException) {
-            locationError = error
+        if (fetchLocation) {
+            try {
+                location = container.api.getLiveLocation(child.id)
+            } catch (error: HttpException) {
+                if (error.code() == 403) locationPausedByConsent = true else locationError = error
+            } catch (error: IOException) {
+                locationError = error
+            } catch (error: SerializationException) {
+                locationError = error
+            }
         }
 
-        try {
-            parentHabitInsight = container.api.getChildHabitInsight(child.id)
-        } catch (error: HttpException) {
-            if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
-                parentHabitPausedByConsent = true
-            } else {
+        if (fetchHabitInsight) {
+            try {
+                parentHabitInsight = container.api.getChildHabitInsight(child.id)
+            } catch (error: HttpException) {
+                if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
+                    parentHabitPausedByConsent = true
+                } else {
+                    aiDataError = error
+                }
+            } catch (error: IOException) {
+                aiDataError = error
+            } catch (error: SerializationException) {
                 aiDataError = error
             }
-        } catch (error: IOException) {
-            aiDataError = error
-        } catch (error: SerializationException) {
-            aiDataError = error
         }
 
-        try {
-            flaggedNotifications = container.api.getFlaggedNotifications(child.id)
-        } catch (error: HttpException) {
-            if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
-                flaggedNotificationsPausedByConsent = true
-            } else if (aiDataError == null) {
-                aiDataError = error
+        if (fetchFlaggedNotifications) {
+            try {
+                flaggedNotifications = container.api.getFlaggedNotifications(child.id)
+            } catch (error: HttpException) {
+                if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
+                    flaggedNotificationsPausedByConsent = true
+                } else if (aiDataError == null) {
+                    aiDataError = error
+                }
+            } catch (error: IOException) {
+                if (aiDataError == null) aiDataError = error
+            } catch (error: SerializationException) {
+                if (aiDataError == null) aiDataError = error
             }
-        } catch (error: IOException) {
-            if (aiDataError == null) aiDataError = error
-        } catch (error: SerializationException) {
-            if (aiDataError == null) aiDataError = error
         }
 
         _state.update {
@@ -1408,15 +1474,15 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childLocation = location,
                 policies = policies,
                 childApps = childApps,
-                usagePausedByConsent = usage == null && usageError == null,
-                locationPausedByConsent = location == null && locationError == null,
+                usagePausedByConsent = usagePausedByConsent,
+                locationPausedByConsent = locationPausedByConsent,
                 parentHabitInsight = parentHabitInsight,
                 flaggedNotifications = flaggedNotifications,
                 parentHabitPausedByConsent = parentHabitPausedByConsent,
                 flaggedNotificationsPausedByConsent = flaggedNotificationsPausedByConsent,
                 selectedChildGeofences = geofences,
                 selectedChildSosEvents = sosEvents,
-                message = null,
+                message = if (preserveMessage) it.message else null,
             )
         }
         usageError?.let { throw it }

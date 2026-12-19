@@ -146,10 +146,13 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             )
         }
     }
-    LaunchedEffect(viewModel) {
-        while (true) {
+    LaunchedEffect(lifecycleOwner, viewModel) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.refreshWatchdogStatus()
-            delay(15_000L)
+            while (true) {
+                delay(15_000L)
+                viewModel.refreshWatchdogStatus()
+            }
         }
     }
     LaunchedEffect(lifecycleOwner, viewModel) {
@@ -160,22 +163,19 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             }
         }
     }
-    LaunchedEffect(context) {
-        while (true) {
+    DisposableEffect(context, lifecycleOwner) {
+        val refreshOnResume = {
+            notificationListenerEnabled = NotificationConsentStore.isListenerEnabled(context)
             batteryExempt = try {
                 context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
             } catch (_: SecurityException) {
                 false
             }
-            delay(2_000L)
         }
-    }
-    DisposableEffect(context, lifecycleOwner) {
+        refreshOnResume()
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                notificationListenerEnabled = NotificationConsentStore.isListenerEnabled(context)
-            }
+            if (event == Lifecycle.Event.ON_RESUME) refreshOnResume()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -984,6 +984,7 @@ private fun PermissionsOnboardingScreen(
     batteryExempt: Boolean,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var usageAccessEnabled by remember {
         mutableStateOf(UsageAccess.isGranted(context))
     }
@@ -993,16 +994,23 @@ private fun PermissionsOnboardingScreen(
     var batteryUnrestricted by remember {
         mutableStateOf(false)
     }
-    LaunchedEffect(context) {
-        while (true) {
+    DisposableEffect(context, lifecycleOwner) {
+        val refreshPermissions = {
             usageAccessEnabled = UsageAccess.isGranted(context)
             accessibilityEnabled = AccessibilityMonitor.isEnabled(context)
             batteryUnrestricted = try {
-                context.getSystemService(android.os.PowerManager::class.java)
+                context.getSystemService(PowerManager::class.java)
                     ?.isIgnoringBatteryOptimizations(context.packageName) == true
-            } catch (_: SecurityException) { false }
-            delay(2_000L)
+            } catch (_: SecurityException) {
+                false
+            }
         }
+        refreshPermissions()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshPermissions()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val usageSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
