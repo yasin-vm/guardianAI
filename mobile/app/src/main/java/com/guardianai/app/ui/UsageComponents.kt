@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import com.guardianai.app.data.AppUsageDayDto
 import com.guardianai.app.data.AppUsageHistoryDto
+import com.guardianai.app.data.UsageEntryDto
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
 import java.time.DayOfWeek
@@ -76,6 +77,12 @@ fun formatOpens(opens: Int?): String = when (opens) {
 
 internal fun usageWeekHasActivity(days: List<AppUsageDayDto>): Boolean =
     days.any { it.duration_mins > 0 }
+
+internal fun appUsageEntriesToShow(
+    entries: List<UsageEntryDto>,
+    showAll: Boolean,
+): List<UsageEntryDto> =
+    if (showAll) entries else entries.filter { it.duration_mins > 1 }
 
 internal fun formatUsageWeekLabel(
     weekStart: String?,

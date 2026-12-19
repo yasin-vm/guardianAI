@@ -2015,10 +2015,18 @@ private fun UsageDashboardCard(
                     val peakMinutes = usage.entries.maxOfOrNull {
                         it.duration_mins
                     }?.coerceAtLeast(1) ?: 1
-                    val visibleEntries = if (showAllApps) {
-                        usage.entries
-                    } else {
-                        usage.entries.take(8)
+                    val visibleEntries = appUsageEntriesToShow(
+                        entries = usage.entries,
+                        showAll = showAllApps,
+                    )
+                    val hasHiddenEntries = usage.entries.any {
+                        it.duration_mins <= 1
+                    }
+                    if (visibleEntries.isEmpty()) {
+                        Text(
+                            "No apps over 1 minute today.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     visibleEntries.forEach { entry ->
                         AppActivityRowCard(
@@ -2037,7 +2045,7 @@ private fun UsageDashboardCard(
                             },
                         )
                     }
-                    if (usage.entries.size > 8) {
+                    if (hasHiddenEntries) {
                         TextButton(
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                             onClick = { showAllApps = !showAllApps },

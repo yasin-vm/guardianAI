@@ -387,6 +387,135 @@ class UsageCollectorTest {
     }
 
     @Test
+    fun delayedTeardownFromPreviousPackageDoesNotCloseNewAppsTimer() {
+        listOf(
+            ForegroundUsageEventType.PAUSED,
+            ForegroundUsageEventType.STOPPED,
+        ).forEach { teardownType ->
+            val firstPackage = TARGET_PACKAGE
+            val secondPackage = "com.example.second"
+            val totals = UsageCollector.calculateTodayForegroundMillis(
+                events = listOf(
+                    event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                    ForegroundUsageEvent(
+                        packageName = secondPackage,
+                        timestampMs = DAY_START + 15 * MINUTE,
+                        type = ForegroundUsageEventType.RESUMED,
+                    ),
+                    ForegroundUsageEvent(
+                        packageName = firstPackage,
+                        timestampMs = DAY_START + 16 * MINUTE,
+                        type = teardownType,
+                    ),
+                ),
+                startOfDayMs = DAY_START,
+                nowMs = DAY_START + 25 * MINUTE,
+                excludedPackages = IGNORED_PACKAGES,
+                isInteractiveNow = true,
+            )
+
+            assertEquals(10 * MINUTE, totals[TARGET_PACKAGE])
+            assertEquals(10 * MINUTE, totals[secondPackage])
+        }
+    }
+
+    @Test
+    fun delayedTeardownFromPreviousActivityKeepsSameAppSessionContinuous() {
+        listOf(
+            ForegroundUsageEventType.PAUSED,
+            ForegroundUsageEventType.STOPPED,
+        ).forEach { teardownType ->
+            val totals = UsageCollector.calculateTodayForegroundMillis(
+                events = listOf(
+                    event(
+                        atMinute = 5,
+                        type = ForegroundUsageEventType.RESUMED,
+                        className = "ActivityOne",
+                    ),
+                    event(
+                        atMinute = 15,
+                        type = ForegroundUsageEventType.RESUMED,
+                        className = "ActivityTwo",
+                    ),
+                    event(
+                        atMinute = 16,
+                        type = teardownType,
+                        className = "ActivityOne",
+                    ),
+                ),
+                startOfDayMs = DAY_START,
+                nowMs = DAY_START + 25 * MINUTE,
+                excludedPackages = IGNORED_PACKAGES,
+                isInteractiveNow = true,
+            )
+
+            assertEquals(20 * MINUTE, totals[TARGET_PACKAGE])
+        }
+    }
+
+    @Test
+    fun appResumeAfterKeyguardShownStartsANewSessionWithoutKeyguardHidden() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                screenEvent(atMinute = 10, type = ForegroundUsageEventType.KEYGUARD_SHOWN),
+                event(atMinute = 15, type = ForegroundUsageEventType.RESUMED),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 25 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = true,
+        )
+
+        assertEquals(15 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun screenOffAfterKeyguardDoesNotCountLockedIdleTime() {
+        val totals = UsageCollector.calculateTodayForegroundMillis(
+            events = listOf(
+                event(atMinute = 5, type = ForegroundUsageEventType.RESUMED),
+                screenEvent(atMinute = 10, type = ForegroundUsageEventType.KEYGUARD_SHOWN),
+                screenEvent(atMinute = 15, type = ForegroundUsageEventType.SCREEN_NON_INTERACTIVE),
+            ),
+            startOfDayMs = DAY_START,
+            nowMs = DAY_START + 60 * MINUTE,
+            excludedPackages = IGNORED_PACKAGES,
+            isInteractiveNow = false,
+        )
+
+        assertEquals(5 * MINUTE, totals[TARGET_PACKAGE])
+    }
+
+    @Test
+    fun activeAppStatusIgnoresDelayedPauseFromPreviousActivity() {
+        val active = UsageCollector.activeAppStatusFromEvents(
+            events = listOf(
+                event(
+                    atMinute = 5,
+                    type = ForegroundUsageEventType.RESUMED,
+                    className = "ActivityOne",
+                ),
+                event(
+                    atMinute = 15,
+                    type = ForegroundUsageEventType.RESUMED,
+                    className = "ActivityTwo",
+                ),
+                event(
+                    atMinute = 16,
+                    type = ForegroundUsageEventType.PAUSED,
+                    className = "ActivityOne",
+                ),
+            ),
+            screenInteractiveNow = true,
+            excludedPackages = IGNORED_PACKAGES,
+        )
+
+        assertEquals(TARGET_PACKAGE, active?.packageName)
+        assertEquals(DAY_START + 15 * MINUTE, active?.activeSinceEpochMillis)
+    }
+
+    @Test
     fun screenOffBeforeMidnightCannotAccumulateUsageAcrossTheNextDay() {
         val totals = UsageCollector.calculateTodayForegroundMillis(
             events = listOf(
@@ -423,10 +552,12 @@ class UsageCollectorTest {
     private fun event(
         atMinute: Int,
         type: ForegroundUsageEventType,
+        className: String? = null,
     ) = ForegroundUsageEvent(
         packageName = TARGET_PACKAGE,
         timestampMs = DAY_START + atMinute * MINUTE,
         type = type,
+        className = className,
     )
 
     private fun screenEvent(

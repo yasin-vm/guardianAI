@@ -4,6 +4,8 @@ import com.guardianai.app.data.ForegroundUsageEvent
 import com.guardianai.app.data.ForegroundUsageEventType
 import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.AppUsageDayDto
+import com.guardianai.app.data.UsageEntryDto
+import com.guardianai.app.ui.appUsageEntriesToShow
 import com.guardianai.app.ui.clampUsageWeekOffset
 import com.guardianai.app.ui.formatMinutes
 import com.guardianai.app.ui.formatOpens
@@ -73,6 +75,23 @@ class UsageOpensAndChartTest {
     }
 
     @Test
+    fun parentAppListShowsOverOneMinuteByDefaultAndAllEntriesOnExpand() {
+        val overOneMinute = usageEntry("com.example.used", 2)
+        val exactlyOneMinute = usageEntry("com.example.brief", 1)
+        val underOneMinute = usageEntry("com.example.opened", 0)
+        val entries = listOf(overOneMinute, exactlyOneMinute, underOneMinute)
+
+        assertEquals(
+            listOf(overOneMinute),
+            appUsageEntriesToShow(entries, showAll = false),
+        )
+        assertEquals(
+            entries,
+            appUsageEntriesToShow(entries, showAll = true),
+        )
+    }
+
+    @Test
     fun weekNavigationAndEmptyActivityHelpersAreSafe() {
         assertEquals(0, clampUsageWeekOffset(0, -1))
         assertEquals(12, clampUsageWeekOffset(11, 5))
@@ -101,6 +120,16 @@ class UsageOpensAndChartTest {
 
     private fun event(type: ForegroundUsageEventType, timestamp: Long) =
         ForegroundUsageEvent(null, timestamp, type)
+
+    private fun usageEntry(packageName: String, minutes: Int) = UsageEntryDto(
+        id = 1,
+        device_id = 1,
+        app_name = packageName,
+        package_name = packageName,
+        category = "OTHER",
+        duration_mins = minutes,
+        recorded_at = "2026-12-20T00:00:00",
+    )
 
     private companion object {
         const val DAY_MS = 24 * 60 * 60 * 1_000L

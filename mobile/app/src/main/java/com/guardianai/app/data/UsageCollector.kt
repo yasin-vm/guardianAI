@@ -53,6 +53,7 @@ internal data class ForegroundUsageEvent(
     val packageName: String?,
     val timestampMs: Long,
     val type: ForegroundUsageEventType,
+    val className: String? = null,
 )
 
 internal data class DailyUsageBucket(
@@ -89,7 +90,12 @@ object UsageCollector {
         while (query.hasNextEvent()) {
             query.getNextEvent(event)
             val type = eventType(event.eventType) ?: continue
-            events += ForegroundUsageEvent(event.packageName, event.timeStamp, type)
+            events += ForegroundUsageEvent(
+                packageName = event.packageName,
+                timestampMs = event.timeStamp,
+                type = type,
+                className = event.className,
+            )
         }
         val launcherPackage = homeLauncherPackage(context)
         return activeAppStatusFromEvents(
@@ -135,7 +141,15 @@ object UsageCollector {
                 }
                 ForegroundUsageEventType.PAUSED,
                 ForegroundUsageEventType.STOPPED,
-                -> if (usageEvent.packageName == foreground?.packageName) foreground = null
+                -> {
+                    val activeEvent = foreground
+                    val sameActivity = usageEvent.className == null ||
+                        activeEvent?.className == null ||
+                        usageEvent.className == activeEvent.className
+                    if (usageEvent.packageName == activeEvent?.packageName && sameActivity) {
+                        foreground = null
+                    }
+                }
                 ForegroundUsageEventType.SCREEN_NON_INTERACTIVE -> {
                     screenOn = false
                     foreground = null
@@ -199,6 +213,7 @@ object UsageCollector {
         val eventWindowStart = maxOf(0L, startOfDayMs - FOREGROUND_LOOKBACK_MS)
         val totals = mutableMapOf<String, Long>()
         var activePackage: String? = null
+        var activeClassName: String? = null
         var activeSinceMs: Long? = null
         var screenOn = isInteractiveNow
         var keyguardShown = false
@@ -211,6 +226,7 @@ object UsageCollector {
                 totals[packageName] = (totals[packageName] ?: 0L) + endedAt - startedAt
             }
             activePackage = null
+            activeClassName = null
             activeSinceMs = null
         }
 
@@ -223,30 +239,45 @@ object UsageCollector {
                 }
                 when (usageEvent.type) {
                     ForegroundUsageEventType.RESUMED -> {
-                        closeActiveSession(timestampMs)
-                        val packageName = usageEvent.packageName ?: return@forEach
+                        val packageName = usageEvent.packageName
+                        if (packageName == null) {
+                            closeActiveSession(timestampMs)
+                            return@forEach
+                        }
+                        if (packageName in excludedPackages) {
+                            closeActiveSession(timestampMs)
+                            screenOn = true
+                            return@forEach
+                        }
+
                         screenOn = true
-                        if (!keyguardShown && packageName !in excludedPackages) {
+                        keyguardShown = false
+                        if (packageName == activePackage) {
+                            activeClassName = usageEvent.className
+                        } else {
+                            closeActiveSession(timestampMs)
                             activePackage = packageName
+                            activeClassName = usageEvent.className
                             activeSinceMs = maxOf(startOfDayMs, timestampMs)
                         }
                     }
                     ForegroundUsageEventType.PAUSED,
                     ForegroundUsageEventType.STOPPED,
+                    -> {
+                        val sameActivity = usageEvent.className == null ||
+                            activeClassName == null ||
+                            usageEvent.className == activeClassName
+                        if (usageEvent.packageName == activePackage && sameActivity) {
+                            closeActiveSession(timestampMs)
+                        }
+                    }
                     ForegroundUsageEventType.SCREEN_NON_INTERACTIVE,
                     ForegroundUsageEventType.KEYGUARD_SHOWN,
                     ForegroundUsageEventType.DEVICE_SHUTDOWN,
                     ForegroundUsageEventType.DEVICE_STARTUP,
                     -> {
                         closeActiveSession(timestampMs)
-                        when (usageEvent.type) {
-                            ForegroundUsageEventType.SCREEN_NON_INTERACTIVE,
-                            ForegroundUsageEventType.KEYGUARD_SHOWN,
-                            ForegroundUsageEventType.DEVICE_SHUTDOWN,
-                            ForegroundUsageEventType.DEVICE_STARTUP,
-                            -> screenOn = false
-                            else -> Unit
-                        }
+                        screenOn = false
                         if (usageEvent.type == ForegroundUsageEventType.KEYGUARD_SHOWN) {
                             keyguardShown = true
                         }
@@ -468,6 +499,7 @@ object UsageCollector {
                         packageName = event.packageName,
                         timestampMs = event.timeStamp,
                         type = type,
+                        className = event.className,
                     ),
                 )
             }
