@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -106,6 +107,8 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var batteryExempt by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    var pullRefreshStarted by remember { mutableStateOf(false) }
     var showSosConfirmation by rememberSaveable { mutableStateOf(false) }
     var showSosDetails by rememberSaveable { mutableStateOf(false) }
     var sosNote by rememberSaveable { mutableStateOf("") }
@@ -159,6 +162,22 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 delay(15_000L)
                 viewModel.refreshWatchdogStatus()
             }
+        }
+    }
+    LaunchedEffect(lifecycleOwner, viewModel) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(30_000L)
+                viewModel.refreshChildStateSilently()
+            }
+        }
+    }
+    LaunchedEffect(pullRefreshing, state.busy) {
+        if (pullRefreshing && state.busy) {
+            pullRefreshStarted = true
+        } else if (pullRefreshing && pullRefreshStarted && !state.busy) {
+            pullRefreshing = false
+            pullRefreshStarted = false
         }
     }
     LaunchedEffect(lifecycleOwner, viewModel) {
@@ -256,11 +275,24 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 .consumeWindowInsets(contentPadding),
         ) {
             when {
-                isKidsTier && activeTab == 0 -> KidsOverviewScreen(
-                    state, sharingEnabled, batteryExempt,
-                )
+                activeTab == 0 -> PullToRefreshBox(
+                    isRefreshing = pullRefreshing,
+                    onRefresh = {
+                        if (!pullRefreshing && !state.busy) {
+                            pullRefreshing = true
+                            pullRefreshStarted = false
+                            viewModel.refreshChildData()
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (isKidsTier) {
+                        KidsOverviewScreen(state, sharingEnabled, batteryExempt)
+                    } else {
+                        MyUsageScreen(state, viewModel, isTeenTier, batteryExempt)
+                    }
+                }
                 isKidsTier -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
-                activeTab == 0 -> MyUsageScreen(state, viewModel, isTeenTier, batteryExempt)
                 activeTab == 1 -> PrivacyConsentScreen(state, viewModel, batteryExempt)
                 isTeenTier && activeTab == 2 -> AuditHistoryScreen(state, batteryExempt)
                 else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
@@ -533,6 +565,9 @@ private fun MyUsageScreen(
     ) {
         item { ChildStatusCards(state, batteryExempt) }
         item { HabitCoachCard(state) }
+        item { DigitalBiomarkersCard(state) }
+        item { PrivateStudyPlanCard(state) }
+        item { GlassboxCard(state) }
         if (!isTeenTier) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {

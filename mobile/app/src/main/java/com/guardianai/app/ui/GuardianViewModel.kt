@@ -295,6 +295,64 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    suspend fun refreshChildStateSilently() {
+        val session = _state.value.session?.takeIf {
+            it.role == UserRole.CHILD
+        } ?: return
+        if (_state.value.busy) return
+
+        val consents = fetchSilently { container.api.getConsents() } ?: return
+        val policyResponse = fetchSilently {
+            withContext(Dispatchers.IO) { container.api.getMyPolicies() }
+        } ?: return
+        val cachedRules = saveCachedPolicies(policyResponse)
+        val familyRules = withContext(Dispatchers.IO) {
+            FamilyRuleCache.decode(cachedRules)
+        }
+        LocationHelper.cacheLiveLocationConsent(
+            getApplication(),
+            hasGrantedConsent(consents, ConsentType.LIVE_LOCATION),
+        )
+        NotificationConsentStore.cache(
+            getApplication(),
+            hasGrantedConsent(consents, ConsentType.NOTIFICATION_CONTENT),
+        )
+
+        val tzOffsetMins = currentUtcOffsetMinutes()
+        val habitInsight = fetchSilently {
+            container.api.getMyHabitInsight(tzOffsetMins)
+        }
+        val digitalBiomarkers = fetchSilently {
+            container.api.getMyDigitalBiomarkers(tzOffsetMins)
+        }
+        val studyPlan = fetchSilently {
+            container.api.getMyStudyPlan(tzOffsetMins)
+        }
+        val glassboxRequests = fetchSilently {
+            container.api.getMyGlassboxRequests()
+        }
+
+        _state.update { current ->
+            if (current.session?.userId != session.userId) {
+                current
+            } else {
+                current.copy(
+                    consents = consents,
+                    policies = policyResponse.effectivePolicies,
+                    ageGroup = policyResponse.age_group,
+                    instantLocked = policyResponse.instant_locked,
+                    schedules = familyRules.schedules,
+                    childHabitInsight = habitInsight ?: current.childHabitInsight,
+                    childDigitalBiomarkers =
+                        digitalBiomarkers ?: current.childDigitalBiomarkers,
+                    childStudyPlan = studyPlan ?: current.childStudyPlan,
+                    childGlassboxRequests =
+                        glassboxRequests ?: current.childGlassboxRequests,
+                )
+            }
+        }
+    }
+
     fun refreshParentDashboard() = runAction {
         refreshParentDashboardData(skipConsentPausedReads = false, preserveMessage = false)
     }
@@ -1688,6 +1746,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             Log.w("GuardianViewModel", "Background parent refresh failed", error)
         } catch (error: SerializationException) {
             Log.w("GuardianViewModel", "Background parent refresh failed", error)
+        }
+    }
+
+    private suspend fun <T> fetchSilently(request: suspend () -> T): T? {
+        return try {
+            request()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: HttpException) {
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: SerializationException) {
+            null
         }
     }
 
