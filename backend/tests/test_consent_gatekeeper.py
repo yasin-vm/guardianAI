@@ -45,6 +45,13 @@ ROUTE_ALLOWLIST = {
     ("GET", "/consent/audit-log"): "Returns the authenticated child's access audit.",
     ("POST", "/usage/sync"): "Accepts consent-gated child usage and active-app uploads.",
     ("POST", "/location/update"): "Accepts consent-gated child location uploads.",
+    ("POST", "/location/geofences/{child_user_id}"): "Creates child-scoped geofence rules for a same-family child.",
+    ("GET", "/location/geofences/{child_user_id}"): "Returns same-family child-scoped geofence rules.",
+    ("PATCH", "/location/geofences/{geofence_id}"): "Updates a same-family geofence rule.",
+    ("DELETE", "/location/geofences/{geofence_id}"): "Deletes a same-family geofence rule.",
+    ("POST", "/location/sos"): "Accepts the child's Safety Net SOS independent of location consent.",
+    ("GET", "/location/sos/{child_user_id}"): "Returns one same-family child's SOS events with parent audit entries.",
+    ("POST", "/location/sos/{sos_id}/resolve"): "Resolves a same-family SOS event with parent audit.",
     ("GET", "/policies/my"): "Returns child rules and local policy state; enforcement is consent-independent.",
     ("GET", "/policies/{child_user_id}"): "Returns parent-managed family rules, not consented telemetry.",
     ("PUT", "/policies/{child_user_id}"): "Writes parent-managed family rules, not consented telemetry.",
@@ -69,6 +76,7 @@ ROUTE_ALLOWLIST = {
     ("GET", "/ai/habits/my"): "Returns the authenticated child's own habit summary.",
     ("POST", "/ai/notifications/screen"): "Screens a child notification preview only after its specific consent is granted.",
     ("GET", "/ai/flagged/{child_user_id}"): "Returns consent-gated scrubbed notification alerts with an audit event.",
+    ("POST", "/ai/flagged/{alert_id}/ack"): "Acknowledges a same-family flagged notification only with child consent.",
 }
 
 

@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
@@ -37,9 +40,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,13 +61,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.guardianai.app.data.ConsentStatus
+import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.AccessibilityMonitor
 import com.guardianai.app.data.FamilyRuleEnforcement
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.hasGrantedConsent
+import com.guardianai.app.data.SosTriggerState
+import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
 import kotlinx.coroutines.delay
@@ -83,8 +96,12 @@ private val childDestinations = listOf(
 @Composable
 fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var batteryExempt by remember { mutableStateOf(false) }
+    var notificationListenerEnabled by remember(context) {
+        mutableStateOf(NotificationConsentStore.isListenerEnabled(context))
+    }
     val isKidsTier = state.ageGroup == "KIDS_6_10"
     val isTeenTier = state.ageGroup == "TEEN_15_17"
     val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
@@ -100,6 +117,14 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             delay(15_000L)
         }
     }
+    LaunchedEffect(lifecycleOwner, viewModel) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(POLICY_SYNC_INTERVAL_MS)
+                viewModel.refreshChildPoliciesNow()
+            }
+        }
+    }
     LaunchedEffect(context) {
         while (true) {
             batteryExempt = try {
@@ -111,6 +136,15 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             delay(2_000L)
         }
     }
+    DisposableEffect(context, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationListenerEnabled = NotificationConsentStore.isListenerEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     Scaffold(
         containerColor = when {
             isKidsTier -> Color(0xFFFFFAF0)
@@ -119,6 +153,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         },
         topBar = {
             TopAppBar(
+                expandedHeight = 88.dp,
                 title = {
                     Column {
                         Text(if (isKidsTier) "Kids Mode" else "Child wellbeing")
@@ -171,8 +206,15 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(contentPadding),
+                .padding(contentPadding)
+                .consumeWindowInsets(contentPadding),
         ) {
+            SosEmergencyCard(
+                sharingLocation = hasGrantedConsent(state.consents, ConsentType.LIVE_LOCATION),
+                triggerState = state.sosTriggerState,
+                locationUnavailable = state.sosLocationUnavailable,
+                onTrigger = { note -> viewModel.triggerSos(context, note) },
+            )
             if (state.session?.role == UserRole.CHILD && !batteryExempt) {
                 GuardianCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,6 +289,104 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
 }
 
 @Composable
+private fun SosEmergencyCard(
+    sharingLocation: Boolean,
+    triggerState: SosTriggerState,
+    locationUnavailable: Boolean,
+    onTrigger: (String) -> Unit,
+) {
+    var showConfirmation by rememberSaveable { mutableStateOf(false) }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
+    var note by rememberSaveable { mutableStateOf("") }
+
+    GuardianCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("SOS Emergency", style = MaterialTheme.typography.titleLarge)
+            StatusPill(
+                label = if (sharingLocation) "Location sharing ON" else "Paused — SOS still active",
+                active = sharingLocation,
+            )
+            Button(
+                onClick = { showConfirmation = true },
+                enabled = triggerState != SosTriggerState.SENDING,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) {
+                Text(if (triggerState == SosTriggerState.SENDING) "Sending SOS…" else "Send Emergency SOS")
+            }
+            if (triggerState == SosTriggerState.SENT) {
+                Text(
+                    if (locationUnavailable) {
+                        "SOS sent. Location could not be determined."
+                    } else {
+                        "SOS sent with current location."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (triggerState == SosTriggerState.FAILED) {
+                Text("SOS could not be sent. Please try again.", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+    if (showConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showConfirmation = false },
+            title = { Text("Emergency SOS") },
+            text = {
+                Text("This will alert your parent immediately. SOS works even when location sharing is paused.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmation = false
+                    showDetails = true
+                }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmation = false }) { Text("Cancel") }
+            },
+        )
+    }
+    if (showDetails) {
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text("Send emergency SOS?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your current location will be included when available.")
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(500) },
+                        label = { Text("Optional message") },
+                        maxLines = 3,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDetails = false
+                        onTrigger(note)
+                        note = ""
+                    },
+                    enabled = triggerState != SosTriggerState.SENDING,
+                ) { Text("Send SOS now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDetails = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
 private fun KidsOverviewScreen(state: GuardianUiState, sharingEnabled: Boolean) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(state.schedules) {
@@ -265,6 +405,7 @@ private fun KidsOverviewScreen(state: GuardianUiState, sharingEnabled: Boolean) 
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item { HabitCoachCard(state) }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -355,6 +496,7 @@ private fun MyUsageScreen(state: GuardianUiState, isTeenTier: Boolean) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        item { HabitCoachCard(state) }
         if (!isTeenTier) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
@@ -525,6 +667,42 @@ private fun MyUsageScreen(state: GuardianUiState, isTeenTier: Boolean) {
 }
 
 @Composable
+private fun HabitCoachCard(state: GuardianUiState) {
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("AI Habit & Study Coach", style = MaterialTheme.typography.titleLarge)
+            val insight = state.childHabitInsight
+            if (insight == null) {
+                Text(
+                    state.childHabitMessage ?: "Today's habit summary is not available yet.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text("Focus score: ${insight.focus_score}/100", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Study")
+                    Text("${insight.study_mins} min")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Entertainment")
+                    Text("${insight.entertainment_mins} min")
+                }
+                Text(insight.coaching_tip, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
 private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val context = LocalContext.current
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -542,7 +720,9 @@ private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianView
         ConsentType.FLAGGED_SEARCHES to "Let your parent see content you choose to share for safety.",
         ConsentType.LIVE_LOCATION to "Share your device's latest available location.",
         ConsentType.LOCATION_HISTORY to "Share saved location history when available.",
-        ConsentType.NOTIFICATIONS to "Share notification information when supported.",
+        ConsentType.NOTIFICATIONS to "Share general notification information when supported.",
+        ConsentType.NOTIFICATION_CONTENT to
+            "Allow short notification previews to be screened for safety. Any alert shown to your parent contains a scrubbed excerpt.",
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -585,7 +765,17 @@ private fun PrivacyConsentScreen(state: GuardianUiState, viewModel: GuardianView
                     }
                     Switch(
                         checked = status == ConsentStatus.GRANTED,
-                        onCheckedChange = { viewModel.updateConsent(permission, it) },
+                        onCheckedChange = { granted ->
+                            viewModel.updateConsent(permission, granted)
+                            if (permission == ConsentType.NOTIFICATION_CONTENT &&
+                                granted &&
+                                !NotificationConsentStore.isListenerEnabled(context)
+                            ) {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                                )
+                            }
+                        },
                         enabled = !state.busy,
                     )
                 }

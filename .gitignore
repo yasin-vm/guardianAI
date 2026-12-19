@@ -51,3 +51,6 @@ mobile/build/
 mobile/app/build/
 *.apk
 *.aab
+
+mobile/.android-m7/
+mobile/.gradle-m7/

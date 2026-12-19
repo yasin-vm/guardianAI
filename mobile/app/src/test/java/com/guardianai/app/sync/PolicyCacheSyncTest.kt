@@ -11,8 +11,8 @@ import org.junit.Test
 
 class PolicyCacheSyncTest {
     @Test
-    fun threeSecondPolicySyncReplacementClearsTheCurrentBlockReason() = runBlocking {
-        assertEquals(3_000L, POLICY_SYNC_INTERVAL_MS)
+    fun fifteenSecondPolicySyncReplacementClearsTheCurrentBlockReason() = runBlocking {
+        assertEquals(15_000L, POLICY_SYNC_INTERVAL_MS)
         val cache = mutableListOf(
             cachedPolicy(CHILD_ID, "com.android.calculator2", "Calculator", blocked = true),
         )
@@ -25,7 +25,7 @@ class PolicyCacheSyncTest {
             ),
         )
 
-        replaceCachedPolicySnapshot(CHILD_ID, emptyList()) { childId, replacement ->
+        replaceCachedPolicySnapshot(CHILD_ID, emptyList(), cache.toList()) { childId, replacement ->
             cache.removeAll { it.childUserId == childId }
             cache.addAll(replacement)
         }
@@ -50,6 +50,7 @@ class PolicyCacheSyncTest {
         replaceCachedPolicySnapshot(
             CHILD_ID,
             listOf(serverPolicy("com.example.video", "Video")),
+            cache.filter { it.childUserId == CHILD_ID },
         ) { childId, replacement ->
             cache.removeAll { it.childUserId == childId }
             cache.addAll(replacement)
@@ -71,7 +72,11 @@ class PolicyCacheSyncTest {
             cachedPolicy(OTHER_CHILD_ID, "com.example.video", "Video", blocked = true),
         )
 
-        replaceCachedPolicySnapshot(CHILD_ID, emptyList()) { childId, replacement ->
+        replaceCachedPolicySnapshot(
+            CHILD_ID,
+            emptyList(),
+            cache.filter { it.childUserId == CHILD_ID },
+        ) { childId, replacement ->
             cache.removeAll { it.childUserId == childId }
             cache.addAll(replacement)
         }
@@ -80,6 +85,20 @@ class PolicyCacheSyncTest {
             listOf(OTHER_CHILD_ID to "com.example.video"),
             cache.map { it.childUserId to it.packageName },
         )
+    }
+
+    @Test
+    fun identicalPolicySnapshotDoesNotRewriteRoomCache() = runBlocking {
+        val existing = listOf(cachedPolicy(CHILD_ID, "com.example.video", "Video", blocked = true))
+        var replaceCount = 0
+
+        replaceCachedPolicySnapshot(
+            CHILD_ID,
+            listOf(serverPolicy("com.example.video", "Video")),
+            existing,
+        ) { _, _ -> replaceCount += 1 }
+
+        assertEquals(0, replaceCount)
     }
 
     private fun serverPolicy(packageName: String, appName: String) = AppPolicyDto(

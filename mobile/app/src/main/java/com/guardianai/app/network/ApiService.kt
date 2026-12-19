@@ -26,6 +26,10 @@ import com.guardianai.app.data.InstalledAppsSyncResponse
 import com.guardianai.app.data.LocationUpdateRequest
 import com.guardianai.app.data.LocationUpdateResponse
 import com.guardianai.app.data.LiveLocationDto
+import com.guardianai.app.data.GeofenceDto
+import com.guardianai.app.data.GeofenceWrite
+import com.guardianai.app.data.SosEventDto
+import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairDeviceResponse
@@ -39,6 +43,11 @@ import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.UsageSummaryDto
 import com.guardianai.app.data.UsageSyncRequest
 import com.guardianai.app.data.UsageSyncResponse
+import com.guardianai.app.data.ChildHabitInsightDto
+import com.guardianai.app.data.ParentHabitInsightDto
+import com.guardianai.app.data.NotificationScreenRequest
+import com.guardianai.app.data.NotificationScreenResponse
+import com.guardianai.app.data.FlaggedNotificationDto
 import com.guardianai.app.data.WatchdogReportRequest
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
@@ -93,6 +102,24 @@ interface ApiService {
         @Query("tz_offset_mins") tzOffsetMins: Int,
     ): UsageSummaryDto
 
+    @GET("ai/habits/my")
+    suspend fun getMyHabitInsight(): ChildHabitInsightDto
+
+    @GET("ai/habits/{childUserId}")
+    suspend fun getChildHabitInsight(
+        @Path("childUserId") childUserId: Int,
+    ): ParentHabitInsightDto
+
+    @POST("ai/notifications/screen")
+    suspend fun screenNotification(
+        @Body request: NotificationScreenRequest,
+    ): NotificationScreenResponse
+
+    @GET("ai/flagged/{childUserId}")
+    suspend fun getFlaggedNotifications(
+        @Path("childUserId") childUserId: Int,
+    ): List<FlaggedNotificationDto>
+
     @GET("location/{childUserId}/live")
     suspend fun getLiveLocation(@Path("childUserId") childUserId: Int): LiveLocationDto
 
@@ -101,6 +128,36 @@ interface ApiService {
 
     @POST("location/update")
     suspend fun updateLocation(@Body request: LocationUpdateRequest): LocationUpdateResponse
+
+    @POST("location/sos")
+    suspend fun triggerSos(@Body request: SosEventWrite): SosEventDto
+
+    @GET("location/sos/{childUserId}")
+    suspend fun getChildSosEvents(
+        @Path("childUserId") childUserId: Int,
+    ): List<SosEventDto>
+
+    @POST("location/sos/{sosId}/resolve")
+    suspend fun resolveSos(@Path("sosId") sosId: Int): SosEventDto
+
+    @POST("location/geofences/{childUserId}")
+    suspend fun createGeofence(
+        @Path("childUserId") childUserId: Int,
+        @Body request: GeofenceWrite,
+    ): GeofenceDto
+
+    @GET("location/geofences/{childUserId}")
+    suspend fun getChildGeofences(
+        @Path("childUserId") childUserId: Int,
+    ): List<GeofenceDto>
+
+    @DELETE("location/geofences/{geofenceId}")
+    suspend fun deleteGeofence(@Path("geofenceId") geofenceId: Int)
+
+    @POST("ai/flagged/{alertId}/ack")
+    suspend fun acknowledgeFlaggedNotification(
+        @Path("alertId") alertId: Int,
+    ): FlaggedNotificationDto
 
     @GET("policies/my")
     suspend fun getMyPolicies(): PoliciesMyResponse

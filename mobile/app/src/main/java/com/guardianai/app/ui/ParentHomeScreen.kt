@@ -1,5 +1,9 @@
 package com.guardianai.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -56,15 +60,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.FamilyMemberDto
+import com.guardianai.app.data.GeofenceWrite
+import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.UserRole
+import com.guardianai.app.data.isValidGeofence
+import com.guardianai.app.data.geofenceDraftError
+import com.guardianai.app.data.selectGeocoderResult
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
+import androidx.core.content.ContextCompat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +161,7 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 }
             }
             when (selectedTab) {
-                0 -> ParentDashboard(state, viewModel)
+                0 -> ParentDashboard(state, viewModel) { selectedTab = 3 }
                 1 -> ParentFamilyScreen(state, viewModel)
                 2 -> ParentRulesScreen(state, viewModel)
                 else -> ParentAlertsScreen(state, viewModel)
@@ -688,6 +699,9 @@ private fun AppPolicyStatusPill(
 
 @Composable
 private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+    var reviewedExpanded by rememberSaveable { mutableStateOf(false) }
+    val unreviewedNotifications = state.flaggedNotifications.filterNot { it.parent_ack }
+    val reviewedNotifications = state.flaggedNotifications.filter { it.parent_ack }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -707,6 +721,13 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 }
             }
         }
+        item {
+            ChildSelector(
+                children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD },
+                selectedChild = state.selectedChild,
+                onSelect = viewModel::selectChild,
+            )
+        }
         val pendingRequests = state.childRequests.filter { it.status == "PENDING" }
         if (pendingRequests.isNotEmpty()) item {
             Text("Extra-time requests", style = MaterialTheme.typography.titleLarge)
@@ -714,7 +735,69 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         items(pendingRequests, key = { "request-${it.id}" }) { request ->
             ExtraTimeRequestCard(request, state.busy, viewModel::resolveChildRequest)
         }
-        if (state.alerts.isEmpty()) {
+        item { Text("Flagged safety alerts", style = MaterialTheme.typography.titleLarge) }
+        if (state.flaggedNotificationsPausedByConsent) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Hidden by child's privacy setting",
+                        modifier = Modifier.padding(18.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else if (state.selectedChild == null) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Select a child to view flagged safety alerts.",
+                        modifier = Modifier.padding(18.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else if (unreviewedNotifications.isEmpty()) {
+            item {
+                Text(
+                    "No unreviewed flagged alerts.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!state.flaggedNotificationsPausedByConsent && state.selectedChild != null) {
+            items(unreviewedNotifications, key = { "flagged-unreviewed-${it.id}" }) { alert ->
+                FlaggedNotificationCard(
+                    alert = alert,
+                    busy = state.busy,
+                    onAcknowledge = viewModel::acknowledgeFlaggedNotification,
+                )
+            }
+        }
+        if (!state.flaggedNotificationsPausedByConsent &&
+            state.selectedChild != null &&
+            reviewedNotifications.isNotEmpty()
+        ) {
+            item {
+                TextButton(onClick = { reviewedExpanded = !reviewedExpanded }) {
+                    Text(
+                        if (reviewedExpanded) {
+                            "Hide reviewed (${reviewedNotifications.size})"
+                        } else {
+                            "Reviewed (${reviewedNotifications.size})"
+                        },
+                    )
+                }
+            }
+            if (reviewedExpanded) {
+                items(reviewedNotifications, key = { "flagged-reviewed-${it.id}" }) { alert ->
+                    FlaggedNotificationCard(alert = alert, busy = true, onAcknowledge = {})
+                }
+            }
+        }
+        if (state.alerts.isEmpty() &&
+            unreviewedNotifications.isEmpty() &&
+            reviewedNotifications.isEmpty()
+        ) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -750,6 +833,38 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FlaggedNotificationCard(
+    alert: com.guardianai.app.data.FlaggedNotificationDto,
+    busy: Boolean,
+    onAcknowledge: (com.guardianai.app.data.FlaggedNotificationDto) -> Unit,
+) {
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase))
+                StatusPill(label = alert.severity.name, active = alert.severity.name == "LOW")
+            }
+            Text(alert.scrubbed_excerpt)
+            Text(
+                alert.source_app,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!alert.parent_ack) {
+                OutlinedButton(
+                    onClick = { onAcknowledge(alert) },
+                    enabled = !busy,
+                ) { Text("Acknowledge") }
             }
         }
     }
@@ -806,7 +921,11 @@ private fun ExtraTimeRequestCard(
 }
 
 @Composable
-private fun ParentDashboard(state: GuardianUiState, viewModel: GuardianViewModel) {
+private fun ParentDashboard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    onViewSafetyAlerts: () -> Unit,
+) {
     val children = state.family?.members.orEmpty().filter {
         it.role == UserRole.CHILD
     }
@@ -828,6 +947,12 @@ private fun ParentDashboard(state: GuardianUiState, viewModel: GuardianViewModel
         item {
             UsageDashboardCard(state)
         }
+        item {
+            ParentAiInsightsCard(state, onViewSafetyAlerts)
+        }
+        item {
+            SafetyNetDashboardCard(state, viewModel)
+        }
         val pendingCount = state.childRequests.count { it.status == "PENDING" }
         if (pendingCount > 0) item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
@@ -844,6 +969,332 @@ private fun ParentDashboard(state: GuardianUiState, viewModel: GuardianViewModel
         }
         item {
             LocationDashboardCard(state)
+        }
+    }
+}
+
+@Composable
+private fun ParentAiInsightsCard(state: GuardianUiState, onViewSafetyAlerts: () -> Unit) {
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("AI Habit Insight", style = MaterialTheme.typography.titleLarge)
+                val unreviewedCount = if (
+                    state.flaggedNotificationsPausedByConsent || state.selectedChild == null
+                ) {
+                    0
+                } else {
+                    state.flaggedNotifications.count { !it.parent_ack }
+                }
+                if (unreviewedCount > 0) {
+                    TextButton(onClick = onViewSafetyAlerts) {
+                        Text("$unreviewedCount new safety alert(s)")
+                    }
+                }
+            }
+            when {
+                state.parentHabitPausedByConsent -> Text(
+                    "Hidden by child's privacy setting",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentHabitInsight != null -> {
+                    val insight = state.parentHabitInsight
+                    Text("Focus score: ${insight.focus_score}/100")
+                    Text("Study ${insight.study_mins} min · Entertainment ${insight.entertainment_mins} min")
+                    Text(insight.parent_insight, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                state.selectedChild == null -> Text("Select a child to see available insights.")
+                else -> Text("Habit insight is not available yet.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianViewModel) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var latitude by rememberSaveable { mutableStateOf("") }
+    var longitude by rememberSaveable { mutableStateOf("") }
+    var radius by rememberSaveable { mutableStateOf("200") }
+    var placeQuery by rememberSaveable { mutableStateOf("") }
+    var advancedCoordinates by rememberSaveable { mutableStateOf(false) }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissions ->
+        if (permissions.values.any { it }) {
+            viewModel.captureParentLocation()
+        } else {
+            viewModel.setGeofenceLocationError("Location permission is needed to use your current location.")
+        }
+    }
+    val childLastLocation = state.childLocation?.devices
+        ?.firstNotNullOfOrNull { device ->
+            val lat = device.latest_lat
+            val lng = device.latest_lng
+            if (lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
+                lat in -90.0..90.0 && lng in -180.0..180.0
+            ) {
+                GeofenceLocation("Child's last known location", lat, lng)
+            } else {
+                null
+            }
+        }
+    LaunchedEffect(state.selectedGeofenceLocation) {
+        state.selectedGeofenceLocation?.let { location ->
+            latitude = location.latitude.toString()
+            longitude = location.longitude.toString()
+        }
+    }
+    val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
+
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Safe Zones & SOS", style = MaterialTheme.typography.titleLarge)
+            Text("SOS Emergency", style = MaterialTheme.typography.titleMedium)
+            if (activeSosEvents.isEmpty()) {
+                Text("No active SOS alerts.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                activeSosEvents.forEach { event ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Emergency SOS from ${state.selectedChild?.name ?: "child"}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        val coords = if (event.latitude != null && event.longitude != null) {
+                            "${event.latitude}, ${event.longitude}"
+                        } else {
+                            "Location unavailable"
+                        }
+                        Text(coords)
+                        event.note?.takeIf(String::isNotBlank)?.let { Text(it) }
+                        Text("Sent ${event.created_at}", style = MaterialTheme.typography.bodySmall)
+                        Button(
+                            onClick = { viewModel.resolveSos(event.id) },
+                            enabled = !state.busy,
+                        ) { Text("Acknowledge / Resolve") }
+                    }
+                }
+            }
+            Text("Safe Zones (Geofences)", style = MaterialTheme.typography.titleMedium)
+            if (state.selectedChild == null) {
+                Text("Select a child to manage safe zones.")
+            } else {
+                if (state.locationPausedByConsent) {
+                    Text(
+                        "Hidden by child's privacy setting",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        "Location sharing is enabled; zone entry and exit alerts are active.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                state.selectedChildGeofences.forEach { zone ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(zone.name, style = MaterialTheme.typography.titleSmall)
+                            Text("${zone.radius_meters} m · ${zone.latitude}, ${zone.longitude}")
+                        }
+                        TextButton(
+                            onClick = { viewModel.deleteGeofence(zone.id) },
+                            enabled = !state.busy,
+                        ) { Text("Remove") }
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it.take(120)
+                        validationError = null
+                    },
+                    label = { Text("Zone name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = placeQuery,
+                    onValueChange = {
+                        placeQuery = it
+                        validationError = null
+                    },
+                    label = { Text("Search place or address") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { viewModel.searchGeofencePlaces(placeQuery) },
+                    enabled = !state.geofenceSearchLoading && placeQuery.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null)
+                    Text(if (state.geofenceSearchLoading) "Searching…" else "Search place")
+                }
+                state.geofencePlaceResults.forEachIndexed { index, _ ->
+                    val result = selectGeocoderResult(state.geofencePlaceResults, index)
+                    if (result != null) {
+                        TextButton(
+                            onClick = {
+                                viewModel.selectGeofenceLocation(result)
+                                validationError = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(result.label)
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        val fineGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val coarseGranted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (fineGranted || coarseGranted) {
+                            viewModel.captureParentLocation()
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        }
+                        validationError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                ) { Text("Use My Current Location") }
+                OutlinedButton(
+                    onClick = {
+                        childLastLocation?.let(viewModel::selectGeofenceLocation)
+                        validationError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = childLastLocation != null,
+                ) { Text("Use Child's Last Known Location") }
+                state.selectedGeofenceLocation?.let { location ->
+                    Text(
+                        "Selected: ${location.label}",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                state.geofenceLocationError?.let { error ->
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(
+                    onClick = { advancedCoordinates = !advancedCoordinates },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        if (advancedCoordinates) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                    )
+                    Text("Advanced (Coordinates)")
+                }
+                if (advancedCoordinates) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = latitude,
+                            onValueChange = { value ->
+                                latitude = value.take(16)
+                                validationError = null
+                                val lat = latitude.toDoubleOrNull()
+                                val lng = longitude.toDoubleOrNull()
+                                if (lat != null && lng != null) {
+                                    viewModel.selectGeofenceLocation(GeofenceLocation("Coordinates", lat, lng))
+                                } else {
+                                    viewModel.clearGeofenceLocation()
+                                }
+                            },
+                            label = { Text("Latitude") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = longitude,
+                            onValueChange = { value ->
+                                longitude = value.take(16)
+                                validationError = null
+                                val lat = latitude.toDoubleOrNull()
+                                val lng = longitude.toDoubleOrNull()
+                                if (lat != null && lng != null) {
+                                    viewModel.selectGeofenceLocation(GeofenceLocation("Coordinates", lat, lng))
+                                } else {
+                                    viewModel.clearGeofenceLocation()
+                                }
+                            },
+                            label = { Text("Longitude") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = radius,
+                    onValueChange = {
+                        radius = it.filter(Char::isDigit).take(4)
+                        validationError = null
+                    },
+                    label = { Text("Radius (100–1,000 m)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val request = GeofenceWrite(
+                    name = name,
+                    latitude = state.selectedGeofenceLocation?.latitude ?: Double.NaN,
+                    longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
+                    radius_meters = radius.toIntOrNull() ?: 0,
+                )
+                Button(
+                    onClick = {
+                        val error = geofenceDraftError(
+                            name,
+                            state.selectedGeofenceLocation,
+                            radius,
+                        )
+                        if (error == null && isValidGeofence(request)) {
+                            viewModel.createGeofence(request)
+                            name = ""
+                            latitude = ""
+                            longitude = ""
+                            placeQuery = ""
+                            validationError = null
+                            viewModel.clearGeofenceLocation()
+                        } else {
+                            validationError = error
+                        }
+                    },
+                    enabled = !state.busy,
+                ) { Text("Add Safe Zone") }
+                validationError?.let { error ->
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }
@@ -956,7 +1407,10 @@ private fun LocationDashboardCard(state: GuardianUiState) {
                 }
             }
             if (state.locationPausedByConsent) {
-                ConsentPausedBanner()
+                Text(
+                    "Hidden by child's privacy setting",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
                 val devices = state.childLocation?.devices.orEmpty()
                 if (devices.isEmpty()) {

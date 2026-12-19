@@ -28,6 +28,9 @@ enum class ConsentType {
 
     @SerialName("notifications")
     NOTIFICATIONS,
+
+    @SerialName("notification_content")
+    NOTIFICATION_CONTENT,
 }
 
 @Serializable
@@ -231,6 +234,68 @@ data class LocationUpdateResponse(
 )
 
 @Serializable
+data class SosEventWrite(
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val accuracy_meters: Float? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class SosEventDto(
+    val id: Int,
+    val family_id: Int,
+    val child_user_id: Int,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val accuracy_meters: Float? = null,
+    val note: String? = null,
+    val resolved: Boolean,
+    val created_at: String,
+    val resolved_at: String? = null,
+)
+
+@Serializable
+data class GeofenceWrite(
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val radius_meters: Int,
+    val notify_on_entry: Boolean = true,
+    val notify_on_exit: Boolean = true,
+)
+
+@Serializable
+data class GeofenceDto(
+    val id: Int,
+    val family_id: Int,
+    val child_user_id: Int,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val radius_meters: Int,
+    val notify_on_entry: Boolean,
+    val notify_on_exit: Boolean,
+    val is_active: Boolean,
+    val created_at: String,
+)
+
+enum class SosTriggerState {
+    READY,
+    SENDING,
+    SENT,
+    FAILED,
+}
+
+fun SosTriggerState.canSubmit(): Boolean = this != SosTriggerState.SENDING
+
+fun isValidGeofence(write: GeofenceWrite): Boolean =
+    write.name.isNotBlank() &&
+        write.latitude.isFinite() && write.latitude in -90.0..90.0 &&
+        write.longitude.isFinite() && write.longitude in -180.0..180.0 &&
+        write.radius_meters in 100..1_000
+
+@Serializable
 data class LocationDeviceDto(
     val device_id: Int,
     val device_name: String,
@@ -417,6 +482,71 @@ data class AlertDto(
     val is_read: Boolean,
     val created_at: String,
 )
+
+@Serializable
+data class ChildHabitInsightDto(
+    val summary_date: String,
+    val study_mins: Int,
+    val entertainment_mins: Int,
+    val other_mins: Int,
+    val focus_score: Int,
+    val coaching_tip: String,
+    val generated_at: String,
+)
+
+@Serializable
+data class ParentHabitInsightDto(
+    val summary_date: String,
+    val study_mins: Int,
+    val entertainment_mins: Int,
+    val other_mins: Int,
+    val focus_score: Int,
+    val parent_insight: String,
+    val generated_at: String,
+)
+
+@Serializable
+enum class NotificationSeverityDto {
+    LOW,
+    MEDIUM,
+    HIGH,
+}
+
+@Serializable
+data class NotificationScreenRequest(
+    val source_app: String,
+    val raw_text: String,
+)
+
+@Serializable
+data class NotificationScreenResponse(
+    val status: String,
+    val flagged: Boolean = false,
+    val alert_id: Int? = null,
+    val severity: NotificationSeverityDto? = null,
+    val category: String? = null,
+    val confidence: Float? = null,
+)
+
+@Serializable
+data class FlaggedNotificationDto(
+    val id: Int,
+    val source_app: String,
+    val scrubbed_excerpt: String,
+    val severity: NotificationSeverityDto,
+    val category: String,
+    val confidence: Float,
+    val parent_ack: Boolean,
+    val created_at: String,
+)
+
+enum class ConsentGatedAccess { AVAILABLE, HIDDEN_BY_PRIVACY, ERROR }
+
+fun consentGatedAccessForHttpCode(statusCode: Int): ConsentGatedAccess = when (statusCode) {
+    in 200..299 -> ConsentGatedAccess.AVAILABLE
+    403 -> ConsentGatedAccess.HIDDEN_BY_PRIVACY
+    else -> ConsentGatedAccess.ERROR
+}
 
 fun hasGrantedConsent(
     consents: List<ConsentPermissionDto>,

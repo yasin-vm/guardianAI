@@ -10,6 +10,7 @@ from app.core.security import get_current_user, require_roles
 from app.db.models import (
     Alert,
     AlertSeverity,
+    AuditResult,
     ConsentPermission,
     ConsentStatus,
     FlaggedNotificationAlert,
@@ -27,6 +28,7 @@ from app.services.ai_engine import (
     screen_and_store_notification,
 )
 from app.services.consent_gatekeeper import require_consent
+from app.services.audit_service import record_audit_event
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -206,3 +208,74 @@ def get_child_flagged_notifications(
         )
     ).all()
     return [FlaggedNotificationRead.model_validate(alert) for alert in alerts]
+
+
+@router.post(
+    "/flagged/{alert_id}/ack",
+    response_model=FlaggedNotificationRead,
+)
+def acknowledge_flagged_notification(
+    alert_id: int,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> FlaggedNotificationRead:
+    if current_user.family_id is None or current_user.id is None:
+        raise HTTPException(status_code=404, detail="Family not found")
+
+    flagged_alert = session.get(FlaggedNotificationAlert, alert_id)
+    child = (
+        session.get(User, flagged_alert.child_user_id)
+        if flagged_alert is not None
+        else None
+    )
+    if (
+        flagged_alert is None
+        or child is None
+        or child.role != UserRole.CHILD
+        or child.family_id != current_user.family_id
+    ):
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=current_user.id,
+            child_user_id=None,
+            action="ACK:notification_content",
+            resource="flagged_content",
+            result=AuditResult.DENIED,
+        )
+        raise HTTPException(status_code=404, detail="Flagged notification not found")
+
+    consent = session.exec(
+        select(ConsentPermission.status).where(
+            ConsentPermission.child_user_id == child.id,
+            ConsentPermission.permission_type == PermissionType.notification_content,
+        )
+    ).first()
+    if consent != ConsentStatus.GRANTED:
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=current_user.id,
+            child_user_id=child.id,
+            action="ACK:notification_content",
+            resource="flagged_content",
+            result=AuditResult.DENIED,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Access paused by child consent (notification_content)",
+        )
+
+    flagged_alert.parent_ack = True
+    session.add(flagged_alert)
+    record_audit_event(
+        session,
+        family_id=current_user.family_id,
+        actor_user_id=current_user.id,
+        child_user_id=child.id,
+        action="ACK:notification_content",
+        resource="flagged_content",
+        result=AuditResult.ALLOWED,
+    )
+    session.refresh(flagged_alert)
+    return FlaggedNotificationRead.model_validate(flagged_alert)

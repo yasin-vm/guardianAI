@@ -450,6 +450,39 @@ class SafeZone(SQLModel, table=True):
 
 
 # --------------------------------------------------------------------------
+# Milestone 8 geofences
+# --------------------------------------------------------------------------
+
+
+class Geofence(SQLModel, table=True):
+    __tablename__ = "geofences"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "latitude >= -90 AND latitude <= 90", name="ck_geofence_latitude"
+        ),
+        sa.CheckConstraint(
+            "longitude >= -180 AND longitude <= 180", name="ck_geofence_longitude"
+        ),
+        sa.CheckConstraint(
+            "radius_meters >= 100 AND radius_meters <= 1000",
+            name="ck_geofence_radius",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    name: str = Field(max_length=120)
+    latitude: float
+    longitude: float
+    radius_meters: int
+    notify_on_entry: bool = Field(default=True)
+    notify_on_exit: bool = Field(default=True)
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
 # 11. emergency_sos
 # --------------------------------------------------------------------------
 
@@ -464,6 +497,44 @@ class EmergencySOS(SQLModel, table=True):
     longitude: float | None = Field(default=None)
     status: SOSStatus = Field(default=SOSStatus.ACTIVE, sa_type=enum_type(SOSStatus))
     triggered_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# Milestone 8 Safety Net SOS events
+# --------------------------------------------------------------------------
+
+
+class SosEvent(SQLModel, table=True):
+    __tablename__ = "sos_events"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "latitude IS NULL OR (latitude >= -90 AND latitude <= 90)",
+            name="ck_sos_event_latitude",
+        ),
+        sa.CheckConstraint(
+            "longitude IS NULL OR (longitude >= -180 AND longitude <= 180)",
+            name="ck_sos_event_longitude",
+        ),
+        sa.CheckConstraint(
+            "(latitude IS NULL) = (longitude IS NULL)",
+            name="ck_sos_event_coordinate_pair",
+        ),
+        sa.CheckConstraint(
+            "accuracy_meters IS NULL OR accuracy_meters >= 0",
+            name="ck_sos_event_accuracy",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    latitude: float | None = Field(default=None)
+    longitude: float | None = Field(default=None)
+    accuracy_meters: float | None = Field(default=None)
+    note: str | None = Field(default=None, sa_type=sa.Text)
+    resolved: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+    resolved_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
 
 
 # --------------------------------------------------------------------------

@@ -54,8 +54,6 @@ class UsageCollectionService : Service() {
             var localCollectionJob: Job? = null
             var lastWatchdogReportAt = 0L
             var lastInstalledAppsSyncAt = 0L
-            var lastPolicyRefreshAt = 0L
-            var policyRefreshJob: Job? = null
             var installedAppsSyncJob: Job? = null
             var watchdogReportJob: Job? = null
             var lastWatchdogInspectAt = 0L
@@ -120,30 +118,6 @@ class UsageCollectionService : Service() {
                     }
                 }
 
-                if (now - lastPolicyRefreshAt >= POLICY_SYNC_INTERVAL_MS &&
-                    policyRefreshJob?.isActive != true
-                ) {
-                    lastPolicyRefreshAt = now
-                    policyRefreshJob = serviceScope.launch {
-                        try {
-                            syncChildPoliciesToCache(
-                                container.api,
-                                database.telemetryDao(),
-                                session.userId,
-                            )
-                            currentForegroundPackage(UsageAccess.isGranted(this@UsageCollectionService))
-                                ?.let { enforcePolicy(it, database) }
-                        } catch (error: HttpException) {
-                            Log.w(TAG, "Policy refresh failed with HTTP ${error.code()}.")
-                        } catch (error: IOException) {
-                            Log.w(TAG, "Policy refresh is waiting for network access.")
-                        } catch (_: SerializationException) {
-                            Log.w(TAG, "Policy refresh returned an unexpected response.")
-                        } catch (error: SQLiteException) {
-                            Log.e(TAG, "Policy refresh could not update the encrypted cache.", error)
-                        }
-                    }
-                }
                 if (interactive && usageGranted && now - lastInstalledAppsSyncAt >= INSTALLED_APPS_SYNC_INTERVAL_MS &&
                     installedAppsSyncJob?.isActive != true
                 ) {
@@ -184,15 +158,17 @@ class UsageCollectionService : Service() {
                     (it - System.currentTimeMillis()).coerceAtLeast(1L)
                 }
                 delay(
-                    delayUntilException?.let { minOf(POLICY_POLL_INTERVAL_MS, it) }
-                        ?: POLICY_POLL_INTERVAL_MS,
+                    delayUntilException?.let { minOf(POLICY_ENFORCEMENT_CHECK_INTERVAL_MS, it) }
+                        ?: POLICY_ENFORCEMENT_CHECK_INTERVAL_MS,
                 )
             }
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
-        START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        GuardianNotificationListenerService.ensureBound(this)
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         collectionJob?.cancel()
@@ -294,7 +270,7 @@ class UsageCollectionService : Service() {
         const val USAGE_SYNC_INTERVAL_MS = 60 * 1000L
         const val LOCAL_COLLECTION_INTERVAL_MS = 60 * 1000L
         const val INSTALLED_APPS_SYNC_INTERVAL_MS = 15 * 60 * 1000L
-        const val POLICY_POLL_INTERVAL_MS = POLICY_SYNC_INTERVAL_MS
+        const val POLICY_ENFORCEMENT_CHECK_INTERVAL_MS = 3_000L
         const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
         const val WATCHDOG_REPORT_INTERVAL_MS = 60 * 1000L
     }

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.Geocoder
 import android.os.BatteryManager
 import android.os.Build
 import android.os.CancellationSignal
@@ -28,6 +29,20 @@ import com.guardianai.app.data.ConsentPermissionDto
 import com.guardianai.app.data.ConsentStatus
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.ConsentUpdateRequest
+import com.guardianai.app.data.ChildHabitInsightDto
+import com.guardianai.app.data.ParentHabitInsightDto
+import com.guardianai.app.data.FlaggedNotificationDto
+import com.guardianai.app.data.GeofenceDto
+import com.guardianai.app.data.GeofenceLocation
+import com.guardianai.app.data.GeofenceWrite
+import com.guardianai.app.data.NotificationConsentStore
+import com.guardianai.app.data.SosEventDto
+import com.guardianai.app.data.SosEventWrite
+import com.guardianai.app.data.SosTriggerState
+import com.guardianai.app.data.canSubmit
+import com.guardianai.app.data.isValidGeofence
+import com.guardianai.app.data.consentGatedAccessForHttpCode
+import com.guardianai.app.data.ConsentGatedAccess
 import com.guardianai.app.data.FamilyDetailsDto
 import com.guardianai.app.data.FamilyRuleCache
 import com.guardianai.app.data.AgeGroupUpdateRequest
@@ -54,8 +69,10 @@ import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
 import com.guardianai.app.sync.FcmRegistration
 import com.guardianai.app.sync.TelemetryWork
+import com.guardianai.app.sync.GuardianNotificationListenerService
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
+import com.guardianai.app.sync.syncChildPoliciesToCache
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +98,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Locale
 import kotlin.coroutines.resume
 
 private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
@@ -114,6 +132,20 @@ data class GuardianUiState(
     val watchdogMessage: String? = null,
     val usagePausedByConsent: Boolean = false,
     val locationPausedByConsent: Boolean = false,
+    val childHabitInsight: ChildHabitInsightDto? = null,
+    val childHabitMessage: String? = null,
+    val parentHabitInsight: ParentHabitInsightDto? = null,
+    val flaggedNotifications: List<FlaggedNotificationDto> = emptyList(),
+    val parentHabitPausedByConsent: Boolean = false,
+    val flaggedNotificationsPausedByConsent: Boolean = false,
+    val selectedChildGeofences: List<GeofenceDto> = emptyList(),
+    val selectedChildSosEvents: List<SosEventDto> = emptyList(),
+    val selectedGeofenceLocation: GeofenceLocation? = null,
+    val geofencePlaceResults: List<GeofenceLocation> = emptyList(),
+    val geofenceSearchLoading: Boolean = false,
+    val geofenceLocationError: String? = null,
+    val sosTriggerState: SosTriggerState = SosTriggerState.READY,
+    val sosLocationUnavailable: Boolean = false,
 )
 
 class GuardianViewModel(application: Application) : AndroidViewModel(application) {
@@ -129,6 +161,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private var parentDashboardRefreshJob: Job? = null
 
     init {
+        GuardianNotificationListenerService.ensureBound(getApplication())
         _state.value.session?.let { activateSession(it) }
     }
 
@@ -178,10 +211,17 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun updateConsent(permission: ConsentType, granted: Boolean) = runAction {
         val status = if (granted) ConsentStatus.GRANTED else ConsentStatus.REVOKED
+        if (permission == ConsentType.NOTIFICATION_CONTENT && !granted) {
+            NotificationConsentStore.cache(getApplication(), false)
+        }
         container.api.updateConsent(
             permission.apiValue(),
             ConsentUpdateRequest(status),
         )
+        if (permission == ConsentType.NOTIFICATION_CONTENT) {
+            NotificationConsentStore.cache(getApplication(), granted)
+            if (granted) GuardianNotificationListenerService.ensureBound(getApplication())
+        }
         if (permission == ConsentType.USAGE_SUMMARY && granted) {
             TelemetryWork.syncNow(getApplication())
         }
@@ -209,12 +249,28 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val selected = _state.value.selectedChild
             ?.let { current -> children.firstOrNull { it.id == current.id } }
             ?: children.firstOrNull()
+        val selectedChildChanged = selected?.id != _state.value.selectedChild?.id
         _state.update {
             it.copy(
                 family = family,
                 selectedChild = selected,
                 selectedChildAgeGroup = selected?.age_group ?: "PRETEEN_11_14",
                 selectedChildInstantLocked = selected?.instant_locked ?: false,
+                childUsage = if (selectedChildChanged) null else it.childUsage,
+                childLocation = if (selectedChildChanged) null else it.childLocation,
+                policies = if (selectedChildChanged) emptyList() else it.policies,
+                childApps = if (selectedChildChanged) emptyList() else it.childApps,
+                childRequests = if (selectedChildChanged) emptyList() else it.childRequests,
+                childSchedules = if (selectedChildChanged) emptyList() else it.childSchedules,
+                usagePausedByConsent = if (selectedChildChanged) false else it.usagePausedByConsent,
+                locationPausedByConsent = if (selectedChildChanged) false else it.locationPausedByConsent,
+                parentHabitInsight = if (selectedChildChanged) null else it.parentHabitInsight,
+                flaggedNotifications = if (selectedChildChanged) emptyList() else it.flaggedNotifications,
+                parentHabitPausedByConsent = if (selectedChildChanged) false else it.parentHabitPausedByConsent,
+                flaggedNotificationsPausedByConsent = if (selectedChildChanged) false else it.flaggedNotificationsPausedByConsent,
+                selectedChildGeofences = if (selectedChildChanged) emptyList() else it.selectedChildGeofences,
+                selectedChildSosEvents = if (selectedChildChanged) emptyList() else it.selectedChildSosEvents,
+                selectedGeofenceLocation = if (selectedChildChanged) null else it.selectedGeofenceLocation,
                 message = if (selected == null) "No paired children yet." else null,
             )
         }
@@ -251,6 +307,23 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 selectedChild = child,
                 selectedChildAgeGroup = child.age_group,
                 selectedChildInstantLocked = child.instant_locked,
+                childUsage = null,
+                childLocation = null,
+                policies = emptyList(),
+                childApps = emptyList(),
+                childRequests = emptyList(),
+                childSchedules = emptyList(),
+                usagePausedByConsent = false,
+                locationPausedByConsent = false,
+                parentHabitInsight = null,
+                flaggedNotifications = emptyList(),
+                parentHabitPausedByConsent = false,
+                flaggedNotificationsPausedByConsent = false,
+                selectedChildGeofences = emptyList(),
+                selectedChildSosEvents = emptyList(),
+                selectedGeofenceLocation = null,
+                geofencePlaceResults = emptyList(),
+                geofenceLocationError = null,
                 message = null,
             )
         }
@@ -467,6 +540,267 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(alerts = updated) }
     }
 
+    fun acknowledgeFlaggedNotification(alert: FlaggedNotificationDto) = runAction {
+        val updated = container.api.acknowledgeFlaggedNotification(alert.id)
+        _state.update { current ->
+            current.copy(
+                flaggedNotifications = current.flaggedNotifications.map {
+                    if (it.id == updated.id) updated else it
+                },
+                message = "Safety alert acknowledged.",
+            )
+        }
+    }
+
+    fun createGeofence(request: GeofenceWrite) = runAction {
+        if (!isValidGeofence(request)) {
+            _state.update {
+                it.copy(message = "Enter a name, valid coordinates, and a radius from 100 to 1,000 metres.")
+            }
+            return@runAction
+        }
+        val childId = _state.value.selectedChild?.id ?: return@runAction
+        val geofence = container.api.createGeofence(childId, request.copy(name = request.name.trim()))
+        _state.update {
+            it.copy(
+                selectedChildGeofences = it.selectedChildGeofences + geofence,
+                message = "Safe zone created.",
+            )
+        }
+    }
+
+    fun searchGeofencePlaces(query: String) {
+        val search = query.trim()
+        if (search.isEmpty()) {
+            _state.update {
+                it.copy(
+                    geofencePlaceResults = emptyList(),
+                    geofenceLocationError = "Enter a place or address to search.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    geofenceSearchLoading = true,
+                    geofencePlaceResults = emptyList(),
+                    geofenceLocationError = null,
+                )
+            }
+            try {
+                val results = withContext(Dispatchers.IO) {
+                    if (!Geocoder.isPresent()) {
+                        emptyList()
+                    } else {
+                        Geocoder(getApplication(), Locale.getDefault())
+                            .getFromLocationName(search, 5)
+                            .orEmpty()
+                            .mapNotNull { address ->
+                                val label = address.getAddressLine(0)
+                                    ?: address.featureName
+                                    ?: search
+                                GeofenceLocation(label, address.latitude, address.longitude)
+                                    .takeIf { it.latitude.isFinite() && it.longitude.isFinite() }
+                            }
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        geofenceSearchLoading = false,
+                        geofencePlaceResults = results,
+                        geofenceLocationError = if (results.isEmpty()) {
+                            "No matching places found. Try a more specific address."
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (error: IOException) {
+                _state.update {
+                    it.copy(
+                        geofenceSearchLoading = false,
+                        geofenceLocationError = "Place search is unavailable. Check your connection and try again.",
+                    )
+                }
+            } catch (error: IllegalArgumentException) {
+                _state.update {
+                    it.copy(
+                        geofenceSearchLoading = false,
+                        geofenceLocationError = "Enter a valid place or address.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectGeofenceLocation(location: GeofenceLocation) {
+        _state.update {
+            it.copy(selectedGeofenceLocation = location, geofenceLocationError = null)
+        }
+    }
+
+    fun clearGeofenceLocation() {
+        _state.update {
+            it.copy(selectedGeofenceLocation = null, geofenceLocationError = null)
+        }
+    }
+
+    fun setGeofenceLocationError(message: String) {
+        _state.update { it.copy(geofenceLocationError = message) }
+    }
+
+    fun captureParentLocation() {
+        viewModelScope.launch {
+            val context = getApplication<Application>()
+            if (!hasLocationPermission(context)) {
+                _state.update {
+                    it.copy(geofenceLocationError = "Allow location access to use your current location.")
+                }
+                return@launch
+            }
+            try {
+                val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                if (!LocationManagerCompat.isLocationEnabled(manager)) {
+                    _state.update {
+                        it.copy(geofenceLocationError = "Turn on Location in phone settings and try again.")
+                    }
+                    return@launch
+                }
+                val providers = manager.getProviders(true).filter { provider ->
+                    provider == LocationManager.GPS_PROVIDER ||
+                        provider == LocationManager.NETWORK_PROVIDER ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            provider == LocationManager.FUSED_PROVIDER)
+                }
+                val location = withContext(Dispatchers.IO) {
+                    providers.mapNotNull(manager::getLastKnownLocation)
+                        .filter(::isRecentLocation)
+                        .maxByOrNull { it.time }
+                        ?: requestFreshLocation(manager, providers)?.takeIf(::isRecentLocation)
+                }
+                if (location == null) {
+                    _state.update {
+                        it.copy(geofenceLocationError = "Could not get a location fix. Try again outdoors.")
+                    }
+                } else {
+                    selectGeofenceLocation(
+                        GeofenceLocation("Your current location", location.latitude, location.longitude),
+                    )
+                }
+            } catch (error: SecurityException) {
+                _state.update {
+                    it.copy(geofenceLocationError = "Android denied access to your current location.")
+                }
+            }
+        }
+    }
+
+    suspend fun refreshChildPoliciesNow() {
+        val session = _state.value.session?.takeIf { it.role == UserRole.CHILD } ?: return
+        try {
+            val response = syncChildPoliciesToCache(
+                container.api,
+                container.database.telemetryDao(),
+                session.userId,
+            )
+            val familyRules = withContext(Dispatchers.IO) {
+                FamilyRuleCache.decode(
+                    container.database.telemetryDao().getFamilyRules(session.userId),
+                )
+            }
+            _state.update { current ->
+                if (current.policies == response.effectivePolicies &&
+                    current.ageGroup == response.age_group &&
+                    current.instantLocked == response.instant_locked &&
+                    current.schedules == familyRules.schedules
+                ) {
+                    current
+                } else {
+                    current.copy(
+                        policies = response.effectivePolicies,
+                        ageGroup = response.age_group,
+                        instantLocked = response.instant_locked,
+                        schedules = familyRules.schedules,
+                    )
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: HttpException) {
+            _state.update {
+                it.copy(
+                    message = "Policy refresh failed (HTTP ${error.code()}).",
+                    messageTone = FeedbackTone.ERROR,
+                )
+            }
+        } catch (error: IOException) {
+            _state.update {
+                it.copy(
+                    message = "Could not refresh family policies. Check the network connection.",
+                    messageTone = FeedbackTone.ERROR,
+                )
+            }
+        } catch (error: SerializationException) {
+            _state.update {
+                it.copy(
+                    message = "GuardianAI returned an invalid policy response.",
+                    messageTone = FeedbackTone.ERROR,
+                )
+            }
+        }
+    }
+
+    fun deleteGeofence(geofenceId: Int) = runAction {
+        container.api.deleteGeofence(geofenceId)
+        _state.update {
+            it.copy(
+                selectedChildGeofences = it.selectedChildGeofences.filterNot { zone ->
+                    zone.id == geofenceId
+                },
+                message = "Safe zone removed.",
+            )
+        }
+    }
+
+    fun resolveSos(sosId: Int) = runAction {
+        val resolved = container.api.resolveSos(sosId)
+        _state.update { current ->
+            current.copy(
+                selectedChildSosEvents = current.selectedChildSosEvents.map {
+                    if (it.id == sosId) resolved else it
+                },
+                message = "SOS acknowledged and resolved.",
+            )
+        }
+    }
+
+    fun triggerSos(context: Context, note: String) = runAction {
+        val current = _state.value
+        if (!current.sosTriggerState.canSubmit()) return@runAction
+        _state.update { it.copy(sosTriggerState = SosTriggerState.SENDING) }
+        val location = getEmergencyLocation(context)
+        container.api.triggerSos(
+            SosEventWrite(
+                latitude = location?.latitude,
+                longitude = location?.longitude,
+                accuracy_meters = location?.accuracy?.takeIf { it.isFinite() && it >= 0f },
+                note = note.trim().takeIf(String::isNotEmpty),
+            ),
+        )
+        _state.update {
+            it.copy(
+                sosTriggerState = SosTriggerState.SENT,
+                sosLocationUnavailable = location == null,
+                message = if (location == null) {
+                    "Emergency SOS sent. Location was unavailable."
+                } else {
+                    "Emergency SOS sent with your current location."
+                },
+            )
+        }
+    }
+
     fun refreshWatchdogStatus(context: Context = getApplication()) {
         DeviceWatchdog.inspect(context)
         _state.update { it.copy(watchdogMessage = DeviceWatchdog.message(context)) }
@@ -589,6 +923,30 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
         _state.update {
             it.copy(message = "Location and battery updated for this phone (${update.battery_level}%).")
+        }
+    }
+
+    private suspend fun getEmergencyLocation(context: Context): Location? {
+        return try {
+            val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            if (!LocationManagerCompat.isLocationEnabled(manager) || !hasLocationPermission(context)) {
+                return null
+            }
+            val providers = manager.getProviders(true).filter { provider ->
+                provider == LocationManager.GPS_PROVIDER ||
+                    provider == LocationManager.NETWORK_PROVIDER ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        provider == LocationManager.FUSED_PROVIDER)
+            }
+            if (providers.isEmpty()) return null
+            withContext(Dispatchers.IO) {
+                providers.mapNotNull(manager::getLastKnownLocation)
+                    .filter(::isRecentLocation)
+                    .maxByOrNull { it.time }
+                    ?: requestFreshLocation(manager, providers)?.takeIf(::isRecentLocation)
+            }
+        } catch (_: SecurityException) {
+            null
         }
     }
 
@@ -732,6 +1090,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         policyObservation?.cancel()
         familyRulesObservation?.cancel()
         container.tokenStore.clearSession()
+        NotificationConsentStore.cache(getApplication(), false)
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync")
         getApplication<Application>().stopService(
@@ -751,11 +1110,15 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 viewModelScope.launch { activateChildSession(session) }
             }
             UserRole.PARENT -> {
+                NotificationConsentStore.cache(getApplication(), false)
                 FcmRegistration.registerIfConfigured(getApplication())
                 viewModelScope.launch { refreshParentDashboard() }
             }
-            UserRole.ADMIN -> _state.update {
-                it.copy(message = "Admin access is not available in the mobile app.")
+            UserRole.ADMIN -> {
+                NotificationConsentStore.cache(getApplication(), false)
+                _state.update {
+                    it.copy(message = "Admin access is not available in the mobile app.")
+                }
             }
         }
     }
@@ -892,11 +1255,34 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun fetchChildData() {
         val consents = container.api.getConsents()
+        NotificationConsentStore.cache(
+            getApplication(),
+            hasGrantedConsent(consents, ConsentType.NOTIFICATION_CONTENT),
+        )
         val auditEntries = container.api.getAuditLog()
-        val policyResponse = container.api.getMyPolicies()
+        val policyResponse = withContext(Dispatchers.IO) {
+            container.api.getMyPolicies()
+        }
+        var childHabitInsight: ChildHabitInsightDto? = null
+        var childHabitMessage: String? = null
+        try {
+            childHabitInsight = container.api.getMyHabitInsight()
+        } catch (error: HttpException) {
+            childHabitMessage = if (error.code() == 503) {
+                "AI Habit Coach is currently disabled."
+            } else {
+                "AI Habit Coach is unavailable right now."
+            }
+        } catch (_: IOException) {
+            childHabitMessage = "AI Habit Coach is unavailable right now."
+        } catch (_: SerializationException) {
+            childHabitMessage = "AI Habit Coach is unavailable right now."
+        }
         val policies = policyResponse.effectivePolicies
         val cachedRules = saveCachedPolicies(policyResponse)
-        val familyRules = FamilyRuleCache.decode(cachedRules)
+        val familyRules = withContext(Dispatchers.IO) {
+            FamilyRuleCache.decode(cachedRules)
+        }
         _state.update {
             it.copy(
                 consents = consents,
@@ -905,6 +1291,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 ageGroup = policyResponse.age_group,
                 instantLocked = policyResponse.instant_locked,
                 schedules = familyRules.schedules,
+                childHabitInsight = childHabitInsight,
+                childHabitMessage = childHabitMessage,
                 message = null,
             )
         }
@@ -917,12 +1305,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun saveCachedPolicies(
         policyResponse: com.guardianai.app.data.PoliciesMyResponse,
-    ): com.guardianai.app.data.CachedFamilyRulesEntity? {
-        val childUserId = _state.value.session?.userId ?: return null
+    ): com.guardianai.app.data.CachedFamilyRulesEntity? = withContext(Dispatchers.IO) {
+        val childUserId = _state.value.session?.userId ?: return@withContext null
         val dao = container.database.telemetryDao()
-        dao.replacePolicies(
-            childUserId,
-            policyResponse.effectivePolicies.map {
+        val replacement = policyResponse.effectivePolicies.map {
                 CachedPolicyEntity(
                     childUserId = childUserId,
                     packageName = it.package_name,
@@ -931,11 +1317,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                     isBlocked = it.is_blocked,
                     updatedAt = it.updated_at,
                 )
-            },
-        )
+            }.sortedBy { it.packageName }
+        if (dao.policiesForChild(childUserId) != replacement) {
+            dao.replacePolicies(childUserId, replacement)
+        }
         val familyRules = FamilyRuleCache.fromResponse(policyResponse, childUserId)
-        dao.saveFamilyRules(familyRules)
-        return familyRules
+        val cachedFamilyRules = dao.getFamilyRules(childUserId)
+        if (cachedFamilyRules == null ||
+            familyRules.copy(updatedAt = cachedFamilyRules.updatedAt) != cachedFamilyRules
+        ) {
+            dao.saveFamilyRules(familyRules)
+        }
+        familyRules
     }
 
     private suspend fun loadParentChildData(child: FamilyMemberDto) {
@@ -943,12 +1336,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val childApps = container.api.getChildApps(child.id)
         val requests = container.api.getChildRequests(child.id)
         val schedules = container.api.getSchedules(child.id)
+        val geofences = container.api.getChildGeofences(child.id)
+        val sosEvents = container.api.getChildSosEvents(child.id)
         _state.update { it.copy(selectedChildAgeGroup = child.age_group, selectedChildInstantLocked = child.instant_locked,
-            childRequests = requests, childSchedules = schedules) }
+            childRequests = requests, childSchedules = schedules,
+            selectedChildGeofences = geofences, selectedChildSosEvents = sosEvents) }
         var usage: UsageSummaryDto? = null
         var location: LiveLocationDto? = null
         var usageError: Throwable? = null
         var locationError: Throwable? = null
+        var parentHabitInsight: ParentHabitInsightDto? = null
+        var flaggedNotifications: List<FlaggedNotificationDto> = emptyList()
+        var parentHabitPausedByConsent = false
+        var flaggedNotificationsPausedByConsent = false
+        var aiDataError: Throwable? = null
 
         try {
             usage = container.api.getUsage(
@@ -973,6 +1374,34 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             locationError = error
         }
 
+        try {
+            parentHabitInsight = container.api.getChildHabitInsight(child.id)
+        } catch (error: HttpException) {
+            if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
+                parentHabitPausedByConsent = true
+            } else {
+                aiDataError = error
+            }
+        } catch (error: IOException) {
+            aiDataError = error
+        } catch (error: SerializationException) {
+            aiDataError = error
+        }
+
+        try {
+            flaggedNotifications = container.api.getFlaggedNotifications(child.id)
+        } catch (error: HttpException) {
+            if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
+                flaggedNotificationsPausedByConsent = true
+            } else if (aiDataError == null) {
+                aiDataError = error
+            }
+        } catch (error: IOException) {
+            if (aiDataError == null) aiDataError = error
+        } catch (error: SerializationException) {
+            if (aiDataError == null) aiDataError = error
+        }
+
         _state.update {
             it.copy(
                 childUsage = usage,
@@ -981,11 +1410,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childApps = childApps,
                 usagePausedByConsent = usage == null && usageError == null,
                 locationPausedByConsent = location == null && locationError == null,
+                parentHabitInsight = parentHabitInsight,
+                flaggedNotifications = flaggedNotifications,
+                parentHabitPausedByConsent = parentHabitPausedByConsent,
+                flaggedNotificationsPausedByConsent = flaggedNotificationsPausedByConsent,
+                selectedChildGeofences = geofences,
+                selectedChildSosEvents = sosEvents,
                 message = null,
             )
         }
         usageError?.let { throw it }
         locationError?.let { throw it }
+        aiDataError?.let { throw it }
     }
 
     private fun runAction(block: suspend () -> Unit) {
@@ -1028,7 +1464,16 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             } catch (error: CancellationException) {
                 throw error
             } finally {
-                _state.update { it.copy(busy = false) }
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        sosTriggerState = if (it.sosTriggerState == SosTriggerState.SENDING) {
+                            SosTriggerState.FAILED
+                        } else {
+                            it.sosTriggerState
+                        },
+                    )
+                }
             }
         }
     }
@@ -1053,6 +1498,7 @@ fun ConsentType.apiValue(): String = when (this) {
     ConsentType.LIVE_LOCATION -> "live_location"
     ConsentType.LOCATION_HISTORY -> "location_history"
     ConsentType.NOTIFICATIONS -> "notifications"
+    ConsentType.NOTIFICATION_CONTENT -> "notification_content"
 }
 
 fun ConsentType.displayName(): String = when (this) {
@@ -1061,6 +1507,7 @@ fun ConsentType.displayName(): String = when (this) {
     ConsentType.LIVE_LOCATION -> "Live location"
     ConsentType.LOCATION_HISTORY -> "Location history"
     ConsentType.NOTIFICATIONS -> "Notification content"
+    ConsentType.NOTIFICATION_CONTENT -> "Notification preview safety checks"
 }
 
 fun ConsentPermissionDto?.isGranted(): Boolean = this?.status == ConsentStatus.GRANTED

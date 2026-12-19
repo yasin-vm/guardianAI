@@ -99,6 +99,9 @@ interface TelemetryDao {
     @Query("SELECT * FROM cached_policies WHERE childUserId = :childUserId ORDER BY appName")
     fun observePolicies(childUserId: Int): Flow<List<CachedPolicyEntity>>
 
+    @Query("SELECT * FROM cached_policies WHERE childUserId = :childUserId ORDER BY packageName")
+    suspend fun policiesForChild(childUserId: Int): List<CachedPolicyEntity>
+
     @Query(
         "SELECT * FROM cached_policies " +
             "WHERE childUserId = :childUserId AND packageName = :packageName",
