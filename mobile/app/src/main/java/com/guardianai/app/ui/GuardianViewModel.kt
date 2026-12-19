@@ -22,6 +22,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.AlertDto
+import com.guardianai.app.data.AiRecommendationDto
 import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.AuditEntryDto
 import com.guardianai.app.data.CachedPolicyEntity
@@ -31,7 +32,9 @@ import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.ConsentUpdateRequest
 import com.guardianai.app.data.ChildHabitInsightDto
 import com.guardianai.app.data.ParentHabitInsightDto
+import com.guardianai.app.data.DigitalBiomarkersDto
 import com.guardianai.app.data.FlaggedNotificationDto
+import com.guardianai.app.data.GlassboxRequestDto
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.GeofenceWrite
@@ -39,6 +42,7 @@ import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.SosTriggerState
+import com.guardianai.app.data.StudyPlanDto
 import com.guardianai.app.data.canSubmit
 import com.guardianai.app.data.isValidGeofence
 import com.guardianai.app.data.unnotifiedActiveSosIds
@@ -102,10 +106,21 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.coroutines.resume
 
 private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
 private const val MAX_LAST_KNOWN_AGE_MILLIS = 2 * 60 * 1_000L
+
+private fun currentUtcOffsetMinutes(): Int =
+    TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+
+private fun aiUnavailableMessage(error: HttpException): String =
+    if (error.code() == 503) {
+        "AI is currently disabled."
+    } else {
+        "AI is unavailable right now."
+    }
 
 enum class FeedbackTone { INFO, SUCCESS, ERROR }
 
@@ -137,7 +152,16 @@ data class GuardianUiState(
     val locationPausedByConsent: Boolean = false,
     val childHabitInsight: ChildHabitInsightDto? = null,
     val childHabitMessage: String? = null,
+    val childDigitalBiomarkers: DigitalBiomarkersDto? = null,
+    val childBiomarkersMessage: String? = null,
+    val childStudyPlan: StudyPlanDto? = null,
+    val childStudyPlanMessage: String? = null,
+    val childGlassboxRequests: List<GlassboxRequestDto> = emptyList(),
+    val childGlassboxMessage: String? = null,
     val parentHabitInsight: ParentHabitInsightDto? = null,
+    val parentDigitalBiomarkers: DigitalBiomarkersDto? = null,
+    val parentAiRecommendations: List<AiRecommendationDto> = emptyList(),
+    val parentAiDisabled: Boolean = false,
     val flaggedNotifications: List<FlaggedNotificationDto> = emptyList(),
     val parentHabitPausedByConsent: Boolean = false,
     val flaggedNotificationsPausedByConsent: Boolean = false,
@@ -276,6 +300,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 usagePausedByConsent = if (selectedChildChanged) false else it.usagePausedByConsent,
                 locationPausedByConsent = if (selectedChildChanged) false else it.locationPausedByConsent,
                 parentHabitInsight = if (selectedChildChanged) null else it.parentHabitInsight,
+                parentDigitalBiomarkers = if (selectedChildChanged) null else it.parentDigitalBiomarkers,
+                parentAiRecommendations = if (selectedChildChanged) emptyList() else it.parentAiRecommendations,
+                parentAiDisabled = if (selectedChildChanged) false else it.parentAiDisabled,
                 flaggedNotifications = if (selectedChildChanged) emptyList() else it.flaggedNotifications,
                 parentHabitPausedByConsent = if (selectedChildChanged) false else it.parentHabitPausedByConsent,
                 flaggedNotificationsPausedByConsent = if (selectedChildChanged) false else it.flaggedNotificationsPausedByConsent,
@@ -343,6 +370,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 usagePausedByConsent = false,
                 locationPausedByConsent = false,
                 parentHabitInsight = null,
+                parentDigitalBiomarkers = null,
+                parentAiRecommendations = emptyList(),
+                parentAiDisabled = false,
                 flaggedNotifications = emptyList(),
                 parentHabitPausedByConsent = false,
                 flaggedNotificationsPausedByConsent = false,
@@ -1292,20 +1322,50 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val policyResponse = withContext(Dispatchers.IO) {
             container.api.getMyPolicies()
         }
+        val tzOffsetMins = currentUtcOffsetMinutes()
         var childHabitInsight: ChildHabitInsightDto? = null
         var childHabitMessage: String? = null
         try {
-            childHabitInsight = container.api.getMyHabitInsight()
+            childHabitInsight = container.api.getMyHabitInsight(tzOffsetMins)
         } catch (error: HttpException) {
-            childHabitMessage = if (error.code() == 503) {
-                "AI Habit Coach is currently disabled."
-            } else {
-                "AI Habit Coach is unavailable right now."
-            }
+            childHabitMessage = aiUnavailableMessage(error)
         } catch (_: IOException) {
             childHabitMessage = "AI Habit Coach is unavailable right now."
         } catch (_: SerializationException) {
             childHabitMessage = "AI Habit Coach is unavailable right now."
+        }
+        var childDigitalBiomarkers: DigitalBiomarkersDto? = null
+        var childBiomarkersMessage: String? = null
+        try {
+            childDigitalBiomarkers = container.api.getMyDigitalBiomarkers(tzOffsetMins)
+        } catch (error: HttpException) {
+            childBiomarkersMessage = aiUnavailableMessage(error)
+        } catch (_: IOException) {
+            childBiomarkersMessage = "AI biomarkers are unavailable right now."
+        } catch (_: SerializationException) {
+            childBiomarkersMessage = "AI biomarkers are unavailable right now."
+        }
+        var childStudyPlan: StudyPlanDto? = null
+        var childStudyPlanMessage: String? = null
+        try {
+            childStudyPlan = container.api.getMyStudyPlan(tzOffsetMins)
+        } catch (error: HttpException) {
+            childStudyPlanMessage = aiUnavailableMessage(error)
+        } catch (_: IOException) {
+            childStudyPlanMessage = "The study plan is unavailable right now."
+        } catch (_: SerializationException) {
+            childStudyPlanMessage = "The study plan is unavailable right now."
+        }
+        var childGlassboxRequests: List<GlassboxRequestDto> = emptyList()
+        var childGlassboxMessage: String? = null
+        try {
+            childGlassboxRequests = container.api.getMyGlassboxRequests()
+        } catch (error: HttpException) {
+            childGlassboxMessage = aiUnavailableMessage(error)
+        } catch (_: IOException) {
+            childGlassboxMessage = "AI request history is unavailable right now."
+        } catch (_: SerializationException) {
+            childGlassboxMessage = "AI request history is unavailable right now."
         }
         val policies = policyResponse.effectivePolicies
         val cachedRules = saveCachedPolicies(policyResponse)
@@ -1322,6 +1382,12 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 schedules = familyRules.schedules,
                 childHabitInsight = childHabitInsight,
                 childHabitMessage = childHabitMessage,
+                childDigitalBiomarkers = childDigitalBiomarkers,
+                childBiomarkersMessage = childBiomarkersMessage,
+                childStudyPlan = childStudyPlan,
+                childStudyPlanMessage = childStudyPlanMessage,
+                childGlassboxRequests = childGlassboxRequests,
+                childGlassboxMessage = childGlassboxMessage,
                 message = null,
             )
         }
@@ -1419,6 +1485,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         var locationPausedByConsent = !fetchLocation && currentState.locationPausedByConsent
         var parentHabitInsight: ParentHabitInsightDto? =
             if (fetchHabitInsight) null else currentState.parentHabitInsight
+        var parentDigitalBiomarkers: DigitalBiomarkersDto? =
+            if (fetchHabitInsight) null else currentState.parentDigitalBiomarkers
+        var parentAiRecommendations: List<AiRecommendationDto> =
+            if (fetchHabitInsight) emptyList() else currentState.parentAiRecommendations
+        var parentAiDisabled = if (fetchHabitInsight) false else currentState.parentAiDisabled
         var flaggedNotifications: List<FlaggedNotificationDto> =
             if (fetchFlaggedNotifications) emptyList() else currentState.flaggedNotifications
         var parentHabitPausedByConsent =
@@ -1456,10 +1527,15 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
         if (fetchHabitInsight) {
             try {
-                parentHabitInsight = container.api.getChildHabitInsight(child.id)
+                parentHabitInsight = container.api.getChildHabitInsight(
+                    child.id,
+                    currentUtcOffsetMinutes(),
+                )
             } catch (error: HttpException) {
                 if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
                     parentHabitPausedByConsent = true
+                } else if (error.code() == 503) {
+                    parentAiDisabled = true
                 } else {
                     aiDataError = error
                 }
@@ -1467,6 +1543,45 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 aiDataError = error
             } catch (error: SerializationException) {
                 aiDataError = error
+            }
+        }
+
+        if (fetchHabitInsight && !parentHabitPausedByConsent && !parentAiDisabled) {
+            try {
+                parentDigitalBiomarkers = container.api.getChildDigitalBiomarkers(
+                    child.id,
+                    currentUtcOffsetMinutes(),
+                )
+            } catch (error: HttpException) {
+                if (error.code() == 403) {
+                    parentHabitPausedByConsent = true
+                } else if (error.code() == 503) {
+                    parentAiDisabled = true
+                } else if (aiDataError == null) {
+                    aiDataError = error
+                }
+            } catch (error: IOException) {
+                if (aiDataError == null) aiDataError = error
+            } catch (error: SerializationException) {
+                if (aiDataError == null) aiDataError = error
+            }
+        }
+
+        if (fetchHabitInsight && !parentHabitPausedByConsent && !parentAiDisabled) {
+            try {
+                parentAiRecommendations = container.api.getChildAiRecommendations(child.id)
+            } catch (error: HttpException) {
+                if (error.code() == 403) {
+                    parentHabitPausedByConsent = true
+                } else if (error.code() == 503) {
+                    parentAiDisabled = true
+                } else if (aiDataError == null) {
+                    aiDataError = error
+                }
+            } catch (error: IOException) {
+                if (aiDataError == null) aiDataError = error
+            } catch (error: SerializationException) {
+                if (aiDataError == null) aiDataError = error
             }
         }
 
@@ -1495,6 +1610,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 usagePausedByConsent = usagePausedByConsent,
                 locationPausedByConsent = locationPausedByConsent,
                 parentHabitInsight = parentHabitInsight,
+                parentDigitalBiomarkers = parentDigitalBiomarkers,
+                parentAiRecommendations = parentAiRecommendations,
+                parentAiDisabled = parentAiDisabled,
                 flaggedNotifications = flaggedNotifications,
                 parentHabitPausedByConsent = parentHabitPausedByConsent,
                 flaggedNotificationsPausedByConsent = flaggedNotificationsPausedByConsent,

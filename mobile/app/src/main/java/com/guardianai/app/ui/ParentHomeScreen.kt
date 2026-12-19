@@ -52,6 +52,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -69,10 +70,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import com.guardianai.app.data.FamilyMemberDto
+import com.guardianai.app.data.AiRecommendationAction
+import com.guardianai.app.data.AiRecommendationDto
+import com.guardianai.app.data.parseAiRecommendationAction
+import com.guardianai.app.data.isDuplicateSchedule
+import com.guardianai.app.data.scheduleDaysLabel
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.SosEventDto
@@ -303,6 +310,22 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                     }, label = { Text(day) })
                 }
             }
+            val normalizedStart = if (start.length == 5) "$start:00" else start
+            val normalizedEnd = if (end.length == 5) "$end:00" else end
+            val isDuplicate = isDuplicateSchedule(
+                schedules = state.childSchedules,
+                scheduleType = scheduleType,
+                daysOfWeek = selectedDays.toList(),
+                startTime = normalizedStart,
+                endTime = normalizedEnd,
+            )
+            if (isDuplicate) {
+                Text(
+                    "This exact schedule already exists.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Text("Allowed apps")
             state.childApps.forEach { app ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -319,12 +342,38 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                     end_time = if (end.length == 5) "$end:00" else end,
                     enabled = true, allowed_packages = allowed.toList(),
                 ))
-            }, enabled = state.selectedChild != null && selectedDays.isNotEmpty() && start.matches(Regex("\\d{2}:\\d{2}")) && end.matches(Regex("\\d{2}:\\d{2}"))) { Text("Create schedule") }
+            }, enabled = state.selectedChild != null && selectedDays.isNotEmpty() &&
+                start.matches(Regex("\\d{2}:\\d{2}")) &&
+                end.matches(Regex("\\d{2}:\\d{2}")) && !isDuplicate) { Text("Create schedule") }
             state.childSchedules.forEach { schedule ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${schedule.schedule_type}: ${schedule.start_time.take(5)}–${schedule.end_time.take(5)}")
-                    FilterChip(schedule.enabled, { viewModel.toggleChildSchedule(schedule, !schedule.enabled) }, label = { Text(if (schedule.enabled) "ON" else "OFF") })
-                    TextButton(onClick = { viewModel.deleteChildSchedule(schedule) }) { Text("Delete") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            "${schedule.schedule_type}: ${schedule.start_time.take(5)}–${schedule.end_time.take(5)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            scheduleDaysLabel(schedule.days_of_week),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilterChip(
+                        selected = schedule.enabled,
+                        onClick = { viewModel.toggleChildSchedule(schedule, !schedule.enabled) },
+                        label = { Text(if (schedule.enabled) "ON" else "OFF") },
+                    )
+                    TextButton(
+                        onClick = { viewModel.deleteChildSchedule(schedule) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Delete") }
                 }
             }
         }
@@ -370,11 +419,21 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("App rules", style = MaterialTheme.typography.titleLarge)
+                    Text("App rules", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Set clear limits for ${selectedChild?.name ?: "your child"}’s apps.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                TextButton(
+                    onClick = { confirmClearAll = true },
+                    enabled = selectedChild != null && !state.busy,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text("Clear all")
                 }
                 IconButton(
                     onClick = viewModel::refreshSelectedChildApps,
@@ -392,26 +451,38 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
             )
         }
         item {
-            Button(
-                onClick = { confirmClearAll = true },
-                enabled = selectedChild != null && !state.busy,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text("Clear All Rules")
-            }
-        }
-        item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Instant Lock / Pause Device", style = MaterialTheme.typography.titleMedium)
-                    Text(if (state.selectedChildInstantLocked) "On — restricted apps are paused" else "Off — normal family rules apply")
-                    Button(onClick = { selectedChild?.let { viewModel.setChildInstantLock(it.id, !state.selectedChildInstantLocked) } }, enabled = selectedChild != null && !state.busy) {
-                        Text(if (state.selectedChildInstantLocked) "Resume device" else "Pause device now")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("Instant Lock", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (state.selectedChildInstantLocked) {
+                                "On · restricted apps paused"
+                            } else {
+                                "Off · family rules apply"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                    Switch(
+                        checked = state.selectedChildInstantLocked,
+                        onCheckedChange = { locked ->
+                            selectedChild?.let {
+                                viewModel.setChildInstantLock(it.id, locked)
+                            }
+                        },
+                        enabled = selectedChild != null && !state.busy,
+                    )
                 }
             }
         }
@@ -422,9 +493,10 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Child experience", style = MaterialTheme.typography.titleMedium)
+                    Text("Child experience", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Changing the age tier applies its app-limit and schedule defaults. Existing schedules are replaced; privacy sharing choices stay unchanged.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(
@@ -514,53 +586,57 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                 )
             }
             items(filteredApps, key = ParentInstalledAppDto::package_name) { app ->
+                val openEditor: () -> Unit = {
+                    editorChoice = when {
+                        app.is_blocked -> RuleEditorChoice.BLOCKED
+                        app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
+                        else -> RuleEditorChoice.ALLOWED
+                    }
+                    timeLimitText = app.time_limit_mins?.toString().orEmpty()
+                    editorApp = app
+                }
+                val status = when {
+                    app.is_blocked -> "Blocked"
+                    app.time_limit_mins != null -> "${app.time_limit_mins} min/day"
+                    else -> "Allowed"
+                }
                 GuardianCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            editorChoice = when {
-                                app.is_blocked -> RuleEditorChoice.BLOCKED
-                                app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
-                                else -> RuleEditorChoice.ALLOWED
-                            }
-                            timeLimitText = app.time_limit_mins?.toString().orEmpty()
-                            editorApp = app
-                        },
+                        .clickable(onClick = openEditor),
                     tonal = false,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
                         ) {
-                            Text(app.app_name, style = MaterialTheme.typography.titleMedium)
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ) {
-                                Text(
-                                    app.category.replaceFirstChar(Char::uppercase),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
+                            Text(
+                                app.app_name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${app.category.replaceFirstChar(Char::uppercase)} · $status",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        AppPolicyStatusPill(
-                            label = when {
-                                app.is_blocked -> "Blocked"
-                                app.time_limit_mins != null -> "${app.time_limit_mins} min/day"
-                                else -> "Allowed"
-                            },
-                            isBlocked = app.is_blocked,
-                            isLimited = !app.is_blocked && app.time_limit_mins != null,
-                        )
+                        IconButton(onClick = openEditor) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = "Edit ${app.app_name} rule",
+                            )
+                        }
                     }
                 }
             }
@@ -758,25 +834,6 @@ private fun ParentRulesScreen(state: GuardianUiState, viewModel: GuardianViewMod
                 TextButton(onClick = { confirmClearAll = false }) { Text("Cancel") }
             },
         )
-    }
-}
-
-@Composable
-private fun AppPolicyStatusPill(
-    label: String,
-    isBlocked: Boolean,
-    isLimited: Boolean,
-) {
-    val (background, foreground) = when {
-        isBlocked -> MaterialTheme.colorScheme.errorContainer to
-            MaterialTheme.colorScheme.onErrorContainer
-        isLimited -> MaterialTheme.colorScheme.tertiaryContainer to
-            MaterialTheme.colorScheme.onTertiaryContainer
-        else -> MaterialTheme.colorScheme.secondaryContainer to
-            MaterialTheme.colorScheme.onSecondaryContainer
-    }
-    Surface(shape = CircleShape, color = background, contentColor = foreground) {
-        Text(label, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -1038,6 +1095,8 @@ private fun ParentDashboard(
         item {
             ParentAiInsightsCard(state, onViewSafetyAlerts)
         }
+        item { ParentDigitalBiomarkersCard(state) }
+        item { ParentAiRecommendationsCard(state, viewModel) }
         item {
             SafetyNetDashboardCard(state, viewModel)
         }
@@ -1102,6 +1161,233 @@ private fun ParentAiInsightsCard(state: GuardianUiState, onViewSafetyAlerts: () 
                 else -> Text("Habit insight is not available yet.")
             }
         }
+    }
+}
+
+@Composable
+private fun ParentDigitalBiomarkersCard(state: GuardianUiState) {
+    var detailsExpanded by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf(false)
+    }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Digital Biomarkers", style = MaterialTheme.typography.titleMedium)
+            when {
+                state.selectedChild == null -> Text(
+                    "Select a child to view their personal-baseline summary.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentHabitPausedByConsent -> Text(
+                    "Hidden by child's privacy setting",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentAiDisabled -> Text(
+                    "AI is currently disabled",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentDigitalBiomarkers == null -> Text(
+                    "Digital biomarkers are not available right now.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> {
+                    val biomarkers = state.parentDigitalBiomarkers
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Risk score ${biomarkers.risk_score}/100")
+                        Text("Fatigue ${biomarkers.digital_fatigue_index}/100")
+                    }
+                    Text(
+                        "Predicted next day: ${biomarkers.predicted_next_day_mins} min",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "Today ${biomarkers.study_mins + biomarkers.entertainment_mins + biomarkers.other_mins} min · " +
+                            "14-day average ${biomarkers.baseline_avg_mins} min/day " +
+                            "(${biomarkers.baseline_days_available} days)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
+                        Text(if (detailsExpanded) "Hide details" else "View score details")
+                    }
+                    if (detailsExpanded) {
+                        if (biomarkers.risk_breakdown.isEmpty()) {
+                            Text(
+                                "No notable contributing signals.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            biomarkers.risk_breakdown.forEach { factor ->
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "${factor.factor.replace('_', ' ')} · ${factor.contribution} points",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                    Text(
+                                        factor.explanation,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class PendingAiRecommendation(
+    val recommendation: AiRecommendationDto,
+    val action: AiRecommendationAction,
+)
+
+@Composable
+private fun ParentAiRecommendationsCard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    var pending by remember { mutableStateOf<PendingAiRecommendation?>(null) }
+    var showUnsupported by remember { mutableStateOf(false) }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("One-Tap AI Suggestions", style = MaterialTheme.typography.titleMedium)
+            when {
+                state.selectedChild == null -> Text(
+                    "Select a child to view suggestions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentHabitPausedByConsent -> Text(
+                    "Hidden by child's privacy setting",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentAiDisabled -> Text(
+                    "AI is currently disabled",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.parentAiRecommendations.isEmpty() -> Text(
+                    "No suggestions are available right now.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> state.parentAiRecommendations.forEach { recommendation ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            recommendation.label,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            recommendation.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = {
+                                val childId = state.selectedChild?.id
+                                val action = childId?.let {
+                                    parseAiRecommendationAction(recommendation, it)
+                                }
+                                if (action == null) {
+                                    showUnsupported = true
+                                } else {
+                                    pending = PendingAiRecommendation(recommendation, action)
+                                }
+                            },
+                            enabled = !state.busy,
+                        ) {
+                            Text("Review & Apply")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pending?.let { confirmation ->
+        val childId = state.selectedChild?.id
+        val actionChildId = when (val action = confirmation.action) {
+            is AiRecommendationAction.SetTimeLimit -> action.childUserId
+            is AiRecommendationAction.CreateBedtime -> action.childUserId
+        }
+        val actionDescription = when (val action = confirmation.action) {
+            is AiRecommendationAction.SetTimeLimit ->
+                "Set ${action.request.app_name} to ${action.request.time_limit_mins} minutes per day."
+            is AiRecommendationAction.CreateBedtime ->
+                "Create a bedtime schedule for ${scheduleDaysLabel(action.request.days_of_week)}, " +
+                    "${action.request.start_time.take(5)}–${action.request.end_time.take(5)}."
+        }
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("Review this suggestion") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(confirmation.recommendation.reason)
+                    Text(actionDescription)
+                    Text(
+                        "Nothing changes unless you confirm.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (val action = confirmation.action) {
+                            is AiRecommendationAction.SetTimeLimit -> viewModel.savePolicy(
+                                childUserId = action.childUserId,
+                                packageName = action.request.package_name,
+                                appName = action.request.app_name,
+                                timeLimitMins = action.request.time_limit_mins,
+                                isBlocked = action.request.is_blocked,
+                            )
+                            is AiRecommendationAction.CreateBedtime -> {
+                                if (childId == action.childUserId) {
+                                    viewModel.createChildSchedule(action.request)
+                                } else {
+                                    showUnsupported = true
+                                }
+                            }
+                        }
+                        pending = null
+                    },
+                    enabled = !state.busy && childId == actionChildId,
+                ) {
+                    Text("Apply suggestion")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text("Cancel") }
+            },
+        )
+    }
+    if (showUnsupported) {
+        AlertDialog(
+            onDismissRequest = { showUnsupported = false },
+            title = { Text("Suggestion unavailable") },
+            text = {
+                Text("This suggestion does not match a supported rule or schedule action. Refresh and try again.")
+            },
+            confirmButton = {
+                TextButton(onClick = { showUnsupported = false }) { Text("OK") }
+            },
+        )
     }
 }
 

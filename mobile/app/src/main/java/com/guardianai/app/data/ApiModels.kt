@@ -4,6 +4,15 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 @Serializable
 enum class UserRole {
@@ -466,6 +475,132 @@ data class PolicyWriteRequest(
     val is_blocked: Boolean,
 )
 
+sealed class AiRecommendationAction {
+    data class SetTimeLimit(
+        val childUserId: Int,
+        val request: PolicyWriteRequest,
+    ) : AiRecommendationAction()
+
+    data class CreateBedtime(
+        val childUserId: Int,
+        val request: ScheduleWriteRequest,
+    ) : AiRecommendationAction()
+}
+
+fun parseAiRecommendationAction(
+    recommendation: AiRecommendationDto,
+    childUserId: Int,
+): AiRecommendationAction? {
+    if (childUserId <= 0) return null
+    val parameters = recommendation.parameters
+    val method = parameters["method"].stringValue() ?: return null
+    val path = parameters["path"].stringValue() ?: return null
+    val body = parameters["body"] as? JsonObject ?: return null
+
+    return when (recommendation.action_type) {
+        "SET_TIME_LIMIT" -> {
+            if (method != "PUT" || path != "/policies/$childUserId") return null
+            val packageName = body["package_name"].stringValue()?.takeIf(String::isNotBlank)
+                ?: return null
+            val appName = body["app_name"].stringValue()?.takeIf(String::isNotBlank)
+                ?: return null
+            val timeLimit = body["time_limit_mins"].intValue() ?: return null
+            val isBlocked = body["is_blocked"].booleanValue() ?: return null
+            if (timeLimit < 0 || isBlocked) return null
+            AiRecommendationAction.SetTimeLimit(
+                childUserId,
+                PolicyWriteRequest(
+                    package_name = packageName,
+                    app_name = appName,
+                    time_limit_mins = timeLimit,
+                    is_blocked = false,
+                ),
+            )
+        }
+
+        "CREATE_BEDTIME" -> {
+            if (method != "POST" || path != "/policies/schedules/$childUserId") return null
+            if (body["schedule_type"].stringValue() != "BEDTIME") return null
+            val days = (body["days_of_week"] as? JsonArray)
+                ?.map { it.intValue() ?: return null }
+                ?: return null
+            val start = body["start_time"].stringValue()?.takeIf(::isValidScheduleTime)
+                ?: return null
+            val end = body["end_time"].stringValue()?.takeIf(::isValidScheduleTime)
+                ?: return null
+            val enabled = body["enabled"].booleanValue() ?: return null
+            val allowedPackages = (body["allowed_packages"] as? JsonArray)
+                ?.map { it.stringValue() ?: return null }
+                ?: return null
+            if (
+                days.isEmpty() || days.any { it !in 0..6 } ||
+                days.distinct().size != days.size || start == end || !enabled
+            ) {
+                return null
+            }
+            AiRecommendationAction.CreateBedtime(
+                childUserId,
+                ScheduleWriteRequest(
+                    schedule_type = "BEDTIME",
+                    days_of_week = days,
+                    start_time = start,
+                    end_time = end,
+                    enabled = true,
+                    allowed_packages = allowedPackages,
+                ),
+            )
+        }
+
+        else -> null
+    }
+}
+
+private fun JsonElement?.stringValue(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private fun JsonElement?.intValue(): Int? =
+    (this as? JsonPrimitive)?.intOrNull
+
+private fun JsonElement?.booleanValue(): Boolean? =
+    (this as? JsonPrimitive)?.booleanOrNull
+
+private fun isValidScheduleTime(value: String): Boolean =
+    value.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?"))
+
+private val glassboxPayloadJson = Json { prettyPrint = true }
+
+fun formatGlassboxPayload(payload: JsonObject): String =
+    glassboxPayloadJson.encodeToString(JsonElement.serializer(), payload)
+
+fun scheduleDaysLabel(days: List<Int>): String {
+    val selected = days.toSet()
+    return when (selected) {
+        (0..6).toSet() -> "Daily"
+        (0..4).toSet() -> "Weekdays"
+        setOf(5, 6) -> "Weekends"
+        else -> days.distinct().sorted().mapNotNull { day ->
+            listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").getOrNull(day)
+        }.joinToString(" · ")
+    }
+}
+
+fun isDuplicateSchedule(
+    schedules: List<ScheduleDto>,
+    scheduleType: String,
+    daysOfWeek: List<Int>,
+    startTime: String,
+    endTime: String,
+): Boolean {
+    val days = daysOfWeek.toSet()
+    if (days.isEmpty()) return false
+    return schedules.any { schedule ->
+        schedule.schedule_type == scheduleType &&
+            schedule.days_of_week.toSet() == days &&
+            schedule.start_time.take(5) == startTime.take(5) &&
+            schedule.end_time.take(5) == endTime.take(5)
+    }
+}
+
 @Serializable
 data class WatchdogReportRequest(
     val event_type: String,
@@ -503,6 +638,76 @@ data class ParentHabitInsightDto(
     val focus_score: Int,
     val parent_insight: String,
     val generated_at: String,
+)
+
+@Serializable
+data class RiskFactorDto(
+    val factor: String,
+    val contribution: Int,
+    val explanation: String,
+)
+
+@Serializable
+data class DigitalBiomarkersDto(
+    val summary_date: String,
+    val study_mins: Int,
+    val entertainment_mins: Int,
+    val other_mins: Int,
+    val baseline_avg_mins: Int,
+    val baseline_study_avg_mins: Int,
+    val baseline_entertainment_avg_mins: Int,
+    val baseline_other_avg_mins: Int,
+    val baseline_days_available: Int,
+    val late_night_ratio: Double?,
+    val late_night_data_available: Boolean,
+    val late_night_data_note: String,
+    val entertainment_spike_ratio: Double?,
+    val digital_fatigue_index: Int,
+    val anomaly_detected: Boolean,
+    val anomaly_explanation: String,
+    val risk_score: Int,
+    val risk_breakdown: List<RiskFactorDto>,
+    val predicted_next_day_mins: Int,
+    val summary_text: String,
+    val recommendation: String,
+    val generated_at: String,
+)
+
+@Serializable
+data class GlassboxRequestDto(
+    val created_at: String,
+    val payload: JsonObject,
+)
+
+@Serializable
+data class StudyPlanBlockDto(
+    val block_number: Int,
+    val start_time: String,
+    val end_time: String,
+    val focus: String,
+)
+
+@Serializable
+data class StudyPlanDto(
+    val local_date: String,
+    val age_group: String,
+    val focus_block_mins: Int,
+    val break_mins: Int,
+    val blocks: List<StudyPlanBlockDto>,
+    val recent_usage_study_mins: Int,
+    val recent_usage_entertainment_mins: Int,
+    val recent_usage_other_mins: Int,
+    val recent_usage_days_available: Int,
+    val encouraging_tip: String,
+)
+
+@Serializable
+data class AiRecommendationDto(
+    val action_type: String,
+    val label: String,
+    val reason: String,
+    val parameters: JsonObject,
+    val requires_parent_confirmation: Boolean,
 )
 
 @Serializable

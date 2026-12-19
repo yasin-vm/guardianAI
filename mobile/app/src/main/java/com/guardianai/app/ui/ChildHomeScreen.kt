@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
@@ -75,6 +76,8 @@ import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.data.SosTriggerState
+import com.guardianai.app.data.formatGlassboxPayload
+import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
@@ -423,6 +426,9 @@ private fun KidsOverviewScreen(
     ) {
         item { ChildStatusCards(state, batteryExempt) }
         item { HabitCoachCard(state) }
+        item { DigitalBiomarkersCard(state) }
+        item { PrivateStudyPlanCard(state) }
+        item { GlassboxCard(state) }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -719,6 +725,186 @@ private fun HabitCoachCard(state: GuardianUiState) {
                     Text("${insight.entertainment_mins} min")
                 }
                 Text(insight.coaching_tip, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DigitalBiomarkersCard(state: GuardianUiState) {
+    var detailsExpanded by rememberSaveable { mutableStateOf(false) }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("14-Day Personal Biomarkers", style = MaterialTheme.typography.titleMedium)
+            val biomarkers = state.childDigitalBiomarkers
+            if (biomarkers == null) {
+                Text(
+                    state.childBiomarkersMessage ?: "Your personal baseline is not available yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Risk score", style = MaterialTheme.typography.bodyMedium)
+                    Text("${biomarkers.risk_score}/100", fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Digital fatigue", style = MaterialTheme.typography.bodyMedium)
+                    Text("${biomarkers.digital_fatigue_index}/100")
+                }
+                Text(
+                    "Predicted next day: ${biomarkers.predicted_next_day_mins} min",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "Today ${biomarkers.study_mins + biomarkers.entertainment_mins + biomarkers.other_mins} min · " +
+                        "14-day average ${biomarkers.baseline_avg_mins} min/day " +
+                        "(${biomarkers.baseline_days_available} days)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (biomarkers.anomaly_detected) {
+                    Text(
+                        biomarkers.anomaly_explanation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
+                    Text(if (detailsExpanded) "Hide score details" else "Why this score?")
+                }
+                if (detailsExpanded) {
+                    if (biomarkers.risk_breakdown.isEmpty()) {
+                        Text(
+                            "No notable contributing signals today.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        biomarkers.risk_breakdown.forEach { factor ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${factor.factor.replace('_', ' ')} · ${factor.contribution} points",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Text(
+                                    factor.explanation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivateStudyPlanCard(state: GuardianUiState) {
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Private Study Planner", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Private — parents cannot see this",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            val plan = state.childStudyPlan
+            if (plan == null) {
+                Text(
+                    state.childStudyPlanMessage ?: "Your focus plan is not available yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    "${plan.focus_block_mins} min focus · ${plan.break_mins} min break",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                plan.blocks.forEach { block ->
+                    Text(
+                        "${block.start_time}–${block.end_time} · ${block.focus}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    plan.encouraging_tip,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassboxCard(state: GuardianUiState) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(
+                    if (expanded) {
+                        "Hide exact anonymized JSON sent to AI"
+                    } else {
+                        "See exact anonymized JSON sent to AI"
+                    },
+                )
+            }
+            if (expanded) {
+                when {
+                    state.childGlassboxMessage != null -> Text(
+                        state.childGlassboxMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    state.childGlassboxRequests.isEmpty() -> Text(
+                        "No AI request has been logged yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    else -> state.childGlassboxRequests.forEach { request ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                formatLocalTimestamp(request.created_at),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Text(
+                                    formatGlassboxPayload(request.payload),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

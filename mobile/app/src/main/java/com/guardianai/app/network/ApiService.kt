@@ -45,6 +45,10 @@ import com.guardianai.app.data.UsageSyncRequest
 import com.guardianai.app.data.UsageSyncResponse
 import com.guardianai.app.data.ChildHabitInsightDto
 import com.guardianai.app.data.ParentHabitInsightDto
+import com.guardianai.app.data.DigitalBiomarkersDto
+import com.guardianai.app.data.GlassboxRequestDto
+import com.guardianai.app.data.StudyPlanDto
+import com.guardianai.app.data.AiRecommendationDto
 import com.guardianai.app.data.NotificationScreenRequest
 import com.guardianai.app.data.NotificationScreenResponse
 import com.guardianai.app.data.FlaggedNotificationDto
@@ -103,12 +107,39 @@ interface ApiService {
     ): UsageSummaryDto
 
     @GET("ai/habits/my")
-    suspend fun getMyHabitInsight(): ChildHabitInsightDto
+    suspend fun getMyHabitInsight(
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): ChildHabitInsightDto
 
     @GET("ai/habits/{childUserId}")
     suspend fun getChildHabitInsight(
         @Path("childUserId") childUserId: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
     ): ParentHabitInsightDto
+
+    @GET("ai/biomarkers/my")
+    suspend fun getMyDigitalBiomarkers(
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): DigitalBiomarkersDto
+
+    @GET("ai/biomarkers/{childUserId}")
+    suspend fun getChildDigitalBiomarkers(
+        @Path("childUserId") childUserId: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): DigitalBiomarkersDto
+
+    @GET("ai/glassbox/my")
+    suspend fun getMyGlassboxRequests(): List<GlassboxRequestDto>
+
+    @GET("ai/study-plan/my")
+    suspend fun getMyStudyPlan(
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): StudyPlanDto
+
+    @GET("ai/recommendations/{childUserId}")
+    suspend fun getChildAiRecommendations(
+        @Path("childUserId") childUserId: Int,
+    ): List<AiRecommendationDto>
 
     @POST("ai/notifications/screen")
     suspend fun screenNotification(
