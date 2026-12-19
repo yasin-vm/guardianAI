@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.FamilyMemberDto
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceLocation
+import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.isValidGeofence
@@ -823,7 +824,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                     }
                     Text(alert.message)
                     Text(
-                        alert.created_at,
+                        formatLocalTimestamp(alert.created_at),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -857,6 +858,11 @@ private fun FlaggedNotificationCard(
             Text(alert.scrubbed_excerpt)
             Text(
                 alert.source_app,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                formatLocalTimestamp(alert.created_at),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1080,7 +1086,10 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                         }
                         Text(coords)
                         event.note?.takeIf(String::isNotBlank)?.let { Text(it) }
-                        Text("Sent ${event.created_at}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Sent ${formatLocalTimestamp(event.created_at)}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         Button(
                             onClick = { viewModel.resolveSos(event.id) },
                             enabled = !state.busy,

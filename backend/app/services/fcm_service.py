@@ -54,6 +54,7 @@ def send_fcm(
     data: dict[str, str],
     title: str | None = None,
     body: str | None = None,
+    android_channel_id: str | None = None,
 ) -> None:
     """Send an Android high-priority message; missing config is a safe no-op."""
     if not token:
@@ -64,10 +65,18 @@ def send_fcm(
     try:
         from firebase_admin import messaging
 
+        android_notification = (
+            messaging.AndroidNotification(channel_id=android_channel_id)
+            if android_channel_id is not None
+            else None
+        )
         message = messaging.Message(
             token=token,
             data=data,
-            android=messaging.AndroidConfig(priority="high"),
+            android=messaging.AndroidConfig(
+                priority="high",
+                notification=android_notification,
+            ),
             notification=(
                 messaging.Notification(title=title, body=body)
                 if title is not None and body is not None
@@ -107,6 +116,17 @@ def send_family_notification(
             data={"type": data_type},
             title=title,
             body=body,
+            android_channel_id=(
+                "guardian_emergency_alerts"
+                if data_type
+                in {
+                    "SOS_EMERGENCY",
+                    "GEOFENCE_ENTRY",
+                    "GEOFENCE_EXIT",
+                    "FLAGGED_NOTIFICATION",
+                }
+                else None
+            ),
         )
 
 

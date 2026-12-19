@@ -240,9 +240,25 @@ def test_geofence_validation_and_role_denial(
 
 
 def test_geofence_transitions_alert_once_and_require_live_location_consent(
-    client: TestClient, session: Session
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     family = _family(client, "geofencetransitions")
+    notifications: list[tuple[int, str, str, str]] = []
+
+    def capture_notification(
+        _session: Session,
+        family_id: int,
+        *,
+        title: str,
+        body: str,
+        data_type: str,
+    ) -> None:
+        notifications.append((family_id, data_type, title, body))
+
+    monkeypatch.setattr(
+        "app.routers.location.send_family_notification",
+        capture_notification,
+    )
     created = client.post(
         f"/location/geofences/{family['child_id']}",
         json={
@@ -276,6 +292,10 @@ def test_geofence_transitions_alert_once_and_require_live_location_consent(
         "GEOFENCE_EXIT",
     ]
     assert all(alert.severity == AlertSeverity.WARNING for alert in transitions)
+    assert [(item[1], item[2], item[3]) for item in notifications] == [
+        ("GEOFENCE_ENTRY", "Safe zone entered", "School"),
+        ("GEOFENCE_EXIT", "Safe zone exited", "School"),
+    ]
 
     revoked = client.put(
         "/consent/live_location",
@@ -296,9 +316,25 @@ def test_geofence_transitions_alert_once_and_require_live_location_consent(
 
 
 def test_sos_works_without_location_consent_and_is_auditable(
-    client: TestClient, session: Session
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     family = _family(client, "sos")
+    notifications: list[tuple[int, str, str, str]] = []
+
+    def capture_notification(
+        _session: Session,
+        family_id: int,
+        *,
+        title: str,
+        body: str,
+        data_type: str,
+    ) -> None:
+        notifications.append((family_id, data_type, title, body))
+
+    monkeypatch.setattr(
+        "app.routers.location.send_family_notification",
+        capture_notification,
+    )
     created = client.post(
         "/location/sos",
         json={
@@ -325,6 +361,12 @@ def test_sos_works_without_location_consent_and_is_auditable(
     }
     assert event["child_user_id"] == family["child_id"]
     assert event["resolved"] is False
+    assert len(notifications) == 1
+    assert notifications[0][1:] == (
+        "SOS_EMERGENCY",
+        "Emergency SOS",
+        "A child has sent an emergency SOS.",
+    )
     assert session.exec(
         select(ConsentPermission).where(
             ConsentPermission.child_user_id == family["child_id"],
@@ -417,6 +459,55 @@ def test_sos_works_without_location_consent_and_is_auditable(
     ).one()
     assert resolution_audit.actor_user_id == family["parent_id"]
     assert resolution_audit.resource == "emergency_sos"
+
+
+def test_sos_succeeds_when_fcm_is_unconfigured(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    family = _family(client, "sosnofcm")
+    parent = session.get(User, family["parent_id"])
+    assert parent is not None
+    parent.fcm_token = "test-parent-token"
+    session.add(parent)
+    session.commit()
+
+    calls = 0
+    from app.services import fcm_service
+    from app.routers import location as location_router
+
+    original_send_family_notification = location_router.send_family_notification
+
+    def observe_notification(
+        db_session: Session,
+        family_id: int,
+        *,
+        title: str,
+        body: str,
+        data_type: str,
+    ) -> None:
+        nonlocal calls
+        calls += 1
+        original_send_family_notification(
+            db_session,
+            family_id,
+            title=title,
+            body=body,
+            data_type=data_type,
+        )
+
+    monkeypatch.setattr(location_router, "send_family_notification", observe_notification)
+    monkeypatch.setattr(fcm_service, "_get_firebase_app", lambda: None)
+
+    response = client.post(
+        "/location/sos",
+        json={"note": "The user-supplied note must not be sent as push content."},
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 201, response.text
+    assert calls == 1
 
 
 def test_sos_validation_family_scope_and_role_denial(

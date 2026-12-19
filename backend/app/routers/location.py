@@ -24,6 +24,7 @@ from app.db.session import get_session
 from app.services.device_telemetry import get_owned_device, require_child_consent
 from app.services.consent_gatekeeper import require_consent
 from app.services.audit_service import record_audit_event
+from app.services.fcm_service import send_family_notification
 
 router = APIRouter(prefix="/location", tags=["location"])
 
@@ -293,6 +294,7 @@ def update_child_location(
     device.last_seen_at = updated_at
     session.add(device)
 
+    notifications: list[tuple[str, str, str]] = []
     if (
         previous_latitude is not None
         and previous_longitude is not None
@@ -332,11 +334,12 @@ def update_child_location(
             if (entered and geofence.notify_on_entry) or (
                 not entered and geofence.notify_on_exit
             ):
+                data_type = "GEOFENCE_ENTRY" if entered else "GEOFENCE_EXIT"
                 session.add(
                     Alert(
                         family_id=current_user.family_id,
                         child_user_id=current_user.id,
-                        alert_type="GEOFENCE_ENTRY" if entered else "GEOFENCE_EXIT",
+                        alert_type=data_type,
                         severity=AlertSeverity.WARNING,
                         message=(
                             "A child entered a configured geofence."
@@ -346,7 +349,23 @@ def update_child_location(
                         created_at=updated_at,
                     )
                 )
+                notifications.append(
+                    (
+                        data_type,
+                        "Safe zone entered" if entered else "Safe zone exited",
+                        geofence.name,
+                    )
+                )
     session.commit()
+    if current_user.family_id is not None:
+        for data_type, title, body in notifications:
+            send_family_notification(
+                session,
+                current_user.family_id,
+                title=title,
+                body=body,
+                data_type=data_type,
+            )
     return LocationUpdateResponse(
         device_id=payload.device_id,
         latest_lat=payload.latitude,
@@ -444,7 +463,15 @@ def create_sos_event(
         resource="emergency_sos",
         result=AuditResult.ALLOWED,
     )
+    session.commit()
     session.refresh(event)
+    send_family_notification(
+        session,
+        current_user.family_id,
+        title="Emergency SOS",
+        body="A child has sent an emergency SOS.",
+        data_type="SOS_EMERGENCY",
+    )
     return SosEventRead.model_validate(event)
 
 
