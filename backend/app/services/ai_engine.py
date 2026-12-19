@@ -170,12 +170,21 @@ def _minutes_bucket(minutes: int) -> str:
     return f"{lower}-{lower + 29}" if minutes else "0"
 
 
-def _log_gemini_payload(session: Session, payload: dict[str, Any]) -> None:
+def _log_gemini_payload(
+    session: Session,
+    payload: dict[str, Any],
+    *,
+    child_user_id: int,
+) -> None:
     session.add(
         SystemLogAndConfig(
             ai_service_enabled=True,
             event_type="GEMINI_REQUEST",
-            details=json.dumps(payload, sort_keys=True, separators=(",", ":")),
+            details=json.dumps(
+                {"child_user_id": child_user_id, "payload": payload},
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
             created_at=utcnow(),
         )
     )
@@ -188,6 +197,8 @@ def _gemini_parent_insight(
     entertainment: int,
     other: int,
     focus: int,
+    *,
+    child_user_id: int,
 ) -> str:
     aggregate = {
         "study_minutes": _minutes_bucket(study),
@@ -211,7 +222,7 @@ def _gemini_parent_insight(
         ],
         "generationConfig": {"maxOutputTokens": 100, "temperature": 0.2},
     }
-    _log_gemini_payload(session, payload)
+    _log_gemini_payload(session, payload, child_user_id=child_user_id)
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent"
@@ -274,7 +285,12 @@ def analyze_habit_summary(
     if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
         try:
             parent_insight = _gemini_parent_insight(
-                session, study, entertainment, other, focus
+                session,
+                study,
+                entertainment,
+                other,
+                focus,
+                child_user_id=child.id,
             )
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
             parent_insight = _parent_fallback(study, entertainment, other, focus)

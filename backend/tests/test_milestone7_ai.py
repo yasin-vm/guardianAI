@@ -214,7 +214,10 @@ def test_habit_insight_cache_skips_gemini_until_stale_or_usage_changes(
         entertainment: int,
         other: int,
         focus: int,
+        *,
+        child_user_id: int,
     ) -> str:
+        assert child_user_id == child.id
         gemini_calls.append((study, entertainment, other, focus))
         return "Updated aggregate insight"
 

@@ -1,6 +1,8 @@
 """Privacy-gated habit insights and consented notification-preview screening."""
 
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,10 +15,15 @@ from app.db.models import (
     AuditResult,
     ConsentPermission,
     ConsentStatus,
+    Device,
     FlaggedNotificationAlert,
     HabitInsight,
     NotificationSeverity,
     PermissionType,
+    ScheduleRule,
+    ScheduleType,
+    SystemLogAndConfig,
+    UsageLog,
     User,
     UserRole,
     utcnow,
@@ -24,10 +31,12 @@ from app.db.models import (
 from app.db.session import get_session
 from app.services.ai_engine import (
     analyze_habit_summary,
+    habit_breakdown,
     habit_summary_date,
     is_ai_engine_enabled,
     screen_and_store_notification,
 )
+from app.services.biomarkers import calculate_digital_biomarkers
 from app.services.consent_gatekeeper import require_consent
 from app.services.audit_service import record_audit_event
 
@@ -87,6 +96,70 @@ class FlaggedNotificationRead(BaseModel):
     created_at: datetime
 
 
+class RiskFactorRead(BaseModel):
+    factor: str
+    contribution: int
+    explanation: str
+
+
+class DigitalBiomarkersRead(BaseModel):
+    summary_date: date
+    study_mins: int
+    entertainment_mins: int
+    other_mins: int
+    baseline_avg_mins: int
+    baseline_study_avg_mins: int
+    baseline_entertainment_avg_mins: int
+    baseline_other_avg_mins: int
+    baseline_days_available: int
+    late_night_ratio: float | None
+    late_night_data_available: bool
+    late_night_data_note: str
+    entertainment_spike_ratio: float | None
+    digital_fatigue_index: int = Field(ge=0, le=100)
+    anomaly_detected: bool
+    anomaly_explanation: str
+    risk_score: int = Field(ge=0, le=100)
+    risk_breakdown: list[RiskFactorRead]
+    predicted_next_day_mins: int
+    summary_text: str
+    recommendation: str
+    generated_at: datetime
+
+
+class GlassboxRequestRead(BaseModel):
+    created_at: datetime
+    payload: dict[str, Any]
+
+
+class StudyPlanBlockRead(BaseModel):
+    block_number: int
+    start_time: str
+    end_time: str
+    focus: str
+
+
+class StudyPlanRead(BaseModel):
+    local_date: date
+    age_group: str
+    focus_block_mins: int
+    break_mins: int
+    blocks: list[StudyPlanBlockRead]
+    recent_usage_study_mins: int
+    recent_usage_entertainment_mins: int
+    recent_usage_other_mins: int
+    recent_usage_days_available: int
+    encouraging_tip: str
+
+
+class RecommendationRead(BaseModel):
+    action_type: str
+    label: str
+    reason: str
+    parameters: dict[str, Any]
+    requires_parent_confirmation: bool = True
+
+
 def _family_names(session: Session, child: User) -> list[str]:
     if child.family_id is None:
         return [child.name]
@@ -101,6 +174,17 @@ def _require_ai_enabled(session: Session) -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI disabled",
         )
+
+
+def _digital_biomarkers(
+    session: Session, child: User, tz_offset_mins: int
+) -> DigitalBiomarkersRead:
+    _require_ai_enabled(session)
+    return DigitalBiomarkersRead.model_validate(
+        calculate_digital_biomarkers(
+            session, child, tz_offset_mins=tz_offset_mins
+        )
+    )
 
 
 @router.get("/habits/my", response_model=ChildHabitInsightRead)
@@ -133,6 +217,254 @@ def get_child_habit_insight(
         family_names=_family_names(session, child),
     )
     return ParentHabitInsightRead.model_validate(insight)
+
+
+@router.get("/biomarkers/my", response_model=DigitalBiomarkersRead)
+def get_my_digital_biomarkers(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    tz_offset_mins: int = Query(default=0, ge=-720, le=840),
+    session: Session = Depends(get_session),
+) -> DigitalBiomarkersRead:
+    return _digital_biomarkers(session, current_user, tz_offset_mins)
+
+
+@router.get(
+    "/biomarkers/{child_user_id}", response_model=DigitalBiomarkersRead
+)
+def get_child_digital_biomarkers(
+    child: User = Depends(require_consent(PermissionType.usage_summary, "usage")),
+    tz_offset_mins: int = Query(default=0, ge=-720, le=840),
+    session: Session = Depends(get_session),
+) -> DigitalBiomarkersRead:
+    return _digital_biomarkers(session, child, tz_offset_mins)
+
+
+@router.get("/glassbox/my", response_model=list[GlassboxRequestRead])
+def get_my_glassbox_requests(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> list[GlassboxRequestRead]:
+    _require_ai_enabled(session)
+    assert current_user.id is not None
+    scope_marker = f'"child_user_id":{current_user.id},'
+    entries = session.exec(
+        select(SystemLogAndConfig)
+        .where(
+            SystemLogAndConfig.event_type == "GEMINI_REQUEST",
+            SystemLogAndConfig.details.contains(scope_marker),
+        )
+        .order_by(SystemLogAndConfig.created_at.desc(), SystemLogAndConfig.id.desc())
+        .limit(10)
+    ).all()
+    result: list[GlassboxRequestRead] = []
+    for entry in entries:
+        try:
+            payload = json.loads(entry.details or "")
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=500, detail="Invalid Gemini request log payload"
+            ) from exc
+        if (
+            not isinstance(payload, dict)
+            or payload.get("child_user_id") != current_user.id
+            or not isinstance(payload.get("payload"), dict)
+        ):
+            raise HTTPException(
+                status_code=500, detail="Invalid Gemini request log payload"
+            )
+        result.append(
+            GlassboxRequestRead(
+                created_at=entry.created_at,
+                payload=payload["payload"],
+            )
+        )
+    return result
+
+
+@router.get("/study-plan/my", response_model=StudyPlanRead)
+def get_my_study_plan(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    tz_offset_mins: int = Query(default=0, ge=-720, le=840),
+    session: Session = Depends(get_session),
+) -> StudyPlanRead:
+    _require_ai_enabled(session)
+    assert current_user.id is not None
+    local_date = habit_summary_date(tz_offset_mins)
+    recent_start = local_date - timedelta(days=7)
+    rows = session.exec(
+        select(UsageLog)
+        .join(Device, Device.id == UsageLog.device_id)
+        .where(
+            Device.child_user_id == current_user.id,
+            UsageLog.usage_date >= recent_start,
+            UsageLog.usage_date <= local_date,
+        )
+    ).all()
+    daily_totals: dict[date, list[tuple[str, int]]] = {}
+    for row in rows:
+        daily_totals.setdefault(row.usage_date, []).append(
+            (row.category, row.duration_mins)
+        )
+    recent_usage = [
+        habit_breakdown(day_rows)[:3] for day_rows in daily_totals.values()
+    ]
+    recent_study = sum(day[0] for day in recent_usage)
+    recent_entertainment = sum(day[1] for day in recent_usage)
+    recent_other = sum(day[2] for day in recent_usage)
+
+    focus_mins, break_mins = {
+        "KIDS_6_10": (20, 5),
+        "PRETEEN_11_14": (30, 8),
+        "TEEN_15_17": (45, 10),
+    }[current_user.age_group.value]
+    local_now = datetime.now(timezone.utc) + timedelta(minutes=tz_offset_mins)
+    first_start = local_now.replace(second=0, microsecond=0) + timedelta(minutes=30)
+    rounded_minute = ((first_start.minute + 14) // 15) * 15
+    first_start = first_start.replace(minute=0) + timedelta(minutes=rounded_minute)
+    block_focuses = (
+        "Start with one small school or study task",
+        "Review notes or read a short section",
+        "Practice questions or finish one creative task",
+    )
+    blocks: list[StudyPlanBlockRead] = []
+    block_start = first_start
+    for number, focus in enumerate(block_focuses, start=1):
+        block_end = block_start + timedelta(minutes=focus_mins)
+        blocks.append(
+            StudyPlanBlockRead(
+                block_number=number,
+                start_time=block_start.strftime("%H:%M"),
+                end_time=block_end.strftime("%H:%M"),
+                focus=focus,
+            )
+        )
+        block_start = block_end + timedelta(minutes=break_mins)
+
+    if not recent_usage:
+        tip = "Try one short focus block, then decide together what feels manageable."
+    elif recent_entertainment > recent_study:
+        tip = "A short study block before entertainment can make the day feel more balanced."
+    else:
+        tip = "You're building a steady routine; keep each block focused on one small goal."
+    return StudyPlanRead(
+        local_date=local_date,
+        age_group=current_user.age_group.value,
+        focus_block_mins=focus_mins,
+        break_mins=break_mins,
+        blocks=blocks,
+        recent_usage_study_mins=recent_study,
+        recent_usage_entertainment_mins=recent_entertainment,
+        recent_usage_other_mins=recent_other,
+        recent_usage_days_available=len(recent_usage),
+        encouraging_tip=tip,
+    )
+
+
+@router.get(
+    "/recommendations/{child_user_id}",
+    response_model=list[RecommendationRead],
+)
+def get_child_ai_recommendations(
+    child: User = Depends(require_consent(PermissionType.usage_summary, "usage")),
+    session: Session = Depends(get_session),
+) -> list[RecommendationRead]:
+    _require_ai_enabled(session)
+    assert child.id is not None and child.family_id is not None
+    today = habit_summary_date()
+    rows = session.exec(
+        select(UsageLog)
+        .join(Device, Device.id == UsageLog.device_id)
+        .where(
+            Device.child_user_id == child.id,
+            UsageLog.usage_date >= today - timedelta(days=14),
+            UsageLog.usage_date <= today,
+        )
+        .order_by(UsageLog.usage_date.desc())
+    ).all()
+    entertainment_by_app: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if row.category.strip().casefold() not in {
+            "entertainment",
+            "social",
+            "game",
+            "games",
+            "gaming",
+            "video",
+            "music",
+            "streaming",
+        }:
+            continue
+        app = entertainment_by_app.setdefault(
+            row.package_name,
+            {"app_name": row.app_name, "minutes": 0, "days": set()},
+        )
+        app["minutes"] += max(0, row.duration_mins)
+        app["days"].add(row.usage_date)
+
+    recommendations: list[RecommendationRead] = []
+    if entertainment_by_app:
+        package_name, app = max(
+            entertainment_by_app.items(), key=lambda item: item[1]["minutes"]
+        )
+        average_mins = round(app["minutes"] / len(app["days"]))
+        suggested_limit = max(30, min(120, round(average_mins / 15) * 15))
+        recommendations.append(
+            RecommendationRead(
+                action_type="SET_TIME_LIMIT",
+                label=f"Review a daily limit for {app['app_name']}",
+                reason=(
+                    f"This app averaged about {average_mins} minutes across "
+                    f"{len(app['days'])} recent usage days."
+                ),
+                parameters={
+                    "method": "PUT",
+                    "path": f"/policies/{child.id}",
+                    "body": {
+                        "package_name": package_name,
+                        "app_name": app["app_name"],
+                        "time_limit_mins": suggested_limit,
+                        "is_blocked": False,
+                    },
+                },
+            )
+        )
+
+    existing_bedtime = session.exec(
+        select(ScheduleRule).where(
+            ScheduleRule.child_user_id == child.id,
+            ScheduleRule.schedule_type == ScheduleType.BEDTIME,
+            ScheduleRule.enabled.is_(True),
+        )
+    ).first()
+    if existing_bedtime is None and len(recommendations) < 3:
+        bedtime_start = {
+            "KIDS_6_10": "20:30:00",
+            "PRETEEN_11_14": "21:00:00",
+            "TEEN_15_17": "22:00:00",
+        }[child.age_group.value]
+        recommendations.append(
+            RecommendationRead(
+                action_type="CREATE_BEDTIME",
+                label="Consider a consistent bedtime window",
+                reason=(
+                    "A predictable wind-down window can support rest. Review the "
+                    "suggested times with your child before applying."
+                ),
+                parameters={
+                    "method": "POST",
+                    "path": f"/policies/schedules/{child.id}",
+                    "body": {
+                        "schedule_type": "BEDTIME",
+                        "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+                        "start_time": bedtime_start,
+                        "end_time": "07:00:00",
+                        "enabled": True,
+                        "allowed_packages": [],
+                    },
+                },
+            )
+        )
+    return recommendations
 
 
 @router.post("/notifications/screen", response_model=NotificationScreenRead)
