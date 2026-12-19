@@ -78,11 +78,14 @@ import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.data.SosTriggerState
 import com.guardianai.app.data.formatGlassboxPayload
 import com.guardianai.app.data.formatLocalTimestamp
+import com.guardianai.app.data.detectionMethodLabel
+import com.guardianai.app.data.studyPlanSourceLabel
 import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
+import java.util.Locale
 
 private data class ChildDestination(
     val label: String,
@@ -717,6 +720,30 @@ private fun DigitalBiomarkersCard(state: GuardianUiState) {
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        label = detectionMethodLabel(biomarkers.detection_method),
+                        active = biomarkers.detection_method == "isolation_forest",
+                    )
+                    if (biomarkers.training_days_used > 0) {
+                        Text(
+                            "· ${biomarkers.training_days_used}d history",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                biomarkers.anomaly_score?.let { score ->
+                    Text(
+                        "Anomaly score ${String.format(Locale.US, "%.2f", score)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("Risk score", style = MaterialTheme.typography.bodyMedium)
@@ -798,10 +825,21 @@ private fun PrivateStudyPlanCard(state: GuardianUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
+                StatusPill(
+                    label = studyPlanSourceLabel(plan.ai_source),
+                    active = plan.ai_source == "gemini",
+                )
                 Text(
                     "${plan.focus_block_mins} min focus · ${plan.break_mins} min break",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                plan.coaching_note?.trim()?.takeIf(String::isNotBlank)?.let { note ->
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 plan.blocks.forEach { block ->
                     Text(
                         "${block.start_time}–${block.end_time} · ${block.focus}",

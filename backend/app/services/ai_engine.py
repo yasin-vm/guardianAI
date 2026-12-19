@@ -31,6 +31,8 @@ HANDLE_PATTERN = re.compile(r"(?<![\w.])@[A-Za-z0-9_]{2,}")
 
 STUDY_CATEGORIES = {"study", "education", "educational", "productivity", "books", "book"}
 HABIT_INSIGHT_TTL = timedelta(minutes=10)
+STUDY_PLAN_CACHE_TTL = timedelta(minutes=10)
+_STUDY_PLAN_CACHE: dict[tuple[object, ...], tuple[datetime, str]] = {}
 ENTERTAINMENT_CATEGORIES = {
     "entertainment",
     "social",
@@ -191,6 +193,84 @@ def _log_gemini_payload(
     session.commit()
 
 
+def _gemini_study_plan(
+    session: Session,
+    *,
+    child_user_id: int,
+    local_date: date,
+    age_group: AgeGroup,
+    focus_score: int,
+    study_bucket: str,
+    entertainment_bucket: str,
+    other_bucket: str,
+    fatigue_level: str,
+) -> str:
+    aggregate = {
+        "task": "study_plan",
+        "age_group": age_group.value,
+        "focus_score": max(0, min(100, focus_score)),
+        "study_bucket": study_bucket,
+        "entertainment_bucket": entertainment_bucket,
+        "other_bucket": other_bucket,
+        "fatigue_level": fatigue_level,
+    }
+    cache_key = (
+        child_user_id,
+        local_date,
+        age_group.value,
+        focus_score,
+        study_bucket,
+        entertainment_bucket,
+        other_bucket,
+        fatigue_level,
+    )
+    cached = _STUDY_PLAN_CACHE.get(cache_key)
+    if cached is not None:
+        cached_at, cached_text = cached
+        if utcnow() - cached_at < STUDY_PLAN_CACHE_TTL:
+            return cached_text
+
+    payload: dict[str, Any] = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": (
+                            "Create a concise, encouraging study-plan coaching note "
+                            "for an anonymized child. Use only this aggregate JSON "
+                            "and do not infer identity or invent personal details: "
+                            f"{json.dumps(aggregate, sort_keys=True)}"
+                        )
+                    }
+                ]
+            }
+        ],
+        "generationConfig": {"maxOutputTokens": 120, "temperature": 0.2},
+    }
+    _log_gemini_payload(session, payload, child_user_id=child_user_id)
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    with httpx.Client(timeout=12.0) as client:
+        response = client.post(
+            url,
+            headers={"x-goog-api-key": settings.gemini_api_key},
+            json=payload,
+        )
+        response.raise_for_status()
+        body = response.json()
+    parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    generated = " ".join(str(part.get("text", "")) for part in parts).strip()
+    if not generated:
+        raise ValueError("Gemini returned no study-plan text")
+    cleaned = scrub_pii(generated)[:500]
+    if not cleaned:
+        raise ValueError("Gemini returned no usable study-plan text")
+    _STUDY_PLAN_CACHE[cache_key] = (utcnow(), cleaned)
+    return cleaned
+
+
 def _gemini_parent_insight(
     session: Session,
     study: int,
@@ -322,19 +402,143 @@ def analyze_habit_summary(
     return existing
 
 
+LAYER2_AMBIGUOUS_CUES = (
+    "meet",
+    "secret",
+    "alone",
+    "send",
+    "photo",
+    "hurt",
+    "hate",
+    "dumb",
+    "weird",
+    "address",
+)
+
+
+def notification_layer2_is_eligible(scrubbed_preview: str) -> bool:
+    normalized = scrubbed_preview.casefold()
+    return (
+        len(scrubbed_preview) >= 15
+        and any(cue in normalized for cue in LAYER2_AMBIGUOUS_CUES)
+    )
+
+
+def _length_bucket(length: int) -> str:
+    if length < 50:
+        return "15-49"
+    if length < 150:
+        return "50-149"
+    return "150-plus"
+
+
+def _gemini_notification_layer2(
+    session: Session,
+    *,
+    child_user_id: int,
+    scrubbed_preview: str,
+) -> tuple[NotificationSeverity, str, float] | None:
+    metadata = {
+        "task": "notification_layer2",
+        "pii_scrubbed": True,
+        "length_bucket": _length_bucket(len(scrubbed_preview)),
+        "model": settings.gemini_model,
+    }
+    _log_gemini_payload(session, metadata, child_user_id=child_user_id)
+
+    envelope: dict[str, Any] = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": (
+                            "Classify this already PII-scrubbed notification preview "
+                            "as JSON only. Return exactly "
+                            '{"risk_level":"SAFE|LOW|MEDIUM|HIGH",'
+                            '"risk_label":"short label"}. '
+                            f"Preview: {scrubbed_preview}"
+                        )
+                    }
+                ]
+            }
+        ],
+        "generationConfig": {"maxOutputTokens": 80, "temperature": 0.1},
+    }
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            response = client.post(
+                url,
+                headers={"x-goog-api-key": settings.gemini_api_key},
+                json=envelope,
+            )
+            response.raise_for_status()
+            body = response.json()
+        parts = body.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        generated = " ".join(str(part.get("text", "")) for part in parts).strip()
+        if generated.startswith("```"):
+            generated = re.sub(r"^```(?:json)?\s*", "", generated, flags=re.I)
+            generated = re.sub(r"\s*```$", "", generated)
+        parsed = json.loads(generated)
+        if not isinstance(parsed, dict):
+            return None
+        risk_level = str(parsed.get("risk_level", "")).strip().upper()
+        risk_label = str(parsed.get("risk_label", "review")).strip()[:80]
+        if risk_level == "SAFE":
+            return NotificationSeverity.LOW, "safe", 0.20
+        if risk_level == "LOW":
+            return NotificationSeverity.LOW, risk_label or "review", 0.65
+        if risk_level == "MEDIUM":
+            return NotificationSeverity.MEDIUM, risk_label or "review", 0.78
+        if risk_level == "HIGH":
+            return NotificationSeverity.HIGH, risk_label or "review", 0.90
+        return None
+    except (
+        httpx.HTTPError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        json.JSONDecodeError,
+    ):
+        return None
+
+
 def screen_and_store_notification(
     session: Session,
     child: User,
     source_app: str,
     raw_text: str,
     family_names: Iterable[str] = (),
-) -> FlaggedNotificationAlert | None:
+    allow_gemini: bool = True,
+) -> tuple[FlaggedNotificationAlert | None, str]:
     """Screen an already-consented preview; persist only the scrubbed excerpt."""
     flagged, severity, category, confidence, excerpt = screen_notification_preview(
         source_app, raw_text, family_names
     )
+    screening_layer = "keyword_rules"
+    if not flagged and child.id is not None and allow_gemini:
+        if (
+            is_ai_engine_enabled(session)
+            and settings.gemini_api_key.strip()
+            and notification_layer2_is_eligible(excerpt)
+        ):
+            layer2 = _gemini_notification_layer2(
+                session,
+                child_user_id=child.id,
+                scrubbed_preview=excerpt,
+            )
+            if layer2 is not None:
+                severity, category, confidence = layer2
+                if severity == NotificationSeverity.LOW and category == "safe":
+                    return None, "gemini_layer2"
+                flagged = True
+                screening_layer = "gemini_layer2"
     if not flagged or severity is None or category is None or child.id is None:
-        return None
+        return None, screening_layer
     cleaned_source = scrub_pii(source_app, family_names)[:120] or "Unknown app"
     alert = FlaggedNotificationAlert(
         child_user_id=child.id,
@@ -349,4 +553,4 @@ def screen_and_store_notification(
     session.add(alert)
     session.commit()
     session.refresh(alert)
-    return alert
+    return alert, screening_layer

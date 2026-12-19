@@ -4,11 +4,13 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from app.core.security import get_current_user, require_roles
+from app.core.config import settings
 from app.db.models import (
     Alert,
     AlertSeverity,
@@ -30,6 +32,8 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.services.ai_engine import (
+    _gemini_study_plan,
+    _minutes_bucket,
     analyze_habit_summary,
     habit_breakdown,
     habit_summary_date,
@@ -81,6 +85,7 @@ class NotificationScreenRead(BaseModel):
     severity: NotificationSeverity | None = None
     category: str | None = None
     confidence: float | None = None
+    screening_layer: str = "keyword_rules"
 
 
 class FlaggedNotificationRead(BaseModel):
@@ -125,6 +130,9 @@ class DigitalBiomarkersRead(BaseModel):
     summary_text: str
     recommendation: str
     generated_at: datetime
+    detection_method: str = "statistical_baseline"
+    anomaly_score: float | None = None
+    training_days_used: int = 0
 
 
 class GlassboxRequestRead(BaseModel):
@@ -150,6 +158,8 @@ class StudyPlanRead(BaseModel):
     recent_usage_other_mins: int
     recent_usage_days_available: int
     encouraging_tip: str
+    ai_source: str = "rule_fallback"
+    coaching_note: str | None = None
 
 
 class RecommendationRead(BaseModel):
@@ -287,7 +297,6 @@ def get_my_study_plan(
     tz_offset_mins: int = Query(default=0, ge=-720, le=840),
     session: Session = Depends(get_session),
 ) -> StudyPlanRead:
-    _require_ai_enabled(session)
     assert current_user.id is not None
     local_date = habit_summary_date(tz_offset_mins)
     recent_start = local_date - timedelta(days=7)
@@ -346,6 +355,35 @@ def get_my_study_plan(
         tip = "A short study block before entertainment can make the day feel more balanced."
     else:
         tip = "You're building a steady routine; keep each block focused on one small goal."
+    focus_score = round(recent_study * 100 / (recent_study + recent_entertainment + recent_other)) if (
+        recent_study + recent_entertainment + recent_other
+    ) else 0
+    fatigue_level = (
+        "high"
+        if recent_entertainment >= max(180, recent_study * 2)
+        else "medium"
+        if recent_entertainment >= recent_study
+        else "low"
+    )
+    ai_source = "rule_fallback"
+    coaching_note: str | None = None
+    if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
+        try:
+            coaching_note = _gemini_study_plan(
+                session,
+                child_user_id=current_user.id,
+                local_date=local_date,
+                age_group=current_user.age_group,
+                focus_score=focus_score,
+                study_bucket=_minutes_bucket(recent_study),
+                entertainment_bucket=_minutes_bucket(recent_entertainment),
+                other_bucket=_minutes_bucket(recent_other),
+                fatigue_level=fatigue_level,
+            )
+            ai_source = "gemini"
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            ai_source = "rule_fallback"
+            coaching_note = None
     return StudyPlanRead(
         local_date=local_date,
         age_group=current_user.age_group.value,
@@ -357,6 +395,8 @@ def get_my_study_plan(
         recent_usage_other_mins=recent_other,
         recent_usage_days_available=len(recent_usage),
         encouraging_tip=tip,
+        ai_source=ai_source,
+        coaching_note=coaching_note,
     )
 
 
@@ -483,22 +523,26 @@ def screen_child_notification(
     if consent != ConsentStatus.GRANTED:
         # Do not scrub, classify, log, or persist notification text without consent.
         return NotificationScreenRead(status="ignored")
-
-    _require_ai_enabled(session)
     if current_user.family_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Child must belong to a family to send safety alerts",
         )
-    flagged_alert = screen_and_store_notification(
+    flagged_alert, screening_layer = screen_and_store_notification(
         session,
         current_user,
         payload.source_app,
         payload.raw_text,
         _family_names(session, current_user),
+        allow_gemini=is_ai_engine_enabled(session)
+        and settings.gemini_api_key.strip() != "",
     )
     if flagged_alert is None:
-        return NotificationScreenRead(status="screened", flagged=False)
+        return NotificationScreenRead(
+            status="screened",
+            flagged=False,
+            screening_layer=screening_layer,
+        )
     parent_alert = Alert(
         family_id=current_user.family_id,
         child_user_id=current_user.id,
@@ -521,6 +565,7 @@ def screen_child_notification(
         severity=flagged_alert.severity,
         category=flagged_alert.category,
         confidence=flagged_alert.confidence,
+        screening_layer=screening_layer,
     )
 
 

@@ -14,6 +14,131 @@ class AiShowcaseModelsTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun deserializesHybridAiFieldsAndSupportsMissingOptionalFields() {
+        val biomarkersWithHybridFields = json.decodeFromString<DigitalBiomarkersDto>(
+            """
+            {
+              "summary_date":"2026-12-19",
+              "study_mins":80,
+              "entertainment_mins":45,
+              "other_mins":10,
+              "baseline_avg_mins":120,
+              "baseline_study_avg_mins":70,
+              "baseline_entertainment_avg_mins":40,
+              "baseline_other_avg_mins":10,
+              "baseline_days_available":12,
+              "late_night_ratio":0.1,
+              "late_night_data_available":true,
+              "late_night_data_note":"recorded_at proxy",
+              "entertainment_spike_ratio":1.1,
+              "digital_fatigue_index":32,
+              "anomaly_detected":true,
+              "anomaly_explanation":"A notable change.",
+              "risk_score":14,
+              "risk_breakdown":[],
+              "predicted_next_day_mins":115,
+              "summary_text":"Today's app totals.",
+              "recommendation":"Keep a balanced routine.",
+              "generated_at":"2026-12-19T10:00:00Z",
+              "detection_method":"isolation_forest",
+              "anomaly_score":-0.142,
+              "training_days_used":18
+            }
+            """.trimIndent(),
+        )
+        val biomarkersWithoutHybridFields = json.decodeFromString<DigitalBiomarkersDto>(
+            biomarkersWithHybridFieldsBaseJson(),
+        )
+        val studyWithHybridFields = json.decodeFromString<StudyPlanDto>(
+            """
+            {
+              "local_date":"2026-12-19",
+              "age_group":"PRETEEN_11_14",
+              "focus_block_mins":30,
+              "break_mins":8,
+              "blocks":[{"block_number":1,"start_time":"16:00","end_time":"16:30","focus":"Read"}],
+              "recent_usage_study_mins":80,
+              "recent_usage_entertainment_mins":45,
+              "recent_usage_other_mins":10,
+              "recent_usage_days_available":3,
+              "encouraging_tip":"Try one small goal.",
+              "ai_source":"gemini",
+              "coaching_note":"Try one calm focus block."
+            }
+            """.trimIndent(),
+        )
+        val studyWithoutHybridFields = json.decodeFromString<StudyPlanDto>(
+            """
+            {
+              "local_date":"2026-12-19",
+              "age_group":"PRETEEN_11_14",
+              "focus_block_mins":30,
+              "break_mins":8,
+              "blocks":[{"block_number":1,"start_time":"16:00","end_time":"16:30","focus":"Read"}],
+              "recent_usage_study_mins":80,
+              "recent_usage_entertainment_mins":45,
+              "recent_usage_other_mins":10,
+              "recent_usage_days_available":3,
+              "encouraging_tip":"Try one small goal."
+            }
+            """.trimIndent(),
+        )
+        val notificationWithLayer = json.decodeFromString<NotificationScreenResponse>(
+            """{"status":"screened","flagged":true,"screening_layer":"gemini_layer2"}""",
+        )
+        val notificationWithoutLayer = json.decodeFromString<NotificationScreenResponse>(
+            """{"status":"screened","flagged":false}""",
+        )
+
+        assertEquals("isolation_forest", biomarkersWithHybridFields.detection_method)
+        assertEquals(-0.142, biomarkersWithHybridFields.anomaly_score ?: 0.0, 0.001)
+        assertEquals(18, biomarkersWithHybridFields.training_days_used)
+        assertEquals("statistical_baseline", biomarkersWithoutHybridFields.detection_method)
+        assertNull(biomarkersWithoutHybridFields.anomaly_score)
+        assertEquals(0, biomarkersWithoutHybridFields.training_days_used)
+
+        assertEquals("gemini", studyWithHybridFields.ai_source)
+        assertEquals("Try one calm focus block.", studyWithHybridFields.coaching_note)
+        assertEquals("rule_fallback", studyWithoutHybridFields.ai_source)
+        assertNull(studyWithoutHybridFields.coaching_note)
+
+        assertEquals("gemini_layer2", notificationWithLayer.screening_layer)
+        assertEquals("keyword_rules", notificationWithoutLayer.screening_layer)
+        assertEquals("ML (IsolationForest)", detectionMethodLabel("isolation_forest"))
+        assertEquals("14-day baseline", detectionMethodLabel("statistical_baseline"))
+        assertEquals("Gemini Flash", studyPlanSourceLabel("gemini"))
+        assertEquals("Built-in planner", studyPlanSourceLabel("rule_fallback"))
+    }
+
+    private fun biomarkersWithHybridFieldsBaseJson(): String =
+        """
+        {
+          "summary_date":"2026-12-19",
+          "study_mins":80,
+          "entertainment_mins":45,
+          "other_mins":10,
+          "baseline_avg_mins":120,
+          "baseline_study_avg_mins":70,
+          "baseline_entertainment_avg_mins":40,
+          "baseline_other_avg_mins":10,
+          "baseline_days_available":12,
+          "late_night_ratio":0.1,
+          "late_night_data_available":true,
+          "late_night_data_note":"recorded_at proxy",
+          "entertainment_spike_ratio":1.1,
+          "digital_fatigue_index":32,
+          "anomaly_detected":false,
+          "anomaly_explanation":"No notable change.",
+          "risk_score":14,
+          "risk_breakdown":[],
+          "predicted_next_day_mins":115,
+          "summary_text":"Today's app totals.",
+          "recommendation":"Keep a balanced routine.",
+          "generated_at":"2026-12-19T10:00:00Z"
+        }
+        """.trimIndent()
+
+    @Test
     fun deserializesShowcaseResponsesWithBackendFieldNames() {
         val biomarkers = json.decodeFromString<DigitalBiomarkersDto>(
             """

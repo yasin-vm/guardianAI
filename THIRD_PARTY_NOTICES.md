@@ -37,4 +37,5 @@ Check each project's page for its current license.
 | AndroidX Core 1.15.0, Activity 1.9.3, Lifecycle 2.8.7, Compose Material 3, Room 2.6.1, WorkManager 2.10.0, Security Crypto 1.1.0-alpha06 | Apache-2.0 |
 | Retrofit 2.11.0, OkHttp 4.12.0, Retrofit Kotlinx Serialization Converter 1.0.0 | Apache-2.0 |
 | SQLCipher for Android (`net.zetetic:android-database-sqlcipher` 4.5.4) | BSD-3-Clause |
+| scikit-learn | BSD-3-Clause |
 | JUnit 4.13.2 | EPL-1.0 |

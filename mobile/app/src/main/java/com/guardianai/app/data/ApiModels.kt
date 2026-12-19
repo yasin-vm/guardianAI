@@ -726,6 +726,9 @@ data class DigitalBiomarkersDto(
     val summary_text: String,
     val recommendation: String,
     val generated_at: String,
+    val detection_method: String = "statistical_baseline",
+    val anomaly_score: Double? = null,
+    val training_days_used: Int = 0,
 )
 
 @Serializable
@@ -754,6 +757,8 @@ data class StudyPlanDto(
     val recent_usage_other_mins: Int,
     val recent_usage_days_available: Int,
     val encouraging_tip: String,
+    val ai_source: String = "rule_fallback",
+    val coaching_note: String? = null,
 )
 
 @Serializable
@@ -786,7 +791,14 @@ data class NotificationScreenResponse(
     val severity: NotificationSeverityDto? = null,
     val category: String? = null,
     val confidence: Float? = null,
+    val screening_layer: String = "keyword_rules",
 )
+
+fun detectionMethodLabel(method: String): String =
+    if (method == "isolation_forest") "ML (IsolationForest)" else "14-day baseline"
+
+fun studyPlanSourceLabel(source: String): String =
+    if (source == "gemini") "Gemini Flash" else "Built-in planner"
 
 @Serializable
 data class FlaggedNotificationDto(

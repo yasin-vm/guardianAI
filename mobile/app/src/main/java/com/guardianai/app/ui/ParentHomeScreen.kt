@@ -88,6 +88,7 @@ import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.isValidGeofence
 import com.guardianai.app.data.geofenceDraftError
+import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.selectGeocoderResult
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
@@ -1253,6 +1254,30 @@ private fun ParentDigitalBiomarkersCard(state: GuardianUiState) {
                 )
                 else -> {
                     val biomarkers = state.parentDigitalBiomarkers
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusPill(
+                            label = detectionMethodLabel(biomarkers.detection_method),
+                            active = biomarkers.detection_method == "isolation_forest",
+                        )
+                        if (biomarkers.training_days_used > 0) {
+                            Text(
+                                "· ${biomarkers.training_days_used}d history",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    biomarkers.anomaly_score?.let { score ->
+                        Text(
+                            "Anomaly score ${String.format(Locale.US, "%.2f", score)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

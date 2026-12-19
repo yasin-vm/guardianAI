@@ -293,7 +293,15 @@ def test_notification_screen_ignores_revoked_consent_without_storing(
         headers=family["child_headers"],
     )
     assert response.status_code == 200
-    assert response.json() == {"status": "ignored", "flagged": False, "alert_id": None, "severity": None, "category": None, "confidence": None}
+    assert response.json() == {
+        "status": "ignored",
+        "flagged": False,
+        "alert_id": None,
+        "severity": None,
+        "category": None,
+        "confidence": None,
+        "screening_layer": "keyword_rules",
+    }
     assert session.exec(select(FlaggedNotificationAlert)).all() == []
 
 

@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from sqlmodel import Session, select
 
-from app.db.models import AIInsight, Device, UsageLog, User, utcnow
+from app.db.models import AIInsight, Device, DeviceDailyStat, UsageLog, User, utcnow
 from app.services.ai_engine import habit_breakdown, habit_summary_date
 
 
@@ -25,6 +25,71 @@ def _late_night_minutes(rows: list[UsageLog], tz_offset_mins: int) -> int:
 
 def _rounded_average(total: int, days: int) -> int:
     return round(total / days) if days else 0
+
+
+def _isolation_forest_feature_vector(
+    session: Session,
+    child: User,
+    rows_by_date: dict[date, list[UsageLog]],
+    target_date: date,
+    tz_offset_mins: int,
+    history_start: date,
+) -> tuple[list[list[int]], list[date], list[int]]:
+    """Build a 30-day historical feature matrix and today's vector."""
+    unlock_by_date: dict[date, int] = {}
+    if child.id is not None:
+        devices = list(
+            session.exec(
+                select(Device.id).where(Device.child_user_id == child.id)
+            ).all()
+        )
+        if devices:
+            stats = list(
+                session.exec(
+                    select(DeviceDailyStat)
+                    .where(
+                        DeviceDailyStat.device_id.in_(devices),
+                        DeviceDailyStat.stat_date >= history_start,
+                        DeviceDailyStat.stat_date <= target_date,
+                    )
+                ).all()
+            )
+            for stat in stats:
+                unlock_by_date[stat.stat_date] = (
+                    unlock_by_date.get(stat.stat_date, 0)
+                    + max(0, stat.unlock_count or 0)
+                )
+
+    feature_dates = sorted(
+        {
+            day
+            for day in (*rows_by_date.keys(), *unlock_by_date.keys(), target_date)
+            if history_start <= day <= target_date
+        }
+    )
+    training_matrix: list[list[int]] = []
+    training_dates: list[date] = []
+    today_vector: list[int] = []
+    for day in feature_dates:
+        day_rows = rows_by_date.get(day, [])
+        study, entertainment, other, _ = habit_breakdown(
+            (row.category, row.duration_mins) for row in day_rows
+        )
+        total = study + entertainment + other
+        late_night = _late_night_minutes(day_rows, tz_offset_mins)
+        vector = [
+            total,
+            entertainment,
+            study,
+            late_night,
+            unlock_by_date.get(day, 0),
+        ]
+        if day < target_date:
+            training_matrix.append(vector)
+            training_dates.append(day)
+        elif day == target_date:
+            today_vector = vector
+    return training_matrix, training_dates, today_vector
 
 
 def calculate_digital_biomarkers(
@@ -175,6 +240,58 @@ def calculate_digital_biomarkers(
             "Time-of-day data is unavailable, so this signal uses today's entertainment share only.",
         )
 
+    detection_method = "statistical_baseline"
+    anomaly_score: float | None = None
+    training_days_used = 0
+    try:
+        training_matrix, training_dates, today_vector = (
+            _isolation_forest_feature_vector(
+                session,
+                child,
+                rows_by_date,
+                summary_date,
+                tz_offset_mins,
+                baseline_start - timedelta(days=16),
+            )
+        )
+        training_days_used = len(training_matrix)
+        if len(training_matrix) >= 10 and today_vector:
+            column_ranges = [
+                max(row[column] for row in training_matrix)
+                - min(row[column] for row in training_matrix)
+                for column in range(5)
+            ]
+            if max(column_ranges) > 1:
+                try:
+                    from sklearn.ensemble import IsolationForest
+
+                    model = IsolationForest(
+                        contamination=0.15,
+                        random_state=42,
+                    )
+                    model.fit(training_matrix)
+                    ml_prediction = int(model.predict([today_vector])[0])
+                    anomaly_score = round(
+                        float(model.decision_function([today_vector])[0]),
+                        3,
+                    )
+                    detection_method = "isolation_forest"
+                    if ml_prediction == -1:
+                        add_factor(
+                            "isolation_forest",
+                            18,
+                            "IsolationForest detected an unusual multi-metric day "
+                            "across app time, entertainment, study, late-night use, "
+                            "and unlock count.",
+                        )
+                except (ImportError, TypeError, ValueError, OverflowError):
+                    detection_method = "statistical_baseline"
+                    anomaly_score = None
+    except (AttributeError, TypeError, ValueError):
+        detection_method = "statistical_baseline"
+        anomaly_score = None
+        training_days_used = 0
+
     risk_score = min(
         100,
         sum(int(factor["contribution"]) for factor in risk_breakdown),
@@ -210,8 +327,14 @@ def calculate_digital_biomarkers(
         )
     elif anomaly_detected:
         anomaly_explanation = (
-            "Today's pattern differs from the child's own recent usage. This is a gentle "
-            "prompt for a supportive conversation, not a diagnosis."
+            "Today's pattern differs from the child's own recent usage"
+            + (
+                " and the optional multi-metric model flagged it"
+                if detection_method == "isolation_forest"
+                and any(factor["factor"] == "isolation_forest" for factor in risk_breakdown)
+                else ""
+            )
+            + ". This is a gentle prompt for a supportive conversation, not a diagnosis."
         )
     else:
         anomaly_explanation = (
@@ -287,4 +410,7 @@ def calculate_digital_biomarkers(
         "summary_text": summary_text,
         "recommendation": recommendation,
         "generated_at": generated_at,
+        "detection_method": detection_method,
+        "anomaly_score": anomaly_score,
+        "training_days_used": training_days_used,
     }
