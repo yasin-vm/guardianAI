@@ -286,6 +286,7 @@ data class LocationUpdateRequest(
     val latitude: Double,
     val longitude: Double,
     val battery_level: Int,
+    val is_mock: Boolean = false,
 )
 
 @Serializable
@@ -295,6 +296,41 @@ data class LocationUpdateResponse(
     val latest_lng: Double,
     val battery_level: Int,
     val last_seen_at: String,
+    val mock_gps_detected: Boolean = false,
+)
+
+@Serializable
+data class LocationHistoryEntryDto(
+    val id: Int,
+    val device_id: Int,
+    val latitude: Double,
+    val longitude: Double,
+    val recorded_at: String,
+    val is_mock: Boolean = false,
+)
+
+@Serializable
+data class LocationHistoryResponseDto(
+    val child_user_id: Int,
+    val entries: List<LocationHistoryEntryDto> = emptyList(),
+)
+
+@Serializable
+data class SosPinStatusDto(
+    val has_pin: Boolean = false,
+    val locked_until: String? = null,
+    val failed_attempts: Int = 0,
+)
+
+@Serializable
+data class SosPinSetRequest(
+    val pin: String,
+    val current_pin: String? = null,
+)
+
+@Serializable
+data class SosResolveRequest(
+    val pin: String? = null,
 )
 
 @Serializable
@@ -327,6 +363,19 @@ data class GeofenceWrite(
     val radius_meters: Int,
     val notify_on_entry: Boolean = true,
     val notify_on_exit: Boolean = true,
+    val zone_type: String = "SAFE",
+)
+
+@Serializable
+data class GeofenceUpdate(
+    val name: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radius_meters: Int? = null,
+    val notify_on_entry: Boolean? = null,
+    val notify_on_exit: Boolean? = null,
+    val is_active: Boolean? = null,
+    val zone_type: String? = null,
 )
 
 @Serializable
@@ -341,6 +390,7 @@ data class GeofenceDto(
     val notify_on_entry: Boolean,
     val notify_on_exit: Boolean,
     val is_active: Boolean,
+    val zone_type: String = "SAFE",
     val created_at: String,
 )
 
@@ -352,6 +402,9 @@ enum class SosTriggerState {
 }
 
 fun SosTriggerState.canSubmit(): Boolean = this != SosTriggerState.SENDING
+
+fun isValidSosPin(pin: String): Boolean =
+    pin.length in 4..6 && pin.all(Char::isDigit)
 
 fun isValidGeofence(write: GeofenceWrite): Boolean =
     write.name.isNotBlank() &&

@@ -89,6 +89,7 @@ import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.isValidGeofence
 import com.guardianai.app.data.geofenceDraftError
 import com.guardianai.app.data.detectionMethodLabel
+import com.guardianai.app.data.isValidSosPin
 import com.guardianai.app.data.selectGeocoderResult
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
@@ -103,6 +104,7 @@ import kotlinx.coroutines.awaitCancellation
 fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingRuleEditorApp by remember { mutableStateOf<ParentInstalledAppDto?>(null) }
+    var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(selectedTab, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -172,7 +174,13 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 PinnedEmergencySosBanner(
                     events = activeSosEvents,
                     busy = state.busy,
-                    onResolve = viewModel::resolveSos,
+                    onResolve = { sosId ->
+                        if (state.sosPinStatus.has_pin) {
+                            sosResolvePinEventId = sosId
+                        } else {
+                            viewModel.resolveSos(sosId)
+                        }
+                    },
                 )
             }
             state.message?.let { message ->
@@ -239,6 +247,39 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 }
             } else {
                 null
+            },
+        )
+    }
+    sosResolvePinEventId?.let { sosId ->
+        var pin by rememberSaveable(sosId) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { sosResolvePinEventId = null },
+            title = { Text("Enter SOS PIN") },
+            text = {
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it.filter(Char::isDigit).take(6) },
+                    label = { Text("4–6 digit PIN") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                    ),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isValidSosPin(pin)) {
+                            viewModel.resolveSosWithPin(sosId, pin)
+                            sosResolvePinEventId = null
+                        }
+                    },
+                    enabled = isValidSosPin(pin),
+                ) { Text("Resolve") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
             },
         )
     }
@@ -1474,9 +1515,14 @@ private fun ParentAiRecommendationsCard(
 @Composable
 private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianViewModel) {
     var name by rememberSaveable { mutableStateOf("") }
+    var sosPinText by rememberSaveable { mutableStateOf("") }
+    var currentSosPinText by rememberSaveable { mutableStateOf("") }
+    var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
+    var resolveSosPinText by rememberSaveable { mutableStateOf("") }
     var latitude by rememberSaveable { mutableStateOf("") }
     var longitude by rememberSaveable { mutableStateOf("") }
     var radius by rememberSaveable { mutableStateOf("200") }
+    var zoneType by rememberSaveable { mutableStateOf("SAFE") }
     var placeQuery by rememberSaveable { mutableStateOf("") }
     var advancedCoordinates by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1516,6 +1562,52 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("Safe Zones & SOS", style = MaterialTheme.typography.titleMedium)
+            GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("SOS PIN", style = MaterialTheme.typography.titleSmall)
+                    val locked = state.sosPinStatus.locked_until
+                    Text(
+                        if (locked != null) "Lockout status: $locked" else
+                            if (state.sosPinStatus.has_pin) "A PIN is configured" else "No PIN configured",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.sosPinStatus.has_pin) {
+                        OutlinedTextField(
+                            value = currentSosPinText,
+                            onValueChange = { currentSosPinText = it.filter(Char::isDigit).take(6) },
+                            label = { Text("Current PIN (optional)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = sosPinText,
+                        onValueChange = { sosPinText = it.filter(Char::isDigit).take(6) },
+                        label = { Text("New 4–6 digit PIN") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.setSosPin(
+                                sosPinText,
+                                currentSosPinText.takeIf(String::isNotBlank),
+                            )
+                        },
+                        enabled = isValidSosPin(sosPinText),
+                    ) {
+                        Text(if (state.sosPinStatus.has_pin) "Change PIN" else "Set PIN")
+                    }
+                }
+            }
             Text("SOS Emergency", style = MaterialTheme.typography.titleMedium)
             if (activeSosEvents.isEmpty()) {
                 Text("No active SOS alerts.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1539,7 +1631,13 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Button(
-                            onClick = { viewModel.resolveSos(event.id) },
+                            onClick = {
+                                if (state.sosPinStatus.has_pin) {
+                                    sosResolvePinEventId = event.id
+                                } else {
+                                    viewModel.resolveSos(event.id)
+                                }
+                            },
                             enabled = !state.busy,
                         ) { Text("Acknowledge / Resolve") }
                     }
@@ -1594,6 +1692,9 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                 )
+                                if (zone.zone_type.uppercase() == "RESTRICTED") {
+                                    StatusPill(label = "RESTRICTED", active = false)
+                                }
                                 Text(
                                     "${zone.radius_meters} m radius · $alertSummary",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1617,6 +1718,18 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                             ) { Text("Remove") }
                         }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = zoneType == "SAFE",
+                        onClick = { zoneType = "SAFE" },
+                        label = { Text("SAFE") },
+                    )
+                    FilterChip(
+                        selected = zoneType == "RESTRICTED",
+                        onClick = { zoneType = "RESTRICTED" },
+                        label = { Text("RESTRICTED") },
+                    )
                 }
                 OutlinedTextField(
                     value = name,
@@ -1768,6 +1881,7 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                     latitude = state.selectedGeofenceLocation?.latitude ?: Double.NaN,
                     longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
                     radius_meters = radius.toIntOrNull() ?: 0,
+                    zone_type = zoneType,
                 )
                 Button(
                     onClick = {
@@ -1795,6 +1909,37 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                 }
             }
         }
+    }
+    sosResolvePinEventId?.let { sosId ->
+        AlertDialog(
+            onDismissRequest = { sosResolvePinEventId = null },
+            title = { Text("Enter SOS PIN") },
+            text = {
+                OutlinedTextField(
+                    value = resolveSosPinText,
+                    onValueChange = { resolveSosPinText = it.filter(Char::isDigit).take(6) },
+                    label = { Text("4–6 digit PIN") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isValidSosPin(resolveSosPinText)) {
+                            viewModel.resolveSosWithPin(sosId, resolveSosPinText)
+                            sosResolvePinEventId = null
+                            resolveSosPinText = ""
+                        }
+                    },
+                    enabled = isValidSosPin(resolveSosPinText),
+                ) { Text("Resolve") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -1911,6 +2056,7 @@ private fun UsageDashboardCard(
 
 @Composable
 private fun LocationDashboardCard(state: GuardianUiState) {
+    var showHistory by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -1935,6 +2081,41 @@ private fun LocationDashboardCard(state: GuardianUiState) {
                 )
             } else {
                 val devices = state.childLocation?.devices.orEmpty()
+                GuardianMapCard(
+                    liveDevices = devices,
+                    geofences = state.selectedChildGeofences,
+                    historyEntries = if (showHistory) state.locationHistory?.entries.orEmpty() else emptyList(),
+                    historyPaused = state.locationHistoryPausedByConsent,
+                )
+                if (!state.locationHistoryPausedByConsent) {
+                    TextButton(onClick = { showHistory = !showHistory }) {
+                        Text(if (showHistory) "Hide 24h route" else "Show 24h route")
+                    }
+                    if (showHistory) {
+                        val mockCount = state.locationHistory?.entries.orEmpty().count { it.is_mock }
+                        if (mockCount > 0) {
+                            StatusPill(
+                                label = "$mockCount mock-GPS point${if (mockCount == 1) "" else "s"}",
+                                active = false,
+                            )
+                        }
+                        state.locationHistory?.entries.orEmpty().forEach { entry ->
+                            if (entry.is_mock) {
+                                Text(
+                                    "Mock-GPS at ${formatLocalTimestamp(entry.recorded_at)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        "24h history paused by child",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (devices.isEmpty()) {
                     Text(
                         "Select a child to view consented location.",

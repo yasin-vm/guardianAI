@@ -69,6 +69,11 @@ import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UsageSummaryDto
+import com.guardianai.app.data.LocationHistoryResponseDto
+import com.guardianai.app.data.SosPinStatusDto
+import com.guardianai.app.data.SosPinSetRequest
+import com.guardianai.app.data.SosResolveRequest
+import com.guardianai.app.data.LocationHelper
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
@@ -165,6 +170,9 @@ data class GuardianUiState(
     val watchdogMessage: String? = null,
     val usagePausedByConsent: Boolean = false,
     val locationPausedByConsent: Boolean = false,
+    val locationHistory: LocationHistoryResponseDto? = null,
+    val locationHistoryPausedByConsent: Boolean = false,
+    val sosPinStatus: SosPinStatusDto = SosPinStatusDto(),
     val childHabitInsight: ChildHabitInsightDto? = null,
     val childHabitMessage: String? = null,
     val childDigitalBiomarkers: DigitalBiomarkersDto? = null,
@@ -321,6 +329,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childSchedules = if (selectedChildChanged) emptyList() else it.childSchedules,
                 usagePausedByConsent = if (selectedChildChanged) false else it.usagePausedByConsent,
                 locationPausedByConsent = if (selectedChildChanged) false else it.locationPausedByConsent,
+                locationHistory = if (selectedChildChanged) null else it.locationHistory,
+                locationHistoryPausedByConsent = if (selectedChildChanged) false else it.locationHistoryPausedByConsent,
                 parentHabitInsight = if (selectedChildChanged) null else it.parentHabitInsight,
                 parentDigitalBiomarkers = if (selectedChildChanged) null else it.parentDigitalBiomarkers,
                 parentAiRecommendations = if (selectedChildChanged) emptyList() else it.parentAiRecommendations,
@@ -395,6 +405,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childSchedules = emptyList(),
                 usagePausedByConsent = false,
                 locationPausedByConsent = false,
+                locationHistory = null,
+                locationHistoryPausedByConsent = false,
                 parentHabitInsight = null,
                 parentDigitalBiomarkers = null,
                 parentAiRecommendations = emptyList(),
@@ -993,7 +1005,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resolveSos(sosId: Int) = runAction {
-        val resolved = container.api.resolveSos(sosId)
+        val resolved = container.api.resolveSos(sosId, null)
         GuardianMessagingService.cancelLocalSosNotification(getApplication(), sosId)
         _state.update { current ->
             current.copy(
@@ -1002,6 +1014,58 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 },
                 message = "SOS acknowledged and resolved.",
             )
+        }
+    }
+
+    fun resolveSosWithPin(sosId: Int, pin: String?) = runAction {
+        try {
+            val resolved = container.api.resolveSos(
+                sosId,
+                SosResolveRequest(pin = pin),
+            )
+            GuardianMessagingService.cancelLocalSosNotification(getApplication(), sosId)
+            _state.update { current ->
+                current.copy(
+                    selectedChildSosEvents = current.selectedChildSosEvents.map {
+                        if (it.id == sosId) resolved else it
+                    },
+                    message = "SOS acknowledged and resolved.",
+                )
+            }
+            refreshSosPinStatus()
+        } catch (error: HttpException) {
+            val message = when (error.code()) {
+                403 -> "Wrong SOS PIN. Check remaining attempts."
+                429 -> "SOS PIN is locked. Try again after the lockout expires."
+                else -> "Could not resolve the SOS (HTTP ${error.code()})."
+            }
+            _state.update {
+                it.copy(message = message, messageTone = FeedbackTone.ERROR)
+            }
+            throw CancellationException(message)
+        }
+    }
+
+    fun setSosPin(pin: String, currentPin: String? = null) = runAction {
+        val status = container.api.setSosPin(
+            SosPinSetRequest(pin = pin, current_pin = currentPin),
+        )
+        _state.update {
+            it.copy(
+                sosPinStatus = status,
+                message = "Family SOS PIN updated.",
+            )
+        }
+    }
+
+    fun refreshSosPinStatus() {
+        viewModelScope.launch {
+            try {
+                val status = container.api.getSosPinStatus()
+                _state.update { it.copy(sosPinStatus = status) }
+            } catch (_: Exception) {
+                // PIN status is secondary; keep the existing UI usable.
+            }
         }
     }
 
@@ -1143,6 +1207,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 latitude = location.latitude,
                 longitude = location.longitude,
                 battery_level = batteryLevel,
+                is_mock = LocationHelper.isMockLocation(location),
             ),
         )
         if (update.device_id != deviceId) {
@@ -1493,6 +1558,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private suspend fun fetchChildData() {
         val consents = container.api.getConsents()
+        LocationHelper.cacheLiveLocationConsent(
+            getApplication(),
+            hasGrantedConsent(consents, ConsentType.LIVE_LOCATION),
+        )
         NotificationConsentStore.cache(
             getApplication(),
             hasGrantedConsent(consents, ConsentType.NOTIFICATION_CONTENT),
@@ -1653,6 +1722,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             currentState.selectedChild?.id == child.id
         val fetchUsage = !skipPausedReads || !currentState.usagePausedByConsent
         val fetchLocation = !skipPausedReads || !currentState.locationPausedByConsent
+        val fetchLocationHistory =
+            !skipPausedReads || !currentState.locationHistoryPausedByConsent
         val fetchHabitInsight = !skipPausedReads || !currentState.parentHabitPausedByConsent
         val fetchFlaggedNotifications =
             !skipPausedReads || !currentState.flaggedNotificationsPausedByConsent
@@ -1662,6 +1733,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         var locationError: Throwable? = null
         var usagePausedByConsent = !fetchUsage && currentState.usagePausedByConsent
         var locationPausedByConsent = !fetchLocation && currentState.locationPausedByConsent
+        var locationHistory: LocationHistoryResponseDto? =
+            if (fetchLocationHistory) null else currentState.locationHistory
+        var locationHistoryPausedByConsent =
+            !fetchLocationHistory && currentState.locationHistoryPausedByConsent
+        var sosPinStatus = currentState.sosPinStatus
         var parentHabitInsight: ParentHabitInsightDto? =
             if (fetchHabitInsight) null else currentState.parentHabitInsight
         var parentDigitalBiomarkers: DigitalBiomarkersDto? =
@@ -1724,6 +1800,30 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             } catch (error: SerializationException) {
                 locationError = error
             }
+        }
+
+        if (fetchLocationHistory) {
+            try {
+                locationHistory = container.api.getLocationHistory(child.id)
+            } catch (error: HttpException) {
+                if (error.code() == 403) {
+                    locationHistoryPausedByConsent = true
+                }
+            } catch (_: IOException) {
+                locationHistory = null
+            } catch (_: SerializationException) {
+                locationHistory = null
+            }
+        }
+
+        try {
+            sosPinStatus = container.api.getSosPinStatus()
+        } catch (_: HttpException) {
+            sosPinStatus = SosPinStatusDto()
+        } catch (_: IOException) {
+            sosPinStatus = SosPinStatusDto()
+        } catch (_: SerializationException) {
+            sosPinStatus = SosPinStatusDto()
         }
 
         if (fetchHabitInsight) {
@@ -1811,6 +1911,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                     it.parentUsageLoading
                 },
                 childLocation = location,
+                locationHistory = locationHistory,
+                locationHistoryPausedByConsent = locationHistoryPausedByConsent,
+                sosPinStatus = sosPinStatus,
                 policies = policies,
                 childApps = childApps,
                 usagePausedByConsent = usagePausedByConsent,

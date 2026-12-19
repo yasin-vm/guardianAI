@@ -24,6 +24,10 @@ import com.guardianai.app.data.TelemetryDatabase
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UserRole
+import com.guardianai.app.data.LocationHelper
+import com.guardianai.app.data.LocationUpdateRequest
+import com.guardianai.app.data.ConsentType
+import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.ui.BlockedAppActivity
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +63,9 @@ class UsageCollectionService : Service() {
             var policySyncJob: Job? = null
             var watchdogReportJob: Job? = null
             var lastWatchdogInspectAt = 0L
+            var lastLocationUploadAt = 0L
+            var lastSuccessfulLocationUploadAt = 0L
+            var lastUploadedLocation: android.location.Location? = null
             var wasProtectionPaused: Boolean? = null
             while (isActive) {
                 val now = System.currentTimeMillis()
@@ -83,6 +90,47 @@ class UsageCollectionService : Service() {
                 if (session?.role != UserRole.CHILD) {
                     stopSelf()
                     break
+                }
+                if (now - lastLocationUploadAt >= LOCATION_UPLOAD_CHECK_INTERVAL_MS &&
+                    LocationHelper.liveLocationConsentGranted(this@UsageCollectionService) &&
+                    LocationHelper.hasLocationPermission(this@UsageCollectionService)
+                ) {
+                    lastLocationUploadAt = now
+                    serviceScope.launch {
+                        try {
+                            val location = LocationHelper.getBestRecentLocation(
+                                this@UsageCollectionService,
+                            ) ?: return@launch
+                            val distance = lastUploadedLocation?.distanceTo(location) ?: Float.MAX_VALUE
+                            val elapsed = if (lastUploadedLocation == null) {
+                                LOCATION_UPLOAD_INTERVAL_MS
+                            } else {
+                                now - lastSuccessfulLocationUploadAt
+                            }
+                            if (!LocationHelper.shouldUploadLocation(elapsed, distance)) {
+                                return@launch
+                            }
+                            val batteryManager =
+                                getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                            val battery = batteryManager.getIntProperty(
+                                android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY,
+                            ).takeIf { it in 0..100 } ?: return@launch
+                            val deviceId = session.deviceId ?: return@launch
+                            container.api.updateLocation(
+                                LocationUpdateRequest(
+                                    device_id = deviceId,
+                                    latitude = location.latitude,
+                                    longitude = location.longitude,
+                                    battery_level = battery,
+                                    is_mock = LocationHelper.isMockLocation(location),
+                                ),
+                            )
+                            lastUploadedLocation = location
+                            lastSuccessfulLocationUploadAt = now
+                        } catch (_: Exception) {
+                            // GPS/upload failures must never interrupt protection service.
+                        }
+                    }
                 }
                 if (interactive && now - lastPolicySyncAt >= POLICY_SYNC_INTERVAL_MS &&
                     policySyncJob?.isActive != true
@@ -298,5 +346,7 @@ class UsageCollectionService : Service() {
         const val POLICY_ENFORCEMENT_CHECK_INTERVAL_MS = 3_000L
         const val ACTIVE_APP_LOOKBACK_MS = 2 * 60 * 1000L
         const val WATCHDOG_REPORT_INTERVAL_MS = 60 * 1000L
+        const val LOCATION_UPLOAD_CHECK_INTERVAL_MS = 60 * 1000L
+        const val LOCATION_UPLOAD_INTERVAL_MS = 2 * 60 * 1000L
     }
 }

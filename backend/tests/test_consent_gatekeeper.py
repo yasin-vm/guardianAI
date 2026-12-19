@@ -52,6 +52,8 @@ ROUTE_ALLOWLIST = {
     ("PATCH", "/location/geofences/{geofence_id}"): "Updates a same-family geofence rule.",
     ("DELETE", "/location/geofences/{geofence_id}"): "Deletes a same-family geofence rule.",
     ("POST", "/location/sos"): "Accepts the child's Safety Net SOS independent of location consent.",
+    ("GET", "/location/sos/pin/status"): "Returns family SOS PIN configuration and lockout status for parent or child.",
+    ("PUT", "/location/sos/pin"): "Sets or updates the family SOS PIN for parents only.",
     ("GET", "/location/sos/{child_user_id}"): "Returns one same-family child's SOS events with parent audit entries.",
     ("POST", "/location/sos/{sos_id}/resolve"): "Resolves a same-family SOS event with parent audit.",
     ("GET", "/policies/my"): "Returns child rules and local policy state; enforcement is consent-independent.",

@@ -39,3 +39,4 @@ Check each project's page for its current license.
 | SQLCipher for Android (`net.zetetic:android-database-sqlcipher` 4.5.4) | BSD-3-Clause |
 | scikit-learn | BSD-3-Clause |
 | JUnit 4.13.2 | EPL-1.0 |
+| osmdroid 6.1.20 / OpenStreetMap map tiles | Apache-2.0 / OpenStreetMap contributors |

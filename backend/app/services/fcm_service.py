@@ -123,6 +123,8 @@ def send_family_notification(
                     "SOS_EMERGENCY",
                     "GEOFENCE_ENTRY",
                     "GEOFENCE_EXIT",
+                    "RESTRICTED_ZONE_ENTRY",
+                    "MOCK_GPS_DETECTED",
                     "FLAGGED_NOTIFICATION",
                 }
                 else None

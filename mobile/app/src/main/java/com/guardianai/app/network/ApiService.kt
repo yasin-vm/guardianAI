@@ -25,6 +25,10 @@ import com.guardianai.app.data.InstalledAppsSyncRequest
 import com.guardianai.app.data.InstalledAppsSyncResponse
 import com.guardianai.app.data.LocationUpdateRequest
 import com.guardianai.app.data.LocationUpdateResponse
+import com.guardianai.app.data.LocationHistoryResponseDto
+import com.guardianai.app.data.SosPinStatusDto
+import com.guardianai.app.data.SosPinSetRequest
+import com.guardianai.app.data.SosResolveRequest
 import com.guardianai.app.data.LiveLocationDto
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceWrite
@@ -190,6 +194,11 @@ interface ApiService {
     @POST("location/update")
     suspend fun updateLocation(@Body request: LocationUpdateRequest): LocationUpdateResponse
 
+    @GET("location/{childUserId}/history")
+    suspend fun getLocationHistory(
+        @Path("childUserId") childUserId: Int,
+    ): LocationHistoryResponseDto
+
     @POST("location/sos")
     suspend fun triggerSos(@Body request: SosEventWrite): SosEventDto
 
@@ -199,7 +208,16 @@ interface ApiService {
     ): List<SosEventDto>
 
     @POST("location/sos/{sosId}/resolve")
-    suspend fun resolveSos(@Path("sosId") sosId: Int): SosEventDto
+    suspend fun resolveSos(
+        @Path("sosId") sosId: Int,
+        @Body request: SosResolveRequest?,
+    ): SosEventDto
+
+    @GET("location/sos/pin/status")
+    suspend fun getSosPinStatus(): SosPinStatusDto
+
+    @PUT("location/sos/pin")
+    suspend fun setSosPin(@Body request: SosPinSetRequest): SosPinStatusDto
 
     @POST("location/geofences/{childUserId}")
     suspend fun createGeofence(

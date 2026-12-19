@@ -326,6 +326,7 @@ class LocationHistory(SQLModel, table=True):
     latitude: float
     longitude: float
     recorded_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+    is_mock: bool = Field(default=False, sa_column_kwargs={"server_default": sa.false()})
 
 
 # --------------------------------------------------------------------------
@@ -493,6 +494,10 @@ class Geofence(SQLModel, table=True):
             "radius_meters >= 100 AND radius_meters <= 1000",
             name="ck_geofence_radius",
         ),
+        sa.CheckConstraint(
+            "zone_type IN ('SAFE', 'RESTRICTED')",
+            name="ck_geofence_zone_type",
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -505,6 +510,11 @@ class Geofence(SQLModel, table=True):
     notify_on_entry: bool = Field(default=True)
     notify_on_exit: bool = Field(default=True)
     is_active: bool = Field(default=True)
+    zone_type: str = Field(
+        default="SAFE",
+        max_length=20,
+        sa_column_kwargs={"server_default": "SAFE"},
+    )
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 
 
