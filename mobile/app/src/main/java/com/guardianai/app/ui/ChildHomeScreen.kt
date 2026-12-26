@@ -22,10 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -308,7 +312,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     onRefresh = onRefreshChild,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    StudyHubScreen(state)
+                    StudyHubScreen(state, viewModel)
                 }
                 !isKidsTier && activeTab == 2 ->
                     PrivacyConsentScreen(state, viewModel, batteryExempt)
@@ -754,7 +758,7 @@ private fun MyUsageScreen(
 }
 
 @Composable
-private fun StudyHubScreen(state: GuardianUiState) {
+private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -762,8 +766,204 @@ private fun StudyHubScreen(state: GuardianUiState) {
     ) {
         item { HabitCoachCard(state) }
         item { PrivateStudyPlanCard(state) }
-        item { GlassboxCard(state) }
+        if (state.session?.role == UserRole.CHILD) {
+            item { PrivateStudyBuddyCard(state, viewModel) }
+        }
     }
+}
+
+@Composable
+private fun PrivateStudyBuddyCard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    val activeProblem = state.studyChatHintLevel >= 2 ||
+        state.studyChatActiveTutorMode == "hint_first" ||
+        state.studyChatActiveTutorMode == "step_by_step"
+    val inputHint = if (activeProblem) {
+        "Write your try or first step..."
+    } else {
+        "Ask a question..."
+    }
+
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("Private Study Buddy", style = MaterialTheme.typography.titleLarge)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            "Private · never shown to parents",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
+                if (state.studyChatMessages.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            viewModel.clearStudyChat()
+                            draft = ""
+                        },
+                    ) {
+                        Text("New topic")
+                    }
+                }
+            }
+
+            if (state.studyChatMessages.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    state.studyChatMessages.forEach { message ->
+                        StudyChatMessageBubble(message)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it.take(500) },
+                    label = { Text(inputHint) },
+                    modifier = Modifier.weight(1f),
+                    enabled = !state.studyChatLoading,
+                    maxLines = 3,
+                    supportingText = { Text("${draft.length}/500") },
+                )
+                IconButton(
+                    onClick = {
+                        viewModel.sendStudyChatMessage(draft)
+                        draft = ""
+                    },
+                    enabled = draft.isNotBlank() && !state.studyChatLoading,
+                ) {
+                    if (state.studyChatLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send",
+                        )
+                    }
+                }
+            }
+
+            state.studyChatNudge?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            } ?: state.studyChatError?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyChatMessageBubble(message: StudyChatMessage) {
+    val isAssistant = message.role == "assistant"
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isAssistant) Alignment.Start else Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (message.safetyFlagged) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Please talk with a trusted adult. If you're in danger, use the red SOS button.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isAssistant) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                contentColor = if (isAssistant) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            ) {
+                Text(
+                    message.text,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+
+        if (isAssistant) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusPill(
+                    label = studyChatModeLabel(message.tutorMode),
+                    active = message.tutorMode == "hint_first" ||
+                        message.tutorMode == "step_by_step",
+                )
+                Text(
+                    if (message.aiSource == "gemini") "Gemini Flash" else "Built-in tutor",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun studyChatModeLabel(mode: String?): String = when (mode) {
+    "hint_first" -> "Hint 1 · Your turn"
+    "step_by_step" -> "Step-by-step · Try finishing"
+    "answer_revealed" -> "Answer & explanation"
+    else -> "Study chat"
 }
 
 @Composable
@@ -979,12 +1179,17 @@ private fun GlassboxCard(state: GuardianUiState) {
             ) {
                 Text(
                     if (expanded) {
-                        "Hide exact anonymized JSON sent to AI"
+                        "Hide AI Privacy Log"
                     } else {
-                        "See exact anonymized JSON sent to AI"
+                        "AI Privacy Log"
                     },
                 )
             }
+            Text(
+                "Tap to verify no personal info was sent to AI",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (expanded) {
                 when {
                     state.childGlassboxMessage != null -> Text(
@@ -1157,6 +1362,7 @@ private fun PrivacyConsentScreen(
                 }
             }
         }
+        item { GlassboxCard(state) }
     }
 }
 
@@ -1364,6 +1570,9 @@ private fun PermissionsOnboardingScreen(
             item {
                 CircularProgressIndicator()
             }
+        }
+        if (state.ageGroup == "KIDS_6_10") {
+            item { GlassboxCard(state) }
         }
     }
 }

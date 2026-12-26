@@ -54,6 +54,8 @@ import com.guardianai.app.data.ParentHabitInsightDto
 import com.guardianai.app.data.DigitalBiomarkersDto
 import com.guardianai.app.data.GlassboxRequestDto
 import com.guardianai.app.data.StudyPlanDto
+import com.guardianai.app.data.StudyChatRequest
+import com.guardianai.app.data.StudyChatResponse
 import com.guardianai.app.data.AiRecommendationDto
 import com.guardianai.app.data.NotificationScreenRequest
 import com.guardianai.app.data.NotificationScreenResponse
@@ -169,6 +171,11 @@ interface ApiService {
     suspend fun getMyStudyPlan(
         @Query("tz_offset_mins") tzOffsetMins: Int,
     ): StudyPlanDto
+
+    @POST("ai/study-chat/my")
+    suspend fun sendStudyChat(
+        @Body request: StudyChatRequest,
+    ): StudyChatResponse
 
     @GET("ai/recommendations/{childUserId}")
     suspend fun getChildAiRecommendations(

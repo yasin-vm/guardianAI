@@ -44,8 +44,12 @@ import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.SosTriggerState
 import com.guardianai.app.data.StudyPlanDto
+import com.guardianai.app.data.StudyChatRequest
+import com.guardianai.app.data.StudyChatTurnDto
 import com.guardianai.app.data.canSubmit
 import com.guardianai.app.data.isValidGeofence
+import com.guardianai.app.data.isLazyShortcutAttempt
+import com.guardianai.app.data.nextStudyChatHintLevel
 import com.guardianai.app.data.unnotifiedActiveSosIds
 import com.guardianai.app.data.consentGatedAccessForHttpCode
 import com.guardianai.app.data.ConsentGatedAccess
@@ -179,6 +183,12 @@ data class GuardianUiState(
     val childBiomarkersMessage: String? = null,
     val childStudyPlan: StudyPlanDto? = null,
     val childStudyPlanMessage: String? = null,
+    val studyChatMessages: List<StudyChatMessage> = emptyList(),
+    val studyChatLoading: Boolean = false,
+    val studyChatHintLevel: Int = 1,
+    val studyChatActiveTutorMode: String? = null,
+    val studyChatError: String? = null,
+    val studyChatNudge: String? = null,
     val childGlassboxRequests: List<GlassboxRequestDto> = emptyList(),
     val childGlassboxMessage: String? = null,
     val parentHabitInsight: ParentHabitInsightDto? = null,
@@ -210,6 +220,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private var policyObservation: Job? = null
     private var familyRulesObservation: Job? = null
     private var parentDashboardRefreshJob: Job? = null
+    private var studyChatJob: Job? = null
+    private var studyChatGeneration = 0L
+    private var nextStudyChatMessageId = 0L
     private val notifiedActiveSosIds = mutableSetOf<Int>()
 
     init {
@@ -1461,6 +1474,9 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         usageObservation?.cancel()
         policyObservation?.cancel()
         familyRulesObservation?.cancel()
+        studyChatGeneration += 1
+        studyChatJob?.cancel()
+        studyChatJob = null
         container.tokenStore.clearSession()
         NotificationConsentStore.cache(getApplication(), false)
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
@@ -1469,6 +1485,186 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             Intent(getApplication(), UsageCollectionService::class.java),
         )
         _state.value = GuardianUiState()
+    }
+
+    fun sendStudyChatMessage(rawText: String) {
+        val current = _state.value
+        val session = current.session?.takeIf { it.role == UserRole.CHILD } ?: return
+        if (current.studyChatLoading) return
+
+        val text = rawText.trim()
+        if (text.isEmpty()) {
+            _state.update { it.copy(studyChatError = "Write a question or try first.") }
+            return
+        }
+        if (text.length > 500) {
+            _state.update {
+                it.copy(studyChatError = "Keep your message under 500 characters.")
+            }
+            return
+        }
+
+        val activeTutorMode = current.studyChatActiveTutorMode
+        val activeProblem = current.studyChatHintLevel >= 2 ||
+            activeTutorMode == "hint_first" ||
+            activeTutorMode == "step_by_step"
+        if (activeProblem && isLazyShortcutAttempt(text)) {
+            val shortcutUpdate = lazyShortcutStudyChatUpdate(
+                userMessage = text,
+                currentHintLevel = current.studyChatHintLevel,
+                activeTutorMode = activeTutorMode,
+                firstMessageId = nextStudyChatMessageId,
+            )
+            nextStudyChatMessageId += shortcutUpdate.messages.size
+            _state.update {
+                it.copy(
+                    studyChatMessages =
+                        (it.studyChatMessages + shortcutUpdate.messages).takeLast(20),
+                    studyChatHintLevel = shortcutUpdate.hintLevel,
+                    studyChatError = null,
+                    studyChatNudge = null,
+                )
+            }
+            return
+        }
+
+        val sessionUserId = session.userId
+        val generation = studyChatGeneration
+        val previousMessages = current.studyChatMessages
+        val history = previousMessages.takeLast(6).mapNotNull { message ->
+            if (message.role == "user" || message.role == "assistant") {
+                StudyChatTurnDto(role = message.role, text = message.text)
+            } else {
+                null
+            }
+        }
+        val userMessage = StudyChatMessage(
+            id = nextStudyChatMessageId++,
+            role = "user",
+            text = text,
+            tutorMode = activeTutorMode,
+        )
+        _state.update {
+            it.copy(
+                studyChatMessages = (previousMessages + userMessage).takeLast(20),
+                studyChatLoading = true,
+                studyChatError = null,
+                studyChatNudge = null,
+            )
+        }
+
+        studyChatJob = viewModelScope.launch {
+            try {
+                val response = container.api.sendStudyChat(
+                    StudyChatRequest(
+                        message = text,
+                        history = history,
+                        hint_level = current.studyChatHintLevel,
+                    ),
+                )
+                val assistantMessage = StudyChatMessage(
+                    id = nextStudyChatMessageId++,
+                    role = "assistant",
+                    text = response.reply,
+                    aiSource = response.ai_source,
+                    tutorMode = response.tutor_mode,
+                    safetyFlagged = response.safety_flagged,
+                )
+                _state.update { state ->
+                    if (
+                        state.session?.userId != sessionUserId ||
+                        generation != studyChatGeneration
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            studyChatMessages =
+                                (state.studyChatMessages + assistantMessage).takeLast(20),
+                            studyChatHintLevel = nextStudyChatHintLevel(
+                                userMessage = text,
+                                currentTutorMode = activeTutorMode.orEmpty(),
+                                currentHintLevel = current.studyChatHintLevel,
+                                responseTutorMode = response.tutor_mode,
+                                responseNextHintLevel = response.next_hint_level,
+                            ),
+                            studyChatActiveTutorMode = response.tutor_mode.takeIf {
+                                it == "hint_first" || it == "step_by_step"
+                            },
+                            studyChatError = null,
+                            studyChatNudge = null,
+                        )
+                    }
+                }
+            } catch (error: HttpException) {
+                _state.update { state ->
+                    if (
+                        state.session?.userId != sessionUserId ||
+                        generation != studyChatGeneration
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            studyChatError =
+                                "Study Buddy couldn't reply (HTTP ${error.code()}). Try again.",
+                        )
+                    }
+                }
+            } catch (_: IOException) {
+                _state.update { state ->
+                    if (
+                        state.session?.userId != sessionUserId ||
+                        generation != studyChatGeneration
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            studyChatError =
+                                "Couldn't reach Study Buddy. Check your connection and try again.",
+                        )
+                    }
+                }
+            } catch (_: SerializationException) {
+                _state.update { state ->
+                    if (
+                        state.session?.userId != sessionUserId ||
+                        generation != studyChatGeneration
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            studyChatError =
+                                "Study Buddy returned an unexpected response. Try again.",
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } finally {
+                _state.update { state ->
+                    if (generation == studyChatGeneration) {
+                        state.copy(studyChatLoading = false)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearStudyChat() {
+        studyChatGeneration += 1
+        studyChatJob?.cancel()
+        studyChatJob = null
+        _state.update {
+            it.copy(
+                studyChatMessages = emptyList(),
+                studyChatLoading = false,
+                studyChatHintLevel = 1,
+                studyChatActiveTutorMode = null,
+                studyChatError = null,
+                studyChatNudge = null,
+            )
+        }
     }
 
     fun showMessage(message: String) {

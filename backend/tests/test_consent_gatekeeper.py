@@ -82,6 +82,7 @@ ROUTE_ALLOWLIST = {
     ("GET", "/ai/biomarkers/my"): "Returns the authenticated child's own wellbeing metrics.",
     ("GET", "/ai/glassbox/my"): "Returns anonymized Gemini request payloads to the authenticated child.",
     ("GET", "/ai/study-plan/my"): "Builds a private focus plan from the authenticated child's own usage.",
+    ("POST", "/ai/study-chat/my"): "Provides a private, child-only study chat without reading parent data.",
     ("GET", "/ai/recommendations/{child_user_id}"): "Returns read-only rule suggestions after usage consent.",
     ("POST", "/ai/notifications/screen"): "Screens a child notification preview only after its specific consent is granted.",
     ("GET", "/ai/flagged/{child_user_id}"): "Returns consent-gated scrubbed notification alerts with an audit event.",

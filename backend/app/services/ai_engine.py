@@ -1,8 +1,10 @@
 """Consent-bounded habit summaries and notification-preview screening."""
 
 import json
+import logging
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -22,6 +24,8 @@ from app.db.models import (
     User,
     utcnow,
 )
+
+logger = logging.getLogger(__name__)
 
 
 EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w.-])", re.I)
@@ -43,6 +47,32 @@ ENTERTAINMENT_CATEGORIES = {
     "music",
     "streaming",
 }
+STUDY_CHAT_CRISIS_PHRASES = (
+    "kill myself",
+    "want to die",
+    "hurt myself",
+    "end my life",
+    "suicide",
+    "self harm",
+)
+STUDY_CHAT_HOMEWORK_CUES = re.compile(
+    r"\b(?:solve|calculate|homework|answer|equation|prove|quiz|"
+    r"find the value|essay for me|simplify|factor|expand|evaluate|"
+    r"derivative|show your work|write my essay)\b",
+    re.IGNORECASE,
+)
+STUDY_CHAT_MATH_EXPRESSION = re.compile(
+    r"\b\d+(?:\s*[\+\-*/=×÷^]\s*\d+)+\b"
+)
+
+
+@dataclass(frozen=True)
+class StudyChatReply:
+    reply: str
+    ai_source: str
+    safety_flagged: bool
+    tutor_mode: str
+    next_hint_level: int
 
 
 def habit_summary_date(
@@ -191,6 +221,315 @@ def _log_gemini_payload(
         )
     )
     session.commit()
+
+
+def _study_chat_crisis_detected(message: str, history: list[tuple[str, str]]) -> bool:
+    user_context = " ".join(
+        [message, *(text for role, text in history if role == "user")]
+    )
+    normalized = re.sub(r"[\s_-]+", " ", user_context.casefold())
+    return any(phrase in normalized for phrase in STUDY_CHAT_CRISIS_PHRASES)
+
+
+def _study_chat_is_homework(message: str) -> bool:
+    return bool(
+        STUDY_CHAT_HOMEWORK_CUES.search(message)
+        or STUDY_CHAT_MATH_EXPRESSION.search(message)
+        or re.search(r"\bwhat is x\b", message, re.IGNORECASE)
+    )
+
+
+def _study_chat_history_has_active_homework(history: list[tuple[str, str]]) -> bool:
+    latest_user_message = next(
+        (text for role, text in reversed(history) if role == "user"),
+        None,
+    )
+    return latest_user_message is not None and _study_chat_is_homework(
+        latest_user_message
+    )
+
+
+def _study_chat_mode(
+    message: str,
+    hint_level: int,
+    history: list[tuple[str, str]],
+) -> tuple[str, int]:
+    active_homework = hint_level >= 2 or _study_chat_history_has_active_homework(
+        history
+    )
+    if active_homework:
+        if hint_level == 1:
+            return "hint_first", 2
+        if hint_level == 2:
+            return "step_by_step", 3
+        return "answer_revealed", 1
+
+    if hint_level == 1:
+        if _study_chat_is_homework(message):
+            return "hint_first", 2
+        return "direct_chat", 1
+    return "direct_chat", 1
+
+
+def _study_chat_age_instruction(age_group: AgeGroup) -> str:
+    return {
+        AgeGroup.KIDS_6_10: (
+            "Use warm, simple words and short sentences. Use fun, familiar "
+            "analogies. Encourage breaks and asking a teacher or parent."
+        ),
+        AgeGroup.PRETEEN_11_14: (
+            "Be encouraging and show clear thinking steps. Celebrate effort "
+            "and help the student build confidence."
+        ),
+        AgeGroup.TEEN_15_17: (
+            "Be concise and structured. Offer useful exam-preparation "
+            "strategies and support a healthy study/rest balance."
+        ),
+    }[age_group]
+
+
+def _study_chat_mode_instruction(tutor_mode: str) -> str:
+    return {
+        "hint_first": (
+            "Give ONLY a starting idea or clue and exactly one guiding "
+            "question. Do NOT provide the final answer or solve the problem."
+        ),
+        "step_by_step": (
+            "Show the method or path, or a similar solved example. Let the "
+            "student complete the final step. Do NOT provide this problem's "
+            "final answer."
+        ),
+        "answer_revealed": (
+            "A final answer is allowed now. Give a short, clear explanation "
+            "and encourage the student to check their own work."
+        ),
+        "direct_chat": (
+            "Answer the student's real-world curiosity or wellbeing question "
+            "naturally and directly; do not force a homework hint format."
+        ),
+    }[tutor_mode]
+
+
+def _study_chat_fallback(tutor_mode: str, message: str = "") -> str:
+    fallbacks = {
+        "hint_first": (
+            "What is the question asking you to find? A helpful first clue is "
+            "to mark the facts or numbers you already know. Which one stands out?"
+        ),
+        "step_by_step": (
+            "Nice attempt. Check what you are trying to isolate, then choose "
+            "the next operation that moves one step closer. Keep the final "
+            "step for yourself for now."
+        ),
+        "answer_revealed": (
+            "Great effort getting this far! Check each step carefully to make "
+            "sure it follows. Live step-by-step solving activates once the AI "
+            "service is connected."
+        ),
+    }
+    if tutor_mode in fallbacks:
+        return fallbacks[tutor_mode]
+    direct_replies = (
+        "Good question! Live AI tutoring is temporarily unavailable, but your "
+        "curiosity is worth following. Try asking a teacher or exploring a "
+        "trusted book.",
+        "I like that you are wondering about this. Live AI tutoring is taking "
+        "a short break; keep exploring and we can chat again when it is back.",
+        "That is an interesting thing to ask. Live AI tutoring is temporarily "
+        "unavailable, but don't lose that curiosity!",
+    )
+    variant = sum(ord(character) for character in message) % len(direct_replies)
+    return direct_replies[variant]
+
+
+def _study_chat_length_bucket(length: int) -> str:
+    if length <= 50:
+        return "0-50"
+    if length <= 150:
+        return "51-150"
+    if length <= 300:
+        return "151-300"
+    if length <= 500:
+        return "301-500"
+    return "501+"
+
+
+def _gemini_study_chat_text(body: Any) -> str:
+    if not isinstance(body, dict):
+        raise ValueError("Gemini returned an invalid response")
+    candidates = body.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise ValueError("Gemini returned no study-chat response")
+    candidate = candidates[0]
+    content = candidate.get("content") if isinstance(candidate, dict) else None
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if not isinstance(parts, list):
+        raise ValueError("Gemini returned no study-chat text")
+    text = " ".join(
+        part["text"]
+        for part in parts
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    ).strip()
+    if not text:
+        raise ValueError("Gemini returned no study-chat text")
+    return text
+
+
+def _gemini_study_chat(
+    session: Session,
+    *,
+    child_user_id: int,
+    age_group: AgeGroup,
+    hint_level: int,
+    tutor_mode: str,
+    message: str,
+    history: list[tuple[str, str]],
+    family_names: Iterable[str],
+    api_key: str,
+) -> str:
+    system_instruction = " ".join(
+        (
+            "You are a private, supportive study tutor for a child.",
+            _study_chat_age_instruction(age_group),
+            _study_chat_mode_instruction(tutor_mode),
+            "Keep every reply under about 150 words. Refuse unsafe or "
+            "inappropriate requests kindly. Do not ask for or reveal private "
+            "personal information.",
+        )
+    )
+    contents = [
+        {
+            "role": "model" if role == "assistant" else "user",
+            "parts": [{"text": text}],
+        }
+        for role, text in history
+    ]
+    contents.append({"role": "user", "parts": [{"text": message}]})
+    gemini_payload: dict[str, Any] = {
+        "systemInstruction": {"parts": [{"text": system_instruction}]},
+        "contents": contents,
+        "generationConfig": {"maxOutputTokens": 256, "temperature": 0.4},
+    }
+    metadata = {
+        "task": "child_study_chat",
+        "age_group": age_group.value,
+        "hint_level": hint_level,
+        "pii_scrubbed": True,
+        "length_bucket": _study_chat_length_bucket(
+            len(message) + sum(len(text) for _, text in history)
+        ),
+        "model": settings.gemini_model,
+    }
+    _log_gemini_payload(session, metadata, child_user_id=child_user_id)
+
+    try:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.gemini_model}:generateContent"
+        )
+        with httpx.Client(timeout=12.0) as client:
+            response = client.post(
+                url,
+                headers={"x-goog-api-key": api_key},
+                json=gemini_payload,
+            )
+            response.raise_for_status()
+            generated = _gemini_study_chat_text(response.json())
+        reply = scrub_pii(generated, family_names)
+        if not reply:
+            raise ValueError("Gemini returned no usable study-chat text")
+        return " ".join(reply.split()[:150])
+    except httpx.HTTPStatusError as error:
+        logger.warning(
+            "task=%s status_code=%s model=%s",
+            "child_study_chat",
+            error.response.status_code,
+            settings.gemini_model,
+        )
+        raise
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning(
+            "task=%s exception=%s model=%s",
+            "child_study_chat",
+            type(error).__name__,
+            settings.gemini_model,
+        )
+        raise
+
+
+def study_chat_reply(
+    session: Session,
+    *,
+    child_user_id: int,
+    age_group: AgeGroup,
+    message: str,
+    history: list[tuple[str, str]],
+    hint_level: int,
+    family_names: Iterable[str] = (),
+) -> StudyChatReply:
+    """Return one stateless, PII-scrubbed child tutoring response."""
+    names = tuple(family_names)
+    scrubbed_message = scrub_pii(message, names)
+    scrubbed_history = [
+        (role, scrub_pii(text, names)) for role, text in history
+    ]
+
+    if _study_chat_crisis_detected(scrubbed_message, scrubbed_history):
+        return StudyChatReply(
+            reply=(
+                "I’m really glad you told me. You deserve help right now. "
+                "Please talk to a trusted adult, parent, or teacher, or call "
+                "a local helpline. If you may be in danger, press the red "
+                "SOS button now."
+            ),
+            ai_source="safety_support",
+            safety_flagged=True,
+            tutor_mode="direct_chat",
+            next_hint_level=1,
+        )
+
+    tutor_mode, next_hint_level = _study_chat_mode(
+        scrubbed_message,
+        hint_level,
+        scrubbed_history,
+    )
+    api_key = settings.gemini_api_key.strip()
+    if not api_key or not is_ai_engine_enabled(session):
+        return StudyChatReply(
+            reply=_study_chat_fallback(tutor_mode, scrubbed_message),
+            ai_source="rule_fallback",
+            safety_flagged=False,
+            tutor_mode=tutor_mode,
+            next_hint_level=next_hint_level,
+        )
+
+    try:
+        reply = _gemini_study_chat(
+            session,
+            child_user_id=child_user_id,
+            age_group=age_group,
+            hint_level=hint_level,
+            tutor_mode=tutor_mode,
+            message=scrubbed_message,
+            history=scrubbed_history,
+            family_names=names,
+            api_key=api_key,
+        )
+        return StudyChatReply(
+            reply=reply,
+            ai_source="gemini",
+            safety_flagged=False,
+            tutor_mode=tutor_mode,
+            next_hint_level=next_hint_level,
+        )
+    except (httpx.HTTPError, ValueError):
+        return StudyChatReply(
+            reply=_study_chat_fallback(tutor_mode, scrubbed_message),
+            ai_source="rule_fallback",
+            safety_flagged=False,
+            tutor_mode=tutor_mode,
+            next_hint_level=next_hint_level,
+        )
 
 
 def _gemini_study_plan(

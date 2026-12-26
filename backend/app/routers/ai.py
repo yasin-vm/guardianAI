@@ -3,15 +3,16 @@
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from app.core.security import get_current_user, require_roles
 from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.db.models import (
     Alert,
     AlertSeverity,
@@ -41,6 +42,7 @@ from app.services.ai_engine import (
     habit_summary_date,
     is_ai_engine_enabled,
     screen_and_store_notification,
+    study_chat_reply,
 )
 from app.services.biomarkers import calculate_digital_biomarkers
 from app.services.consent_gatekeeper import require_consent
@@ -165,6 +167,27 @@ class StudyPlanRead(BaseModel):
     day_mode: str = "weekday_after_school"
     plan_label: str = "Today's plan"
     is_weekend: bool = False
+
+
+class StudyChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=500)
+
+
+class StudyChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    message: str = Field(min_length=1, max_length=500)
+    history: list[StudyChatTurn] = Field(default_factory=list, max_length=6)
+    hint_level: int = Field(default=1, ge=1, le=3)
+
+
+class StudyChatResponse(BaseModel):
+    reply: str
+    ai_source: str
+    safety_flagged: bool = False
+    tutor_mode: str = "hint_first"
+    next_hint_level: int = 1
 
 
 @dataclass(frozen=True)
@@ -529,6 +552,33 @@ def get_my_glassbox_requests(
             )
         )
     return result
+
+
+@router.post("/study-chat/my", response_model=StudyChatResponse)
+@limiter.limit("20/minute")
+def post_my_study_chat(
+    request: Request,
+    payload: StudyChatRequest,
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> StudyChatResponse:
+    assert current_user.id is not None
+    result = study_chat_reply(
+        session,
+        child_user_id=current_user.id,
+        age_group=current_user.age_group,
+        message=payload.message,
+        history=[(turn.role, turn.text) for turn in payload.history],
+        hint_level=payload.hint_level,
+        family_names=_family_names(session, current_user),
+    )
+    return StudyChatResponse(
+        reply=result.reply,
+        ai_source=result.ai_source,
+        safety_flagged=result.safety_flagged,
+        tutor_mode=result.tutor_mode,
+        next_hint_level=result.next_hint_level,
+    )
 
 
 @router.get("/study-plan/my", response_model=StudyPlanRead)

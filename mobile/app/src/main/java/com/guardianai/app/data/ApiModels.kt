@@ -818,6 +818,28 @@ data class StudyPlanDto(
 )
 
 @Serializable
+data class StudyChatTurnDto(
+    val role: String,
+    val text: String,
+)
+
+@Serializable
+data class StudyChatRequest(
+    val message: String,
+    val history: List<StudyChatTurnDto> = emptyList(),
+    val hint_level: Int = 1,
+)
+
+@Serializable
+data class StudyChatResponse(
+    val reply: String,
+    val ai_source: String = "rule_fallback",
+    val safety_flagged: Boolean = false,
+    val tutor_mode: String = "hint_first",
+    val next_hint_level: Int = 1,
+)
+
+@Serializable
 data class AiRecommendationDto(
     val action_type: String,
     val label: String,
