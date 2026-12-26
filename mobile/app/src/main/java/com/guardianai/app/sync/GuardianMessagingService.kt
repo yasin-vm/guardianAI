@@ -47,6 +47,16 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 body = message.notification?.body ?: "A child left a safe zone.",
                 urgent = true,
             )
+            "RESTRICTED_ZONE_ENTRY" -> showNotification(
+                title = message.notification?.title ?: "Restricted zone entered",
+                body = message.notification?.body ?: "A child entered a restricted zone.",
+                urgent = true,
+            )
+            "MOCK_GPS_DETECTED" -> showNotification(
+                title = message.notification?.title ?: "Fake GPS detected",
+                body = message.notification?.body ?: "A device reported a mock location.",
+                urgent = true,
+            )
             "FLAGGED_NOTIFICATION" -> showNotification(
                 title = message.notification?.title ?: "Safety alert",
                 body = message.notification?.body ?: "A notification was flagged for review.",

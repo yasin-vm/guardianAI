@@ -55,3 +55,7 @@ mobile/app/build/
 
 mobile/.android-m7/
 mobile/.gradle-m7/
+google-services.json
+**/google-services.json
+firebase-admin*.json
+*-firebase-adminsdk-*.json

@@ -603,6 +603,42 @@ def create_sos_event(
             status_code=400,
             detail="Child must be paired with a family to send an SOS",
         )
+    existing = session.exec(
+        select(SosEvent)
+        .where(
+            SosEvent.family_id == current_user.family_id,
+            SosEvent.child_user_id == current_user.id,
+            SosEvent.resolved == False,
+        )
+        .order_by(SosEvent.created_at.desc(), SosEvent.id.desc())
+    ).first()
+    if existing is not None:
+        if payload.latitude is not None and payload.longitude is not None:
+            existing.latitude = payload.latitude
+            existing.longitude = payload.longitude
+            existing.accuracy_meters = payload.accuracy_meters
+        if payload.note:
+            existing.note = payload.note
+        session.add(existing)
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=current_user.id,
+            child_user_id=current_user.id,
+            action="SOS_PING_UPDATED",
+            resource="emergency_sos",
+            result=AuditResult.ALLOWED,
+        )
+        session.commit()
+        session.refresh(existing)
+        send_family_notification(
+            session,
+            current_user.family_id,
+            title="Emergency SOS Update",
+            body="Your child sent another SOS ping.",
+            data_type="SOS_EMERGENCY",
+        )
+        return SosEventRead.model_validate(existing)
     event = SosEvent(
         family_id=current_user.family_id,
         child_user_id=current_user.id,

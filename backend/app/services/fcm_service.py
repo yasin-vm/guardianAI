@@ -66,7 +66,12 @@ def send_fcm(
         from firebase_admin import messaging
 
         android_notification = (
-            messaging.AndroidNotification(channel_id=android_channel_id)
+            messaging.AndroidNotification(
+                channel_id=android_channel_id,
+                priority="max",
+                default_sound=True,
+                default_vibrate_timings=True,
+            )
             if android_channel_id is not None
             else None
         )

@@ -6,6 +6,10 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val apiBaseUrl = providers.gradleProperty("guardianApiBaseUrl")
     .orElse("http://10.0.2.2:8000/")
     .get()
