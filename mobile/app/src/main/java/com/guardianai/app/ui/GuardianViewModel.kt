@@ -299,6 +299,25 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val session = _state.value.session?.takeIf {
             it.role == UserRole.CHILD
         } ?: return
+
+        val nowMillis = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val dayKey = UsageCollector.localDayKey(nowMillis, zone)
+        val dao = container.database.telemetryDao()
+        val (localUsage, localUnlockCount) = withContext(Dispatchers.IO) {
+            dao.eventsForDay(dayKey) to dao.dailyDeviceStatForDay(dayKey)?.unlockCount
+        }
+        _state.update { current ->
+            if (current.session?.userId != session.userId) {
+                current
+            } else {
+                current.copy(
+                    localUsage = localUsage,
+                    localUnlockCount = localUnlockCount,
+                )
+            }
+        }
+
         if (_state.value.busy) return
 
         val consents = fetchSilently { container.api.getConsents() } ?: return

@@ -94,6 +94,9 @@ private data class ChildDestination(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
 )
 
+internal fun GuardianUiState.shouldShowFamilyRules(): Boolean =
+    instantLocked || policies.any { it.is_blocked || it.time_limit_mins != null }
+
 private val childDestinations = listOf(
     ChildDestination("Usage", Icons.Default.BarChart),
     ChildDestination("Study", Icons.AutoMirrored.Filled.MenuBook),
@@ -527,7 +530,7 @@ private fun KidsOverviewScreen(
                 }
             }
         }
-        item {
+        if (state.shouldShowFamilyRules()) item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -660,7 +663,7 @@ private fun MyUsageScreen(
                 checkinSignal = null,
             )
         }
-        item {
+        if (state.shouldShowFamilyRules()) item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(18.dp),
