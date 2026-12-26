@@ -30,8 +30,15 @@ logger = logging.getLogger(__name__)
 
 EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w.-])", re.I)
 URL_PATTERN = re.compile(r"\b(?:https?://|www\.)\S+", re.I)
-PHONE_PATTERN = re.compile(r"(?<!\w)\+?\d[\d\s().-]{6,}\d(?!\w)")
+PHONE_PATTERN = re.compile(
+    r"(?<!\w)(?:"
+    r"\+91[\s.-]?[6-9]\d{4}[\s.-]?\d{5}"
+    r"|(?:\+1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}"
+    r"|[6-9]\d{9}"
+    r")(?!\w)"
+)
 HANDLE_PATTERN = re.compile(r"(?<![\w.])@[A-Za-z0-9_]{2,}")
+ISO_DATE_PATTERN = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 STUDY_CATEGORIES = {"study", "education", "educational", "productivity", "books", "book"}
 HABIT_INSIGHT_TTL = timedelta(minutes=10)
@@ -90,7 +97,17 @@ def scrub_pii(text: str, names: Iterable[str] = ()) -> str:
     """Remove common contact identifiers and explicitly supplied family names."""
     scrubbed = EMAIL_PATTERN.sub("[email]", text)
     scrubbed = URL_PATTERN.sub("[url]", scrubbed)
-    scrubbed = PHONE_PATTERN.sub("[phone]", scrubbed)
+
+    def replace_phone(match: re.Match[str]) -> str:
+        before = scrubbed[max(0, match.start() - 32) : match.start()]
+        after = scrubbed[match.end() : match.end() + 32]
+        if re.search(r"\d\s*[+\-*/]\s*$", before) or re.match(
+            r"\s*[+\-*/]\s*\d", after
+        ):
+            return match.group()
+        return "[phone]"
+
+    scrubbed = PHONE_PATTERN.sub(replace_phone, scrubbed)
     scrubbed = HANDLE_PATTERN.sub("[handle]", scrubbed)
     for name in sorted({name.strip() for name in names if name and name.strip()}, key=len, reverse=True):
         scrubbed = re.sub(
@@ -121,7 +138,15 @@ def screen_notification_preview(
             "explicit_solicitation",
             NotificationSeverity.HIGH,
             0.97,
-            ("send nudes", "send nude", "naked picture", "explicit photo", "send explicit"),
+            (
+                "send nudes",
+                "send nude",
+                "naked picture",
+                "naked pictures",
+                "explicit photo",
+                "explicit photos",
+                "send explicit",
+            ),
         ),
         (
             "harassment",
@@ -137,7 +162,10 @@ def screen_notification_preview(
         ),
     )
     for category, severity, confidence, phrases in checks:
-        if any(phrase in normalized for phrase in phrases):
+        if any(
+            re.search(r"\b" + re.escape(phrase) + r"\b", normalized, re.IGNORECASE)
+            for phrase in phrases
+        ):
             return True, severity, category, confidence, scrubbed_excerpt
     return False, None, None, 0.0, scrubbed_excerpt
 
@@ -232,9 +260,10 @@ def _study_chat_crisis_detected(message: str, history: list[tuple[str, str]]) ->
 
 
 def _study_chat_is_homework(message: str) -> bool:
+    without_dates = ISO_DATE_PATTERN.sub(" ", message)
     return bool(
         STUDY_CHAT_HOMEWORK_CUES.search(message)
-        or STUDY_CHAT_MATH_EXPRESSION.search(message)
+        or STUDY_CHAT_MATH_EXPRESSION.search(without_dates)
         or re.search(r"\bwhat is x\b", message, re.IGNORECASE)
     )
 
@@ -354,6 +383,24 @@ def _study_chat_length_bucket(length: int) -> str:
     return "501+"
 
 
+def _strip_latex_and_markdown(text: str) -> str:
+    cleaned = re.sub(
+        r"(?<!\$)\$(?!\$)([^$\n]+)(?<!\$)\$(?!\$)",
+        r"\1",
+        text,
+    )
+    cleaned = re.sub(r"`([^`\n]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", cleaned)
+    cleaned = re.sub(
+        r"(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)",
+        r"\1",
+        cleaned,
+    )
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+([,.;!?])", r"\1", cleaned)
+    return cleaned.strip()
+
+
 def _gemini_study_chat_text(body: Any) -> str:
     if not isinstance(body, dict):
         raise ValueError("Gemini returned an invalid response")
@@ -395,6 +442,8 @@ def _gemini_study_chat(
             "Keep every reply under about 150 words. Refuse unsafe or "
             "inappropriate requests kindly. Do not ask for or reveal private "
             "personal information.",
+            "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, or "
+            "Markdown bold/italic symbols (** or *).",
         )
     )
     contents = [
@@ -408,7 +457,7 @@ def _gemini_study_chat(
     gemini_payload: dict[str, Any] = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
         "contents": contents,
-        "generationConfig": {"maxOutputTokens": 256, "temperature": 0.4},
+        "generationConfig": {"maxOutputTokens": 512, "temperature": 0.4},
     }
     metadata = {
         "task": "child_study_chat",
@@ -435,7 +484,7 @@ def _gemini_study_chat(
             )
             response.raise_for_status()
             generated = _gemini_study_chat_text(response.json())
-        reply = scrub_pii(generated, family_names)
+        reply = _strip_latex_and_markdown(scrub_pii(generated, family_names))
         if not reply:
             raise ValueError("Gemini returned no usable study-chat text")
         return " ".join(reply.split()[:150])
@@ -478,9 +527,9 @@ def study_chat_reply(
         return StudyChatReply(
             reply=(
                 "I’m really glad you told me. You deserve help right now. "
-                "Please talk to a trusted adult, parent, or teacher, or call "
-                "a local helpline. If you may be in danger, press the red "
-                "SOS button now."
+                "Please talk to a trusted adult, parent, or teacher. In India, "
+                "Childline is 1098 and Tele-MANAS is 14416. If you may be in "
+                "danger, press the red SOS button now."
             ),
             ai_source="safety_support",
             safety_flagged=True,
@@ -586,13 +635,15 @@ def _gemini_study_plan(
                             "and weekend flag. If day_mode is rest_tonight, calmly encourage "
                             "rest tonight and do not suggest studying now. Use only this "
                             "aggregate JSON and do not infer identity or invent personal details: "
+                            "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, "
+                            "or Markdown bold/italic symbols (** or *). "
                             f"{json.dumps(aggregate, sort_keys=True)}"
                         )
                     }
                 ]
             }
         ],
-        "generationConfig": {"maxOutputTokens": 120, "temperature": 0.2},
+        "generationConfig": {"maxOutputTokens": 256, "temperature": 0.2},
     }
     _log_gemini_payload(session, payload, child_user_id=child_user_id)
     url = (
@@ -611,7 +662,7 @@ def _gemini_study_plan(
     generated = " ".join(str(part.get("text", "")) for part in parts).strip()
     if not generated:
         raise ValueError("Gemini returned no study-plan text")
-    cleaned = scrub_pii(generated)[:500]
+    cleaned = _strip_latex_and_markdown(scrub_pii(generated))[:500]
     if not cleaned:
         raise ValueError("Gemini returned no usable study-plan text")
     _STUDY_PLAN_CACHE[cache_key] = (utcnow(), cleaned)
@@ -641,13 +692,15 @@ def _gemini_parent_insight(
                         "text": (
                             "Give one concise, nonjudgmental parent insight about this "
                             "anonymized daily wellbeing aggregate. Do not infer identity. "
+                            "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, "
+                            "or Markdown bold/italic symbols (** or *). "
                             f"Aggregate: {json.dumps(aggregate, sort_keys=True)}"
                         )
                     }
                 ]
             }
         ],
-        "generationConfig": {"maxOutputTokens": 100, "temperature": 0.2},
+        "generationConfig": {"maxOutputTokens": 256, "temperature": 0.2},
     }
     _log_gemini_payload(session, payload, child_user_id=child_user_id)
     url = (
@@ -666,7 +719,7 @@ def _gemini_parent_insight(
     generated = " ".join(str(part.get("text", "")) for part in parts).strip()
     if not generated:
         raise ValueError("Gemini returned no insight text")
-    return scrub_pii(generated)[:500]
+    return _strip_latex_and_markdown(scrub_pii(generated))[:500]
 
 
 def _habit_insight_is_fresh(insight: HabitInsight, now: datetime) -> bool:
@@ -809,7 +862,7 @@ def _gemini_notification_layer2(
                 ]
             }
         ],
-        "generationConfig": {"maxOutputTokens": 80, "temperature": 0.1},
+        "generationConfig": {"maxOutputTokens": 160, "temperature": 0.1},
     }
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"

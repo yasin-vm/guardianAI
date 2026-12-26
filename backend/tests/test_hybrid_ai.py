@@ -184,6 +184,7 @@ def test_study_plan_gemini_payload_is_zero_pii_and_logged(
     assert result["ai_source"] == "gemini"
     assert result["coaching_note"]
     assert sent_payloads
+    assert sent_payloads[0]["generationConfig"]["maxOutputTokens"] == 256
     sent_text = str(sent_payloads)
     assert family["child_name"] not in sent_text
     assert family["child_email"] not in sent_text
@@ -202,6 +203,51 @@ def test_study_plan_gemini_payload_is_zero_pii_and_logged(
     assert family["child_email"] not in glassbox_text
     assert "day_mode" in glassbox_text
     assert "is_weekend" in glassbox_text
+
+
+def test_parent_insight_uses_expanded_gemini_output_budget(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ai_engine
+
+    captured_payloads: list[dict[str, Any]] = []
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {"candidates": [{"content": {"parts": [{"text": "A balanced day."}]}}]}
+
+    class FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            assert timeout == 12.0
+
+        def __enter__(self) -> "FakeClient":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def post(self, _url: str, *, headers: dict[str, str], json: dict[str, Any]):
+            captured_payloads.append(json)
+            return FakeResponse()
+
+    monkeypatch.setattr(ai_engine, "_log_gemini_payload", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(ai_engine.httpx, "Client", FakeClient)
+
+    insight = ai_engine._gemini_parent_insight(
+        session,
+        30,
+        20,
+        10,
+        80,
+        child_user_id=1,
+    )
+
+    assert insight == "A balanced day."
+    assert captured_payloads[0]["generationConfig"]["maxOutputTokens"] == 256
 
 
 def test_study_plan_falls_back_without_key(
@@ -260,6 +306,7 @@ def test_notification_layer2_requires_scrubbing_and_respects_fallback(
     from app.services import ai_engine
 
     family = _family(client, "notificationlayer")
+    sent_payloads: list[dict[str, Any]] = []
     consent = client.put(
         "/consent/notification_content",
         json={"status": "GRANTED"},
@@ -296,6 +343,7 @@ def test_notification_layer2_requires_scrubbing_and_respects_fallback(
 
         def post(self, _url: str, *, headers: dict[str, str], json: dict[str, Any]):
             assert headers["x-goog-api-key"] == "test-key"
+            sent_payloads.append(json)
             return FakeResponse()
 
     monkeypatch.setattr(settings, "gemini_api_key", "test-key")
@@ -314,6 +362,7 @@ def test_notification_layer2_requires_scrubbing_and_respects_fallback(
     assert response.status_code == 200
     assert response.json()["screening_layer"] == "gemini_layer2"
     assert response.json()["flagged"] is True
+    assert sent_payloads[0]["generationConfig"]["maxOutputTokens"] == 160
 
     gemini_logs = session.exec(
         select(SystemLogAndConfig).where(

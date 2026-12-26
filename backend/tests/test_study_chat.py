@@ -230,6 +230,36 @@ def test_study_chat_socratic_progression(
     assert result["next_hint_level"] == next_hint_level
     system_instruction = captured_payloads[0]["systemInstruction"]["parts"][0]["text"]
     assert prompt_fragment in system_instruction
+    assert captured_payloads[0]["generationConfig"]["maxOutputTokens"] == 512
+    assert (
+        "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, or "
+        "Markdown bold/italic symbols (** or *)."
+    ) in system_instruction
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("$x$", "x"),
+        ("$+ 5$", "+ 5"),
+        ("$3y + 4 = 10$", "3y + 4 = 10"),
+        ("**subtract $4$**", "subtract 4"),
+        ("*both*", "both"),
+        ("costs $5", "costs $5"),
+        ("costs $12.50", "costs $12.50"),
+    ],
+)
+def test_study_chat_reply_strips_latex_and_markdown(
+    text: str,
+    expected: str,
+) -> None:
+    assert ai_engine._strip_latex_and_markdown(text) == expected
+
+
+def test_study_chat_reply_strips_inline_backticks_and_cleans_spaces() -> None:
+    assert ai_engine._strip_latex_and_markdown(
+        "Use `x = 4` and then $+ 5$."
+    ) == "Use x = 4 and then + 5."
 
 
 def test_socratic_mode_continues_across_real_attempt_turns(
@@ -338,6 +368,26 @@ def test_study_chat_safety_support_skips_gemini(
     assert result["safety_flagged"] is True
     assert "trusted adult" in result["reply"]
     assert "SOS" in result["reply"]
+    assert "1098" in result["reply"]
+    assert "14416" in result["reply"]
+
+
+def test_iso_date_alone_uses_direct_chat_not_homework(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    family = _family(client, "isodate")
+    captured_payloads: list[dict[str, Any]] = []
+    _install_gemini_mock(monkeypatch, captured_payloads)
+
+    response = client.post(
+        "/ai/study-chat/my",
+        json={"message": "2026-12-26"},
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["tutor_mode"] == "direct_chat"
 
 
 @pytest.mark.parametrize(

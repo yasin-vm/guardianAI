@@ -1,86 +1,115 @@
 # GuardianAI
 
-Privacy-preserving parental guidance and digital wellbeing system.
-Child-Controlled Consent + Privacy-Bounded AI. Full plan: `docs/PLAN.md`.
+GuardianAI is a privacy-first Android parental guidance and digital wellbeing
+system. Parents manage transparent device rules; children control optional
+data sharing, while essential safety features such as SOS remain available.
 
-## Status
+## Current status
 
-| Milestone | Status |
-|-----------|--------|
-| 1. Infrastructure & database foundation | Done |
-| 2. Auth, pairing, ConsentGatekeeper (hardened) | Done |
-| 3. Android core & local telemetry | Done |
-| 4. App blocking & permission watchdog | Implemented; phone test pending |
-| 5. Schedules & request flow | Next |
+Milestones 1–8 are implemented. Milestones 9–10 are planned; the Android app
+contains Parent and Child experiences, and the web workspace is reserved for
+the aggregate-only Admin portal.
+
+Implemented capabilities include:
+
+- Child-controlled, revocable consent and a privacy-gated Parent data view.
+- Local app usage collection, opens and unlock counts, app history charts, and
+  real app icons with a monogram fallback.
+- App limits, blocks, schedules, instant lock, extra-time requests, and
+  offline rule enforcement.
+- Hybrid AI: scikit-learn `IsolationForest` analytics, Gemini Flash
+  `gemini-3.5-flash-lite`, a Layer-2 PII-scrubbed notification safety check,
+  a private Socratic Study Buddy, an age-aware/weekend-aware Study Planner,
+  and the AI Privacy Log (Glassbox).
+- OpenStreetMap maps through `osmdroid`, SAFE and RESTRICTED zones, consent-
+  gated 24-hour location history, mock-GPS alerts, and SOS with PIN lockout.
+
+AI requests require `GEMINI_API_KEY` in the backend environment. The key is
+optional for local setup; the app uses its built-in fallback when Gemini is
+unavailable. Never put secrets in source control or documentation.
 
 ## Requirements
 
-* Python 3.11+
-* Docker Desktop (for PostgreSQL 16)
-* Android Studio (from Milestone 3 onward)
-* Node.js and npm (for the Parent Web Portal)
+- Python 3.11 or newer
+- Docker Desktop with Docker Compose (for local PostgreSQL)
+- JDK 17 and Android SDK (for the Android app)
+- Node.js and npm (only if running the Admin web workspace)
 
-## Run the backend (Milestone 1)
+## Quick start: backend
 
-```bash
-# 1. Start PostgreSQL
+From the repository root, start PostgreSQL:
+
+```powershell
 docker compose up -d
+```
 
-# 2. Create a virtual environment and install dependencies
+Create the backend environment, install dependencies, configure the local
+environment, and apply migrations:
+
+```powershell
 cd backend
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# 3. Configure environment
-cp .env.example .env               # Windows: copy .env.example .env
-
-# 4. Create the 15 tables
+Copy-Item .env.example .env
 alembic upgrade head
+```
 
-# 5. Start the API
+Set `GEMINI_API_KEY` as an environment variable only if enabling live Gemini
+requests. Start the API:
+
+```powershell
 uvicorn app.main:app --reload
 ```
 
-Then open:
+The API is available at `http://localhost:8000`; health checks are at
+`/health` and `/health/db`, with interactive documentation at `/docs`.
 
-* http://localhost:8000/health      -> `{"status":"ok"}`
-* http://localhost:8000/health/db   -> database check
-* http://localhost:8000/docs        -> OpenAPI docs
+Run the complete backend test suite from `backend/`:
 
-## Run the tests
-
-```bash
-cd backend
-pytest
+```powershell
+.\.venv\Scripts\python.exe -m pytest
 ```
 
-Tests use in-memory SQLite, so Docker is not required. They also verify that
-the Alembic migration applies, matches the models exactly (no drift), and
-downgrades cleanly.
+Tests use in-memory SQLite by default and do not require Docker.
 
-## Run the Parent Web Portal
+## Quick start: Android
 
-```bash
+Start the backend, then build the Android app from the repository root:
+
+```powershell
+cd mobile
+.\gradlew.bat testDebugUnitTest assembleDebug `
+  -PguardianApiBaseUrl=http://10.0.2.2:8000/ --no-daemon
+```
+
+`10.0.2.2` reaches the host machine from the Android emulator. For a physical
+device, use the development computer's reachable LAN address instead. The
+debug build permits local HTTP; release builds require HTTPS.
+
+## Quick start: Admin web workspace
+
+The `web/` workspace is intended for aggregate-only Admin functionality.
+Configure its API URL using the local `.env.example` template, then run:
+
+```powershell
 cd web
 npm install
-cp .env.example .env                 # Windows: copy .env.example .env
+Copy-Item .env.example .env
 npm run dev
 ```
 
-The portal uses `VITE_API_BASE_URL` to connect to the FastAPI backend (default
-`http://localhost:8000`). Parent, Child, and Admin accounts are routed to their
-role-specific web experience; the Admin system-totals portal is planned for
-Milestone 10.
+## Privacy and database changes
 
-## Changing the database later
+Chat history stays in the child's app memory and is not stored in a backend
+database. Gemini receives only privacy-bounded, PII-scrubbed inputs; payload
+logs contain metadata rather than message content. Parent access to consent-
+gated child data is enforced and audited.
 
-Never edit an applied migration. Change `app/db/models.py`, then:
+Schema changes must use Alembic migrations. Never edit an applied migration:
 
-```bash
+```powershell
+cd backend
 alembic revision --autogenerate -m "describe the change"
 alembic upgrade head
 ```
-
-The `test_migration_matches_models_no_drift` test fails if you forget the
-migration.

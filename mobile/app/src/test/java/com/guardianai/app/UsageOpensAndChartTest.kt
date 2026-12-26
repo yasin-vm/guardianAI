@@ -10,6 +10,7 @@ import com.guardianai.app.ui.clampUsageWeekOffset
 import com.guardianai.app.ui.formatMinutes
 import com.guardianai.app.ui.formatOpens
 import com.guardianai.app.ui.formatUsageWeekLabel
+import com.guardianai.app.ui.friendlyAppLabel
 import com.guardianai.app.ui.usageWeekHasActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,6 +73,15 @@ class UsageOpensAndChartTest {
         assertEquals("0m", formatMinutes(0))
         assertEquals("59m", formatMinutes(59))
         assertEquals("1h 5m", formatMinutes(65))
+    }
+
+    @Test
+    fun knownSystemPackagesUseFriendlyAppLabels() {
+        assertEquals("Phone Calls", friendlyAppLabel("com.android.incallui", "In-call UI"))
+        assertEquals("Phone", friendlyAppLabel("com.google.android.dialer", "Dialer"))
+        assertEquals("Settings", friendlyAppLabel("com.android.settings", "Settings app"))
+        assertEquals("Camera", friendlyAppLabel("com.android.camera2", "Camera2"))
+        assertEquals("Video", friendlyAppLabel("com.example.video", "Video"))
     }
 
     @Test

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     pairing_lockout_max_attempts: int = 5
     pairing_lockout_minutes: int = 15
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     firebase_credentials_path: str = ""
     firebase_project_id: str = ""
 

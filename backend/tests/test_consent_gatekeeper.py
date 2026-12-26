@@ -68,6 +68,7 @@ ROUTE_ALLOWLIST = {
     ("DELETE", "/policies/schedules/{child_user_id}/{schedule_id}"): "Deletes a parent-managed local enforcement schedule.",
     ("POST", "/policies/schedules/{child_user_id}/{schedule_id}/toggle"): "Toggles a child-scoped schedule's enabled state.",
     ("POST", "/requests/extra-time"): "Lets the child request a time-limited app exception.",
+    ("GET", "/requests/my"): "Returns only the authenticated child's extra-time requests.",
     ("GET", "/requests/{child_user_id}"): "Returns a parent's child requests with family scoping and audit.",
     ("POST", "/requests/{request_id}/resolve"): "Lets a same-family parent resolve a child request with audit.",
     ("POST", "/devices/fcm-token"): "Registers the authenticated user's or owned device's FCM token.",

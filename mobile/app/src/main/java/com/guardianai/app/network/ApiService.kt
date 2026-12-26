@@ -253,6 +253,9 @@ interface ApiService {
         @Body request: ExtraTimeRequest,
     ): ExtraTimeRequestResponse
 
+    @GET("requests/my")
+    suspend fun getMyRequests(): List<ChildRequestDto>
+
     @POST("devices/fcm-token")
     suspend fun registerFcmToken(@Body request: FcmTokenRequest): Map<String, Boolean>
 

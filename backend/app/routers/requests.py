@@ -136,6 +136,20 @@ def request_extra_time(
     return _read(request)
 
 
+@router.get("/my", response_model=list[TimeExtensionRequestRead])
+def list_my_requests(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> list[TimeExtensionRequestRead]:
+    assert current_user.id is not None
+    requests = session.exec(
+        select(TimeExtensionRequest)
+        .where(TimeExtensionRequest.child_user_id == current_user.id)
+        .order_by(TimeExtensionRequest.created_at.desc(), TimeExtensionRequest.id.desc())
+    ).all()
+    return [_read(request) for request in requests]
+
+
 @router.get("/{child_user_id}", response_model=list[TimeExtensionRequestRead])
 def list_child_requests(
     child_user_id: int,

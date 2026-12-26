@@ -284,6 +284,15 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * On-device `VpnService` local DNS filter (adult, gambling, malware),
   SafeSearch, and custom lists. Browsing history is never uploaded.
 
+### Milestone 11: Android Enhancements
+
+1. On-device **Physical Wellbeing Guards**:
+   - Charging and overheat alerts at or above 39°C.
+   - Walking detection using `TYPE_STEP_DETECTOR`.
+   - Screen-on dark-room detection using `TYPE_LIGHT`.
+   - 20-20-20 eye-rest, water, and doomscroll breathing reminders.
+2. **Demo Server URL Setting** in Android.
+
 ## 7. Definition of Done (every milestone)
 
 * All pytest tests pass; endpoints appear in /docs.

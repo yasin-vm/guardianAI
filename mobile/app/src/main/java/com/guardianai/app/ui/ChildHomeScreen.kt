@@ -1,4 +1,6 @@
 package com.guardianai.app.ui
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
 
 import android.Manifest
 import android.content.Intent
@@ -9,12 +11,16 @@ import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -88,6 +95,7 @@ import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.studyPlanSourceLabel
 import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
 import com.guardianai.app.ui.theme.GuardianCard
+import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
@@ -596,6 +604,7 @@ private fun KidsOverviewScreen(
         } else {
             items(appUsage, key = { it.packageName }) { app ->
                 AppActivityRowCard(
+                    packageName = app.packageName,
                     appName = app.appName,
                     category = app.category,
                     minutes = app.durationMins,
@@ -738,6 +747,7 @@ private fun MyUsageScreen(
         } else {
             items(appUsage, key = { it.packageName }) { app ->
                 AppActivityRowCard(
+                    packageName = app.packageName,
                     appName = app.appName,
                     category = app.category,
                     minutes = app.durationMins,
@@ -894,6 +904,13 @@ private fun PrivateStudyBuddyCard(
 @Composable
 private fun StudyChatMessageBubble(message: StudyChatMessage) {
     val isAssistant = message.role == "assistant"
+    val modeColor = if (
+        message.tutorMode == "hint_first" || message.tutorMode == "step_by_step"
+    ) {
+        GuardianPalette.Teal
+    } else {
+        GuardianPalette.Indigo
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isAssistant) Alignment.Start else Alignment.End,
@@ -921,14 +938,19 @@ private fun StudyChatMessageBubble(message: StudyChatMessage) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (isAssistant) {
-                    MaterialTheme.colorScheme.secondaryContainer
+                    Color(0xFFF8FAFC)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                    GuardianPalette.DarkSlate
                 },
                 contentColor = if (isAssistant) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
+                    GuardianPalette.DarkSlate
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    Color.White
+                },
+                border = if (isAssistant) {
+                    BorderStroke(1.dp, GuardianPalette.Outline)
+                } else {
+                    null
                 },
             ) {
                 Text(
@@ -941,17 +963,21 @@ private fun StudyChatMessageBubble(message: StudyChatMessage) {
 
         if (isAssistant) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusPill(
-                    label = studyChatModeLabel(message.tutorMode),
-                    active = message.tutorMode == "hint_first" ||
-                        message.tutorMode == "step_by_step",
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(modeColor),
                 )
                 Text(
-                    if (message.aiSource == "gemini") "Gemini Flash" else "Built-in tutor",
-                    style = MaterialTheme.typography.labelSmall,
+                    "${studyChatModeLabel(message.tutorMode)} · " +
+                        if (message.aiSource == "gemini") "Gemini Flash" else "Built-in tutor",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Medium,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -960,8 +986,8 @@ private fun StudyChatMessageBubble(message: StudyChatMessage) {
 }
 
 private fun studyChatModeLabel(mode: String?): String = when (mode) {
-    "hint_first" -> "Hint 1 · Your turn"
-    "step_by_step" -> "Step-by-step · Try finishing"
+    "hint_first" -> "Hint 1"
+    "step_by_step" -> "Step-by-step"
     "answer_revealed" -> "Answer & explanation"
     else -> "Study chat"
 }
@@ -981,23 +1007,127 @@ private fun HabitCoachCard(state: GuardianUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Text("Focus score: ${insight.focus_score}/100", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Focus score: ${insight.focus_score}/100",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+                val total = insight.study_mins +
+                    insight.entertainment_mins +
+                    insight.other_mins
+                Text(
+                    "Today's balance",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Study")
-                    Text("${insight.study_mins} min")
+                    if (total == 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        ) {
+                            if (insight.study_mins > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(insight.study_mins.toFloat())
+                                        .fillMaxHeight()
+                                        .background(GuardianPalette.Teal),
+                                )
+                            }
+                            if (insight.entertainment_mins > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(insight.entertainment_mins.toFloat())
+                                        .fillMaxHeight()
+                                        .background(GuardianPalette.Indigo),
+                                )
+                            }
+                            if (insight.other_mins > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(insight.other_mins.toFloat())
+                                        .fillMaxHeight()
+                                        .background(GuardianPalette.Other),
+                                )
+                            }
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Entertainment")
-                    Text("${insight.entertainment_mins} min")
+                    HabitCategoryMetric(
+                        modifier = Modifier.weight(1f),
+                        label = "Study",
+                        minutes = insight.study_mins,
+                        color = GuardianPalette.Teal,
+                    )
+                    HabitCategoryMetric(
+                        modifier = Modifier.weight(1f),
+                        label = "Entertainment",
+                        minutes = insight.entertainment_mins,
+                        color = GuardianPalette.Indigo,
+                    )
+                    HabitCategoryMetric(
+                        modifier = Modifier.weight(1f),
+                        label = "Other",
+                        minutes = insight.other_mins,
+                        color = GuardianPalette.Other,
+                    )
                 }
                 Text(insight.coaching_tip, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+@Composable
+private fun HabitCategoryMetric(
+    modifier: Modifier,
+    label: String,
+    minutes: Int,
+    color: Color,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                "$minutes min",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                color = color,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1045,17 +1175,18 @@ private fun DigitalBiomarkersCard(state: GuardianUiState) {
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Risk score", style = MaterialTheme.typography.bodyMedium)
-                    Text("${biomarkers.risk_score}/100", fontWeight = FontWeight.SemiBold)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Digital fatigue", style = MaterialTheme.typography.bodyMedium)
-                    Text("${biomarkers.digital_fatigue_index}/100")
+                    BiomarkerMetric(
+                        modifier = Modifier.weight(1f),
+                        label = "Risk score",
+                        value = "${biomarkers.risk_score}/100",
+                    )
+                    BiomarkerMetric(
+                        modifier = Modifier.weight(1f),
+                        label = "Digital fatigue",
+                        value = "${biomarkers.digital_fatigue_index}/100",
+                    )
                 }
                 Text(
                     "Predicted next day: ${biomarkers.predicted_next_day_mins} min",
@@ -1101,6 +1232,37 @@ private fun DigitalBiomarkersCard(state: GuardianUiState) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BiomarkerMetric(
+    modifier: Modifier,
+    label: String,
+    value: String,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

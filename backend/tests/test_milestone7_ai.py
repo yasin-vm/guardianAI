@@ -87,6 +87,30 @@ def test_scrub_pii_removes_contacts_urls_handles_and_explicit_names() -> None:
     assert "[url]" in lowered
 
 
+def test_scrub_pii_preserves_dates_and_math_but_removes_phone_numbers() -> None:
+    text = (
+        "Date 2026-12-26; math 1500000 - 250000, 2000 + 500, "
+        "100000 / 25, 9876543210 - 2"
+    )
+    scrubbed = scrub_pii(text)
+
+    for preserved in (
+        "2026-12-26",
+        "1500000 - 250000",
+        "2000 + 500",
+        "100000 / 25",
+        "9876543210 - 2",
+    ):
+        assert preserved in scrubbed
+
+    scrubbed_phones = scrub_pii(
+        "Phones: 9876543210, +91 98765 43210, (555) 123-4567, 555-123-4567"
+    )
+    assert scrubbed_phones.count("[phone]") == 4
+    for phone in ("9876543210", "+91 98765 43210", "555-123-4567"):
+        assert phone not in scrubbed_phones
+
+
 @pytest.mark.parametrize(
     ("age_group", "expected_tip"),
     [
@@ -277,6 +301,15 @@ def test_notification_classifier_flags_scrubbed_preview(
     assert 0 < confidence <= 1
     assert "Ava" not in excerpt
     assert "ava@example.com" not in excerpt
+
+
+def test_notification_keyword_matching_uses_whole_words() -> None:
+    closer = screen_notification_preview("Chat app", "come closer")
+    loser = screen_notification_preview("Chat app", "you are a loser")
+
+    assert closer[0] is False
+    assert loser[0] is True
+    assert loser[2] == "cyberbullying"
 
 
 def test_notification_screen_ignores_revoked_consent_without_storing(

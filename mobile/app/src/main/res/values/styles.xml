@@ -1,9 +1,11 @@
 <resources>
     <style name="Theme.GuardianAI" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#315DA8</item>
+        <item name="android:colorAccent">#0D9488</item>
+        <item name="android:windowBackground">@drawable/splash_screen</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#F7F8FC</item>
-        <item name="android:navigationBarColor">#F7F8FC</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#F4F6F9</item>
+        <item name="android:navigationBarColor">#F4F6F9</item>
     </style>
 </resources>

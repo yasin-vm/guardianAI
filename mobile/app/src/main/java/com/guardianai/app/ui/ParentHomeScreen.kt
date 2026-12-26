@@ -2030,6 +2030,7 @@ private fun UsageDashboardCard(
                     }
                     visibleEntries.forEach { entry ->
                         AppActivityRowCard(
+                            packageName = entry.package_name,
                             appName = entry.app_name,
                             category = entry.category,
                             minutes = entry.duration_mins,

@@ -1,41 +1,67 @@
 package com.guardianai.app.ui
 
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.LinkedHashMap
 import com.guardianai.app.data.AppUsageDayDto
 import com.guardianai.app.data.AppUsageHistoryDto
 import com.guardianai.app.data.UsageEntryDto
 import com.guardianai.app.ui.theme.GuardianCard
+import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -74,6 +100,15 @@ fun formatOpens(opens: Int?): String = when (opens) {
     1 -> "1 open"
     else -> "$opens opens"
 }
+
+fun friendlyAppLabel(packageName: String, appName: String): String =
+    when (packageName) {
+        "com.android.incallui" -> "Phone Calls"
+        "com.android.dialer", "com.google.android.dialer" -> "Phone"
+        "com.android.settings" -> "Settings"
+        "com.android.camera", "com.android.camera2" -> "Camera"
+        else -> appName
+    }
 
 internal fun usageWeekHasActivity(days: List<AppUsageDayDto>): Boolean =
     days.any { it.duration_mins > 0 }
@@ -115,6 +150,12 @@ fun UsageHeroCard(
     averageUnlocks14d: Double?,
     checkinSignal: String?,
 ) {
+    val numericHeadline = MaterialTheme.typography.headlineLarge.copy(
+        fontFeatureSettings = "tnum",
+    )
+    val numericSmall = MaterialTheme.typography.titleSmall.copy(
+        fontFeatureSettings = "tnum",
+    )
     GuardianCard(tonal = false, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -136,7 +177,7 @@ fun UsageHeroCard(
                 ) {
                     Text(
                         formatMinutes(totalMinutes),
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = numericHeadline,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
@@ -161,7 +202,7 @@ fun UsageHeroCard(
                     )
                     Text(
                         unlockCount?.toString() ?: "—",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = numericSmall,
                         fontWeight = FontWeight.Medium,
                     )
                 }
@@ -174,7 +215,7 @@ fun UsageHeroCard(
                         )
                         Text(
                             "avg ${averageUnlocks14d.roundToInt()}",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = numericSmall,
                             fontWeight = FontWeight.Medium,
                         )
                     }
@@ -207,8 +248,86 @@ fun UsageLoadingCard(label: String) {
     }
 }
 
+private val appIconBitmapCache =
+    object : LinkedHashMap<String, ImageBitmap>(100, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, ImageBitmap>?,
+        ): Boolean = size > 100
+    }
+
+@Composable
+fun AppIconAvatar(
+    packageName: String,
+    appName: String,
+    size: androidx.compose.ui.unit.Dp = 36.dp,
+) {
+    val context = LocalContext.current.applicationContext
+    val density = LocalDensity.current
+    val iconSizePx = with(density) { size.roundToPx() }
+    val cachedIcon = remember(packageName) {
+        synchronized(appIconBitmapCache) { appIconBitmapCache[packageName] }
+    }
+    val appIcon by produceState(
+        initialValue = cachedIcon,
+        packageName,
+        iconSizePx,
+        context,
+    ) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                synchronized(appIconBitmapCache) { appIconBitmapCache[packageName] }
+                    ?: try {
+                        val icon = context.packageManager.getApplicationIcon(packageName)
+                        val bitmap = icon.toBitmap(
+                            width = iconSizePx,
+                            height = iconSizePx,
+                            config = Bitmap.Config.ARGB_8888,
+                        ).asImageBitmap()
+                        synchronized(appIconBitmapCache) {
+                            appIconBitmapCache[packageName] = bitmap
+                        }
+                        bitmap
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        null
+                    }
+            }
+        }
+    }
+
+    val fallbackTones = listOf(
+        GuardianPalette.Teal,
+        GuardianPalette.Indigo,
+        GuardianPalette.Primary,
+    )
+    val fallbackTone = fallbackTones[Math.floorMod(packageName.hashCode(), fallbackTones.size)]
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(11.dp))
+            .background(fallbackTone.copy(alpha = 0.10f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        appIcon?.let { icon ->
+            Image(
+                bitmap = icon,
+                contentDescription = "$appName app icon",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        } ?: run {
+            Text(
+                appName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                color = fallbackTone,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
 @Composable
 fun AppActivityRowCard(
+    packageName: String,
     appName: String,
     category: String,
     minutes: Int,
@@ -216,6 +335,14 @@ fun AppActivityRowCard(
     peakMinutes: Int,
     onClick: () -> Unit,
 ) {
+    val displayAppName = friendlyAppLabel(packageName, appName)
+    val categoryColor = when (category.lowercase(Locale.ROOT)) {
+        "study" -> GuardianPalette.Teal
+        "entertainment", "video" -> GuardianPalette.Indigo
+        "social" -> Color(0xFF0284C7)
+        "game" -> Color(0xFFD97706)
+        else -> Color(0xFF64748B)
+    }
     GuardianCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -223,24 +350,50 @@ fun AppActivityRowCard(
             .clickable(onClick = onClick),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                AppIconAvatar(
+                    packageName = packageName,
+                    appName = displayAppName,
+                    size = 40.dp,
+                )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        appName,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            displayAppName,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            formatAppDuration(minutes, launchCount),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = "View app usage history",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Text(
                         "${category.replaceFirstChar { it.uppercase() }} · ${formatOpens(launchCount)}",
                         style = MaterialTheme.typography.bodySmall,
@@ -248,25 +401,22 @@ fun AppActivityRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    LinearProgressIndicator(
+                        progress = {
+                            (minutes.toFloat() / peakMinutes.coerceAtLeast(1))
+                                .coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape),
+                        color = categoryColor,
+                        trackColor = Color(0xFFE2E8F0),
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                    )
                 }
-                Text(
-                    formatAppDuration(minutes, launchCount),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                Icon(
-                    Icons.Default.ChevronRight,
-                    contentDescription = "View app usage history",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
             }
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { (minutes.toFloat() / peakMinutes.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.secondary,
-                trackColor = MaterialTheme.colorScheme.secondaryContainer,
-            )
         }
     }
 }

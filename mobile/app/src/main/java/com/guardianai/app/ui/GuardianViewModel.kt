@@ -333,6 +333,19 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
         if (_state.value.busy) return
 
+        val childRequests = fetchSilently {
+            container.api.getMyRequests()
+        }
+        if (childRequests != null) {
+            _state.update { current ->
+                if (current.session?.userId != session.userId) {
+                    current
+                } else {
+                    current.copy(childRequests = childRequests)
+                }
+            }
+        }
+
         val consents = fetchSilently { container.api.getConsents() } ?: return
         val policyResponse = fetchSilently {
             withContext(Dispatchers.IO) { container.api.getMyPolicies() }

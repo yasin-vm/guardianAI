@@ -5,7 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -28,11 +33,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.UserRole
+import com.guardianai.app.ui.theme.GuardianCard
+import com.guardianai.app.ui.theme.GuardianPalette
 
 @Composable
 fun AuthScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
@@ -47,131 +59,216 @@ fun AuthScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("GuardianAI", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            if (registering) "Create an account" else "Sign in",
-            style = MaterialTheme.typography.titleLarge,
-        )
-        if (registering) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Password") },
-            visualTransformation = if (showPassword) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            trailingIcon = {
-                IconButton(onClick = { showPassword = !showPassword }) {
-                    Icon(
-                        imageVector = if (showPassword) {
-                            Icons.Rounded.VisibilityOff
-                        } else {
-                            Icons.Rounded.Visibility
-                        },
-                        contentDescription = if (showPassword) "Hide password" else "Show password",
+        GuardianCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 480.dp),
+            tonal = false,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GuardianShieldLogo()
+                Text(
+                    "GuardianAI",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                Text(
+                    "Thoughtful guidance. Stronger privacy.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    if (registering) "Create an account" else "Sign in",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                if (registering) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            },
-        )
-        if (registering) {
-            Text(
-                "Minimum 10 characters required",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (registering) {
-            Text("Choose your role", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(
-                    selected = role == UserRole.PARENT,
-                    onClick = { role = UserRole.PARENT },
-                )
-                Text("Parent")
-                RadioButton(
-                    selected = role == UserRole.CHILD,
-                    onClick = { role = UserRole.CHILD },
-                )
-                Text("Child")
-            }
-            if (role == UserRole.PARENT) {
                 OutlinedTextField(
-                    value = familyName,
-                    onValueChange = { familyName = it },
-                    label = { Text("Family name") },
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-        }
-        state.message?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
-        }
-        Button(
-            onClick = {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    visualTransformation = if (showPassword) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) {
+                                    Icons.Rounded.VisibilityOff
+                                } else {
+                                    Icons.Rounded.Visibility
+                                },
+                                contentDescription = if (showPassword) {
+                                    "Hide password"
+                                } else {
+                                    "Show password"
+                                },
+                            )
+                        }
+                    },
+                )
                 if (registering) {
-                    viewModel.register(
-                        name = name,
-                        email = email,
-                        password = password,
-                        role = role,
-                        familyName = familyName,
+                    Text(
+                        "Minimum 10 characters required",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    viewModel.signIn(email, password)
+                    Text("Choose your role", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = role == UserRole.PARENT,
+                            onClick = { role = UserRole.PARENT },
+                        )
+                        Text("Parent")
+                        RadioButton(
+                            selected = role == UserRole.CHILD,
+                            onClick = { role = UserRole.CHILD },
+                        )
+                        Text("Child")
+                    }
+                    if (role == UserRole.PARENT) {
+                        OutlinedTextField(
+                            value = familyName,
+                            onValueChange = { familyName = it },
+                            label = { Text("Family name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
-            },
-            enabled = !state.busy &&
-                email.isNotBlank() &&
-                password.isNotBlank() &&
-                (!registering || (
-                    name.isNotBlank() &&
-                        password.length >= 10 &&
-                        (role != UserRole.PARENT || familyName.isNotBlank())
-                    )),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            if (state.busy) {
-                CircularProgressIndicator()
-            } else {
-                Text(if (registering) "Create account" else "Sign in")
+                state.message?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                Button(
+                    onClick = {
+                        if (registering) {
+                            viewModel.register(
+                                name = name,
+                                email = email,
+                                password = password,
+                                role = role,
+                                familyName = familyName,
+                            )
+                        } else {
+                            viewModel.signIn(email, password)
+                        }
+                    },
+                    enabled = !state.busy &&
+                        email.isNotBlank() &&
+                        password.isNotBlank() &&
+                        (!registering || (
+                            name.isNotBlank() &&
+                                password.length >= 10 &&
+                                (role != UserRole.PARENT || familyName.isNotBlank())
+                            )),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (state.busy) {
+                        CircularProgressIndicator()
+                    } else {
+                        Text(if (registering) "Create account" else "Sign in")
+                    }
+                }
+                TextButton(
+                    onClick = { registering = !registering },
+                    enabled = !state.busy,
+                ) {
+                    Text(
+                        if (registering) "Already have an account? Sign in"
+                        else "New to GuardianAI? Register",
+                    )
+                }
             }
         }
-        TextButton(
-            onClick = { registering = !registering },
-            enabled = !state.busy,
-        ) {
-            Text(
-                if (registering) "Already have an account? Sign in"
-                else "New to GuardianAI? Register",
+    }
+}
+
+@Composable
+fun GuardianShieldLogo(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(56.dp)) {
+        val shield = Path().apply {
+            moveTo(size.width * 0.5f, size.height * 0.08f)
+            lineTo(size.width * 0.88f, size.height * 0.25f)
+            lineTo(size.width * 0.84f, size.height * 0.59f)
+            cubicTo(
+                size.width * 0.81f,
+                size.height * 0.77f,
+                size.width * 0.66f,
+                size.height * 0.91f,
+                size.width * 0.5f,
+                size.height * 0.96f,
             )
+            cubicTo(
+                size.width * 0.34f,
+                size.height * 0.91f,
+                size.width * 0.19f,
+                size.height * 0.77f,
+                size.width * 0.16f,
+                size.height * 0.59f,
+            )
+            lineTo(size.width * 0.12f, size.height * 0.25f)
+            close()
         }
+        drawPath(
+            path = shield,
+            brush = Brush.linearGradient(
+                colors = listOf(GuardianPalette.Primary, Color(0xFF334155)),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+        val spark = Path().apply {
+            moveTo(size.width * 0.5f, size.height * 0.32f)
+            lineTo(size.width * 0.59f, size.height * 0.47f)
+            lineTo(size.width * 0.75f, size.height * 0.53f)
+            lineTo(size.width * 0.59f, size.height * 0.59f)
+            lineTo(size.width * 0.5f, size.height * 0.75f)
+            lineTo(size.width * 0.41f, size.height * 0.59f)
+            lineTo(size.width * 0.25f, size.height * 0.53f)
+            lineTo(size.width * 0.41f, size.height * 0.47f)
+            close()
+        }
+        drawPath(path = spark, color = GuardianPalette.Teal)
+        drawCircle(
+            color = Color.White,
+            radius = size.minDimension * 0.045f,
+            center = Offset(size.width * 0.5f, size.height * 0.535f),
+        )
     }
 }
 
