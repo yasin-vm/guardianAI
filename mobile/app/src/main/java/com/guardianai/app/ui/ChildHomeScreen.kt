@@ -2,6 +2,8 @@ package com.guardianai.app.ui
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clip
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -303,29 +305,35 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 .padding(contentPadding)
                 .consumeWindowInsets(contentPadding),
         ) {
-            when {
-                activeTab == 0 -> PullToRefreshBox(
-                    isRefreshing = pullRefreshing,
-                    onRefresh = onRefreshChild,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    if (isKidsTier) {
-                        KidsOverviewScreen(state, viewModel, sharingEnabled, batteryExempt)
-                    } else {
-                        MyUsageScreen(state, viewModel, isTeenTier, batteryExempt)
+            Crossfade(
+                targetState = activeTab,
+                animationSpec = tween(durationMillis = 220),
+                label = "child_tab_content",
+            ) { tab ->
+                when {
+                    tab == 0 -> PullToRefreshBox(
+                        isRefreshing = pullRefreshing,
+                        onRefresh = onRefreshChild,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (isKidsTier) {
+                            KidsOverviewScreen(state, viewModel, sharingEnabled, batteryExempt)
+                        } else {
+                            MyUsageScreen(state, viewModel, isTeenTier, batteryExempt)
+                        }
                     }
+                    tab == 1 -> PullToRefreshBox(
+                        isRefreshing = pullRefreshing,
+                        onRefresh = onRefreshChild,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        StudyHubScreen(state, viewModel)
+                    }
+                    !isKidsTier && tab == 2 ->
+                        PrivacyConsentScreen(state, viewModel, batteryExempt)
+                    isTeenTier && tab == 3 -> AuditHistoryScreen(state, batteryExempt)
+                    else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
                 }
-                activeTab == 1 -> PullToRefreshBox(
-                    isRefreshing = pullRefreshing,
-                    onRefresh = onRefreshChild,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    StudyHubScreen(state, viewModel)
-                }
-                !isKidsTier && activeTab == 2 ->
-                    PrivacyConsentScreen(state, viewModel, batteryExempt)
-                isTeenTier && activeTab == 3 -> AuditHistoryScreen(state, batteryExempt)
-                else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
             }
         }
     }
@@ -961,7 +969,17 @@ private fun StudyChatMessageBubble(message: StudyChatMessage) {
             }
         }
 
-        if (isAssistant) {
+        val caption = studyChatCaption(
+            mode = message.tutorMode,
+            isAssistant = isAssistant,
+            safetyFlagged = message.safetyFlagged,
+        )
+        if (caption != null) {
+            val captionColor = if (message.safetyFlagged) {
+                GuardianPalette.Amber
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -970,26 +988,31 @@ private fun StudyChatMessageBubble(message: StudyChatMessage) {
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(modeColor),
+                        .background(if (message.safetyFlagged) captionColor else modeColor),
                 )
                 Text(
-                    "${studyChatModeLabel(message.tutorMode)} · " +
-                        if (message.aiSource == "gemini") "Gemini Flash" else "Built-in tutor",
+                    caption,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = captionColor,
                 )
             }
         }
     }
 }
 
-private fun studyChatModeLabel(mode: String?): String = when (mode) {
-    "hint_first" -> "Hint 1"
-    "step_by_step" -> "Step-by-step"
-    "answer_revealed" -> "Answer & explanation"
-    else -> "Study chat"
+internal fun studyChatCaption(
+    mode: String?,
+    isAssistant: Boolean,
+    safetyFlagged: Boolean,
+): String? = when {
+    safetyFlagged -> "Support"
+    !isAssistant -> null
+    mode == "hint_first" -> "Hint"
+    mode == "step_by_step" -> "Step-by-step"
+    mode == "answer_revealed" -> "Explanation"
+    else -> null
 }
 
 @Composable

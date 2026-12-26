@@ -5,13 +5,16 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
@@ -34,7 +38,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +60,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +77,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +106,7 @@ import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.isValidSosPin
 import com.guardianai.app.data.selectGeocoderResult
 import com.guardianai.app.ui.theme.GuardianCard
+import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -106,22 +121,24 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var pendingRuleEditorApp by remember { mutableStateOf<ParentInstalledAppDto?>(null) }
     var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(selectedTab, lifecycleOwner) {
+    val destinations = listOf(
+        "Home" to Icons.Default.Home,
+        "Safety" to Icons.Default.LocationOn,
+        "Rules" to Icons.Default.Tune,
+        "Alerts" to Icons.Default.Notifications,
+        "Family" to Icons.Default.People,
+    )
+    val selectedTabIndex = selectedTab.coerceIn(0, destinations.lastIndex)
+    LaunchedEffect(selectedTabIndex, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
-                viewModel.setParentDashboardActive(selectedTab == 0)
+                viewModel.setParentDashboardActive(selectedTabIndex == 0)
                 awaitCancellation()
             } finally {
                 viewModel.setParentDashboardActive(false)
             }
         }
     }
-    val destinations = listOf(
-        "Dashboard" to Icons.Default.Home,
-        "Family" to Icons.Default.People,
-        "Rules" to Icons.Default.Tune,
-        "Alerts" to Icons.Default.Notifications,
-    )
     val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -155,7 +172,7 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 destinations.forEachIndexed { index, (label, icon) ->
                     NavigationBarItem(
-                        selected = selectedTab == index,
+                        selected = selectedTabIndex == index,
                         onClick = { selectedTab = index },
                         icon = { Icon(icon, contentDescription = null) },
                         label = { Text(label) },
@@ -208,20 +225,23 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     }
                 }
             }
-            when (selectedTab) {
-                0 -> ParentDashboard(
-                    state = state,
-                    viewModel = viewModel,
-                    onViewSafetyAlerts = { selectedTab = 3 },
-                )
-                1 -> ParentFamilyScreen(state, viewModel)
-                2 -> ParentRulesScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    initialEditorApp = pendingRuleEditorApp,
-                    onInitialEditorConsumed = { pendingRuleEditorApp = null },
-                )
-                else -> ParentAlertsScreen(state, viewModel)
+            Crossfade(targetState = selectedTabIndex, label = "parent_tab_content") { tab ->
+                when (tab) {
+                    0 -> ParentDashboard(
+                        state = state,
+                        viewModel = viewModel,
+                        onViewAlerts = { selectedTab = 3 },
+                    )
+                    1 -> ParentSafetyTab(state, viewModel)
+                    2 -> ParentRulesScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        initialEditorApp = pendingRuleEditorApp,
+                        onInitialEditorConsumed = { pendingRuleEditorApp = null },
+                    )
+                    3 -> ParentAlertsScreen(state, viewModel)
+                    else -> ParentFamilyScreen(state, viewModel)
+                }
             }
         }
     }
@@ -965,7 +985,9 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 onSelect = viewModel::selectChild,
             )
         }
-        val pendingRequests = state.childRequests.filter { it.status == "PENDING" }
+        val pendingRequests = state.childRequests.filter {
+            it.status.equals("PENDING", ignoreCase = true)
+        }
         if (pendingRequests.isNotEmpty()) item {
             Text("Extra-time requests", style = MaterialTheme.typography.titleMedium)
         }
@@ -1163,86 +1185,326 @@ private fun ExtraTimeRequestCard(
 }
 
 @Composable
-private fun ParentDashboard(
-    state: GuardianUiState,
-    viewModel: GuardianViewModel,
-    onViewSafetyAlerts: () -> Unit,
-) {
+@OptIn(ExperimentalMaterial3Api::class)
+private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel) {
+    var pullRefreshing by remember { mutableStateOf(false) }
+    var pullRefreshStarted by remember { mutableStateOf(false) }
     val children = state.family?.members.orEmpty().filter {
         it.role == UserRole.CHILD
     }
-    LazyColumn(
+    LaunchedEffect(pullRefreshing, state.busy) {
+        if (pullRefreshing && state.busy) {
+            pullRefreshStarted = true
+        } else if (pullRefreshing && pullRefreshStarted && !state.busy) {
+            pullRefreshing = false
+            pullRefreshStarted = false
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = pullRefreshing && state.busy,
+        onRefresh = {
+            if (!pullRefreshing && !state.busy) {
+                pullRefreshing = true
+                pullRefreshStarted = false
+                viewModel.refreshParentDashboard()
+            }
+        },
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
-            Text("Wellbeing dashboard", style = MaterialTheme.typography.titleLarge)
-        }
-        item {
-            ChildSelector(
-                children = children,
-                selectedChild = state.selectedChild,
-                onSelect = viewModel::selectChild,
-            )
-        }
-        item {
-            UsageDashboardCard(state, viewModel)
-        }
-        item {
-            ParentAiInsightsCard(state, onViewSafetyAlerts)
-        }
-        item { ParentDigitalBiomarkersCard(state) }
-        item { ParentAiRecommendationsCard(state, viewModel) }
-        item {
-            SafetyNetDashboardCard(state, viewModel)
-        }
-        val pendingCount = state.childRequests.count { it.status == "PENDING" }
-        if (pendingCount > 0) item {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("$pendingCount pending extra-time request(s)", style = MaterialTheme.typography.titleMedium)
-                    state.childRequests.firstOrNull { it.status == "PENDING" }?.let {
-                        Text("${it.app_name}: ${it.requested_mins} min")
-                    }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item { Text("Safety & location", style = MaterialTheme.typography.titleLarge) }
+            if (children.size > 1) {
+                item {
+                    ChildSelector(
+                        children = children,
+                        selectedChild = state.selectedChild,
+                        onSelect = viewModel::selectChild,
+                    )
                 }
             }
-        }
-        state.childUsage?.active_app?.let { active ->
-            item { Text("Currently using: ${active.app_name}", style = MaterialTheme.typography.titleMedium) }
-        }
-        item {
-            LocationDashboardCard(state)
+            item { LocationDashboardCard(state) }
+            item { SafetyNetDashboardCard(state, viewModel) }
         }
     }
 }
 
 @Composable
-private fun ParentAiInsightsCard(state: GuardianUiState, onViewSafetyAlerts: () -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+private fun ParentDashboard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    onViewAlerts: () -> Unit,
+) {
+    var pullRefreshing by remember { mutableStateOf(false) }
+    var pullRefreshStarted by remember { mutableStateOf(false) }
+    val children = state.family?.members.orEmpty().filter {
+        it.role == UserRole.CHILD
+    }
+    LaunchedEffect(pullRefreshing, state.busy) {
+        if (pullRefreshing && state.busy) {
+            pullRefreshStarted = true
+        } else if (pullRefreshing && pullRefreshStarted && !state.busy) {
+            pullRefreshing = false
+            pullRefreshStarted = false
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = pullRefreshing && state.busy,
+        onRefresh = {
+            if (!pullRefreshing && !state.busy) {
+                pullRefreshing = true
+                pullRefreshStarted = false
+                viewModel.refreshParentDashboard()
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item {
+                Text("Wellbeing dashboard", style = MaterialTheme.typography.titleLarge)
+            }
+            item {
+                ChildSelector(
+                    children = children,
+                    selectedChild = state.selectedChild,
+                    onSelect = viewModel::selectChild,
+                )
+            }
+            item { ParentFocusSummaryCard(state, onViewAlerts) }
+            val pendingCount = state.childRequests.count {
+                it.status.equals("PENDING", ignoreCase = true)
+            }
+            if (pendingCount > 0) {
+                item {
+                    PendingRequestsSummaryCard(
+                        requests = state.childRequests,
+                        onViewAlerts = onViewAlerts,
+                    )
+                }
+            }
+            item { UsageDashboardCard(state, viewModel) }
+            item { ParentAiInsightsCard(state) }
+            item { ParentDigitalBiomarkersCard(state) }
+            item { ParentAiRecommendationsCard(state, viewModel) }
+        }
+    }
+}
+
+@Composable
+private fun ParentFocusSummaryCard(
+    state: GuardianUiState,
+    onViewAlerts: () -> Unit,
+) {
+    val focusScore = if (state.parentHabitPausedByConsent) {
+        null
+    } else {
+        state.parentHabitInsight?.focus_score
+    }
+    val usageVisible = !state.usagePausedByConsent
+    val activeApp = state.childUsage?.active_app?.takeIf { usageVisible }
+    val unreviewedCount = if (
+        state.flaggedNotificationsPausedByConsent || state.selectedChild == null
+    ) {
+        0
+    } else {
+        state.flaggedNotifications.count { !it.parent_ack }
+    }
+
+    GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FocusScoreRing(focusScore, state.selectedChild?.id)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (state.usagePausedByConsent) {
+                    Text(
+                        "Usage hidden by child's privacy setting",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("— screen time", style = MaterialTheme.typography.titleSmall)
+                    Text("— unlocks today", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (activeApp != null) {
+                            androidx.compose.material3.Surface(
+                                modifier = Modifier.size(7.dp),
+                                shape = CircleShape,
+                                color = GuardianPalette.Teal,
+                            ) {}
+                        }
+                        Text(
+                            activeApp?.let { "Using ${it.app_name}" }
+                                ?: "No active app",
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        state.childUsage?.let {
+                            "${formatMinutes(it.total_mins)} screen time"
+                        } ?: "Screen time unavailable",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        state.childUsage?.unlock_count_today?.let {
+                            "$it unlocks today"
+                        } ?: "— unlocks today",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (unreviewedCount > 0) {
+                    TextButton(
+                        onClick = onViewAlerts,
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    ) {
+                        Text("View alerts · $unreviewedCount")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusScoreRing(score: Int?, selectedChildId: Int?) {
+    val targetScore = score?.coerceIn(0, 100)
+    val targetFraction = targetScore?.div(100f) ?: 0f
+    var ringStarted by remember(selectedChildId) { mutableStateOf(false) }
+    LaunchedEffect(selectedChildId, targetScore) {
+        ringStarted = true
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (ringStarted) targetFraction else 0f,
+        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+        label = "focus_score_progress",
+    )
+    val animatedScore by animateIntAsState(
+        targetValue = if (ringStarted) targetScore ?: 0 else 0,
+        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+        label = "focus_score_value",
+    )
+    val scoreColor = when {
+        score == null -> GuardianPalette.Outline
+        score >= 70 -> GuardianPalette.Teal
+        score >= 40 -> GuardianPalette.Amber
+        else -> GuardianPalette.Error
+    }
+    Box(
+        modifier = Modifier.size(84.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 8.dp.toPx()
+            val arcSize = androidx.compose.ui.geometry.Size(
+                width = size.width - strokeWidth,
+                height = size.height - strokeWidth,
+            )
+            val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+            drawArc(
+                color = Color(0xFFE2E8F0),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth),
+            )
+            if (score != null) {
+                drawArc(
+                    color = scoreColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                if (targetScore == null) "—" else animatedScore.toString(),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text("Focus", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun PendingRequestsSummaryCard(
+    requests: List<com.guardianai.app.data.ChildRequestDto>,
+    onViewAlerts: () -> Unit,
+) {
+    val pending = requests.filter { it.status.equals("PENDING", ignoreCase = true) }
+    GuardianCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onViewAlerts),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    "${pending.size} pending extra-time request(s)",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                pending.firstOrNull()?.let {
+                    Text(
+                        "${it.app_name}: ${it.requested_mins} min requested",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            TextButton(onClick = onViewAlerts) { Text("Review") }
+        }
+    }
+}
+
+@Composable
+private fun ParentAiInsightsCard(state: GuardianUiState) {
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("AI Habit Insight", style = MaterialTheme.typography.titleMedium)
-                val unreviewedCount = if (
-                    state.flaggedNotificationsPausedByConsent || state.selectedChild == null
-                ) {
-                    0
-                } else {
-                    state.flaggedNotifications.count { !it.parent_ack }
-                }
-                if (unreviewedCount > 0) {
-                    TextButton(onClick = onViewSafetyAlerts) {
-                        Text("$unreviewedCount new safety alert(s)")
-                    }
-                }
-            }
+            Text("AI Habit Insight", style = MaterialTheme.typography.titleMedium)
             when {
                 state.parentHabitPausedByConsent -> Text(
                     "Hidden by child's privacy setting",
@@ -1250,7 +1512,6 @@ private fun ParentAiInsightsCard(state: GuardianUiState, onViewSafetyAlerts: () 
                 )
                 state.parentHabitInsight != null -> {
                     val insight = state.parentHabitInsight
-                    Text("Focus score: ${insight.focus_score}/100")
                     Text("Study ${insight.study_mins} min · Entertainment ${insight.entertainment_mins} min")
                     Text(insight.parent_insight, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1266,7 +1527,11 @@ private fun ParentDigitalBiomarkersCard(state: GuardianUiState) {
     var detailsExpanded by rememberSaveable(state.selectedChild?.id) {
         mutableStateOf(false)
     }
-    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+    GuardianCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1380,7 +1645,14 @@ private fun ParentAiRecommendationsCard(
 ) {
     var pending by remember { mutableStateOf<PendingAiRecommendation?>(null) }
     var showUnsupported by remember { mutableStateOf(false) }
-    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+    var recommendationsExpanded by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf(false)
+    }
+    GuardianCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1407,7 +1679,11 @@ private fun ParentAiRecommendationsCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                else -> state.parentAiRecommendations.forEach { recommendation ->
+                else -> (if (recommendationsExpanded) {
+                    state.parentAiRecommendations
+                } else {
+                    state.parentAiRecommendations.take(1)
+                }).forEach { recommendation ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             recommendation.label,
@@ -1435,6 +1711,24 @@ private fun ParentAiRecommendationsCard(
                             Text("Review & Apply")
                         }
                     }
+                }
+            }
+            if (
+                state.parentAiRecommendations.size > 1 &&
+                state.selectedChild != null &&
+                !state.parentHabitPausedByConsent &&
+                !state.parentAiDisabled
+            ) {
+                TextButton(onClick = {
+                    recommendationsExpanded = !recommendationsExpanded
+                }) {
+                    Text(
+                        if (recommendationsExpanded) {
+                            "Show fewer suggestions"
+                        } else {
+                            "Show all suggestions (${state.parentAiRecommendations.size})"
+                        },
+                    )
                 }
             }
         }
@@ -1984,7 +2278,10 @@ private fun UsageDashboardCard(
     var showAllApps by rememberSaveable(state.selectedChild?.id) {
         mutableStateOf(false)
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier.animateContentSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text("Usage", style = MaterialTheme.typography.titleMedium)
         when {
             state.usagePausedByConsent -> ConsentPausedBanner()
@@ -2015,13 +2312,16 @@ private fun UsageDashboardCard(
                     val peakMinutes = usage.entries.maxOfOrNull {
                         it.duration_mins
                     }?.coerceAtLeast(1) ?: 1
-                    val visibleEntries = appUsageEntriesToShow(
-                        entries = usage.entries,
-                        showAll = showAllApps,
+                    val eligibleEntries = appUsageEntriesToShow(
+                        entries = usage.entries.sortedByDescending { it.duration_mins },
+                        showAll = true,
                     )
-                    val hasHiddenEntries = usage.entries.any {
-                        it.duration_mins <= 1
+                    val visibleEntries = if (showAllApps) {
+                        eligibleEntries
+                    } else {
+                        eligibleEntries.take(5)
                     }
+                    val hasHiddenEntries = visibleEntries.size < usage.entries.size
                     if (visibleEntries.isEmpty()) {
                         Text(
                             "No apps over 1 minute today.",
@@ -2046,7 +2346,7 @@ private fun UsageDashboardCard(
                             },
                         )
                     }
-                    if (hasHiddenEntries) {
+                    if (hasHiddenEntries || showAllApps) {
                         TextButton(
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                             onClick = { showAllApps = !showAllApps },
@@ -2090,6 +2390,23 @@ private fun LocationDashboardCard(state: GuardianUiState) {
                 )
             } else {
                 val devices = state.childLocation?.devices.orEmpty()
+                if (devices.isEmpty()) {
+                    Text(
+                        "Select a child to view consented location.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    devices.forEach { device ->
+                        Text(
+                            "${device.device_name} · Battery " +
+                                "${device.battery_level?.let { "$it%" } ?: "not available"} · Last seen " +
+                                "${device.last_seen_at?.let(::formatLocalTimestamp) ?: "not available"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 GuardianMapCard(
                     liveDevices = devices,
                     geofences = state.selectedChildGeofences,
@@ -2124,31 +2441,6 @@ private fun LocationDashboardCard(state: GuardianUiState) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                if (devices.isEmpty()) {
-                    Text(
-                        "Select a child to view consented location.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    devices.forEach { device ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(device.device_name, style = MaterialTheme.typography.titleMedium)
-                            val coordinates = if (
-                                device.latest_lat != null && device.latest_lng != null
-                            ) {
-                                "${device.latest_lat}, ${device.latest_lng}"
-                            } else {
-                                "Latest location not available"
-                            }
-                            Text(coordinates)
-                            Text(
-                                "Battery ${device.battery_level?.let { "$it%" } ?: "not available"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
                 }
             }
         }

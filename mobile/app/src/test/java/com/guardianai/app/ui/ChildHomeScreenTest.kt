@@ -1,7 +1,9 @@
 package com.guardianai.app.ui
 
 import com.guardianai.app.data.AppPolicyDto
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +31,16 @@ class ChildHomeScreenTest {
             ).shouldShowFamilyRules(),
         )
         assertTrue(GuardianUiState(instantLocked = true).shouldShowFamilyRules())
+    }
+
+    @Test
+    fun studyChatCaptionsAreHumanFriendlyAndHideDirectChat() {
+        assertEquals("Hint", studyChatCaption("hint_first", true, false))
+        assertEquals("Step-by-step", studyChatCaption("step_by_step", true, false))
+        assertEquals("Explanation", studyChatCaption("answer_revealed", true, false))
+        assertNull(studyChatCaption("direct_chat", true, false))
+        assertNull(studyChatCaption("hint_first", false, false))
+        assertEquals("Support", studyChatCaption("direct_chat", true, true))
     }
 
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(

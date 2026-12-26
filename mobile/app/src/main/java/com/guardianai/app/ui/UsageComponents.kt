@@ -2,6 +2,9 @@ package com.guardianai.app.ui
 
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -343,6 +346,13 @@ fun AppActivityRowCard(
         "game" -> Color(0xFFD97706)
         else -> Color(0xFF64748B)
     }
+    val targetProgress = (minutes.toFloat() / peakMinutes.coerceAtLeast(1))
+        .coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        label = "app_usage_progress",
+    )
     GuardianCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -402,10 +412,7 @@ fun AppActivityRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     LinearProgressIndicator(
-                        progress = {
-                            (minutes.toFloat() / peakMinutes.coerceAtLeast(1))
-                                .coerceIn(0f, 1f)
-                        },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)

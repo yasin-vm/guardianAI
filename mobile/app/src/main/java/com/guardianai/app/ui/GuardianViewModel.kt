@@ -839,13 +839,75 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(alerts = container.api.getAlerts()) }
     }
 
-    fun resolveChildRequest(request: com.guardianai.app.data.ChildRequestDto, resolution: Int?) = runAction {
-        val payload = if (resolution == null) com.guardianai.app.data.RequestResolveWrite(status = "DENIED")
-            else com.guardianai.app.data.RequestResolveWrite(granted_mins = resolution)
-        container.api.resolveRequest(request.id, payload)
-        _state.update { current -> current.copy(childRequests = current.childRequests.map {
-            if (it.id == request.id) it.copy(status = if (resolution == null) "DENIED" else "APPROVED", granted_mins = resolution) else it
-        }, message = if (resolution == null) "Extra-time request denied." else "Extra-time request approved for $resolution minutes.") }
+    fun resolveChildRequest(request: com.guardianai.app.data.ChildRequestDto, resolution: Int?) {
+        val previousRequest = _state.value.childRequests
+            .firstOrNull { it.id == request.id } ?: request
+        val optimisticRequest = previousRequest.copy(
+            status = if (resolution == null) "DENIED" else "APPROVED",
+            granted_mins = resolution,
+        )
+        _state.update { current ->
+            current.copy(
+                childRequests = current.childRequests.map {
+                    if (it.id == request.id) optimisticRequest else it
+                },
+            )
+        }
+        runAction {
+            val payload = if (resolution == null) {
+                com.guardianai.app.data.RequestResolveWrite(status = "DENIED")
+            } else {
+                com.guardianai.app.data.RequestResolveWrite(granted_mins = resolution)
+            }
+            val resolvedRequest = try {
+                container.api.resolveRequest(request.id, payload)
+            } catch (error: HttpException) {
+                restoreChildRequest(previousRequest)
+                throw error
+            } catch (error: IOException) {
+                restoreChildRequest(previousRequest)
+                throw error
+            } catch (error: SerializationException) {
+                restoreChildRequest(previousRequest)
+                throw error
+            } catch (error: SecurityException) {
+                restoreChildRequest(previousRequest)
+                throw error
+            } catch (error: CancellationException) {
+                restoreChildRequest(previousRequest)
+                throw error
+            }
+            _state.update { current ->
+                current.copy(
+                    childRequests = current.childRequests.map {
+                        if (it.id == request.id) resolvedRequest else it
+                    },
+                )
+            }
+            val refreshedRequests = container.api.getChildRequests(request.child_user_id)
+            val message = if (resolution == null) {
+                "Extra-time request denied."
+            } else {
+                "Extra-time request approved for $resolution minutes."
+            }
+            _state.update { current ->
+                if (current.selectedChild?.id == request.child_user_id) {
+                    current.copy(childRequests = refreshedRequests, message = message)
+                } else {
+                    current.copy(message = message)
+                }
+            }
+        }
+    }
+
+    private fun restoreChildRequest(request: com.guardianai.app.data.ChildRequestDto) {
+        _state.update { current ->
+            current.copy(
+                childRequests = current.childRequests.map {
+                    if (it.id == request.id) request else it
+                },
+            )
+        }
     }
 
     fun createChildSchedule(request: com.guardianai.app.data.ScheduleWriteRequest) = runAction {
