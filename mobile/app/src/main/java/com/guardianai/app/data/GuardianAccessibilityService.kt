@@ -41,6 +41,15 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        runCatching {
+            InChatSafetyScanner.onAccessibilityEvent(
+                this,
+                rootInActiveWindow,
+                event.packageName?.toString(),
+                event.eventType,
+                serviceScope,
+            )
+        }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
