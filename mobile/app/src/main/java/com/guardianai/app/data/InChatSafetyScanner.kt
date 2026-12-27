@@ -57,6 +57,14 @@ object InChatSafetyScanner {
         "threaten you",
         "nobody likes you",
         "you are worthless",
+        "kill you",
+        "i will kill you",
+        "going to kill you",
+        "gonna kill you",
+        "beat you up",
+        "stab you",
+        "shoot you",
+        "murder you",
         // cyberbullying
         "loser",
         "ugly",
@@ -116,7 +124,7 @@ object InChatSafetyScanner {
 
     fun onAccessibilityEvent(
         context: Context,
-        rootNode: AccessibilityNodeInfo?,
+        rootNodeProvider: () -> AccessibilityNodeInfo?,
         eventPackage: String?,
         eventType: Int,
         scope: CoroutineScope,
@@ -140,7 +148,7 @@ object InChatSafetyScanner {
         if (lastScan != null && now - lastScan < PACKAGE_DEBOUNCE_MS) return
         lastScanByPackage[pkg] = now
 
-        val node = rootNode ?: return
+        val node = rootNodeProvider() ?: return
         val collectedTexts = ArrayList<String>(32)
         val visited = intArrayOf(0)
         collectVisibleTexts(node, depth = 0, visited = visited, out = collectedTexts)

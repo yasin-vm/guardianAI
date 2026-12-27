@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
@@ -36,6 +37,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -128,6 +131,7 @@ fun ParentHomeScreen(
     openSosNonce: Long = 0L,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showAlertsOverlay by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(openSosNonce) {
         if (openSosNonce > 0L) {
             viewModel.triggerInstantSosAlert()
@@ -140,14 +144,25 @@ fun ParentHomeScreen(
         "Home" to Icons.Default.Home,
         "Safety" to Icons.Default.LocationOn,
         "Rules" to Icons.Default.Tune,
-        "Alerts" to Icons.Default.Notifications,
         "Family" to Icons.Default.People,
     )
     val selectedTabIndex = selectedTab.coerceIn(0, destinations.lastIndex)
-    LaunchedEffect(selectedTabIndex, lifecycleOwner) {
+    val unreadAlertsCount = state.alerts.count { !it.is_read }
+    val pendingRequestsCount = state.childRequests.count {
+        it.status.equals("PENDING", ignoreCase = true)
+    }
+    val unreviewedFlaggedCount = if (
+        state.flaggedNotificationsPausedByConsent || state.selectedChild == null
+    ) {
+        0
+    } else {
+        state.flaggedNotifications.count { !it.parent_ack }
+    }
+    val alertsBadgeCount = unreadAlertsCount + pendingRequestsCount + unreviewedFlaggedCount
+    LaunchedEffect(selectedTabIndex, showAlertsOverlay, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
-                viewModel.setParentDashboardActive(selectedTabIndex == 0)
+                viewModel.setParentDashboardActive(selectedTabIndex == 0 && !showAlertsOverlay)
                 awaitCancellation()
             } finally {
                 viewModel.setParentDashboardActive(false)
@@ -200,6 +215,24 @@ fun ParentHomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showAlertsOverlay = true }) {
+                        BadgedBox(
+                            badge = {
+                                if (alertsBadgeCount > 0) {
+                                    Badge(
+                                        containerColor = GuardianPalette.Error,
+                                        contentColor = Color.White,
+                                    ) {
+                                        Text(
+                                            if (alertsBadgeCount > 99) "99+" else alertsBadgeCount.toString(),
+                                        )
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Default.Notifications, contentDescription = "Alerts")
+                        }
+                    }
                     IconButton(onClick = viewModel::refreshParentDashboard, enabled = !state.busy) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
@@ -223,8 +256,11 @@ fun ParentHomeScreen(
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 destinations.forEachIndexed { index, (label, icon) ->
                     NavigationBarItem(
-                        selected = selectedTabIndex == index,
-                        onClick = { selectedTab = index },
+                        selected = !showAlertsOverlay && selectedTabIndex == index,
+                        onClick = {
+                            showAlertsOverlay = false
+                            selectedTab = index
+                        },
                         icon = { Icon(icon, contentDescription = null) },
                         label = { Text(label) },
                     )
@@ -253,13 +289,37 @@ fun ParentHomeScreen(
             }
             if (children.isEmpty() && state.busy) {
                 ParentFamilySyncingCard(modifier = Modifier.weight(1f))
+            } else if (showAlertsOverlay) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { showAlertsOverlay = false }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
+                        Text(
+                            text = "Back",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        ParentAlertsScreen(state, viewModel)
+                    }
+                }
             } else {
                 Crossfade(targetState = selectedTabIndex, label = "parent_tab_content") { tab ->
                     when (tab) {
                         0 -> ParentDashboard(
                             state = state,
                             viewModel = viewModel,
-                            onViewAlerts = { selectedTab = 3 },
+                            onViewAlerts = { showAlertsOverlay = true },
                         )
                         1 -> ParentSafetyTab(state, viewModel)
                         2 -> ParentRulesScreen(
@@ -268,7 +328,6 @@ fun ParentHomeScreen(
                             initialEditorApp = pendingRuleEditorApp,
                             onInitialEditorConsumed = { pendingRuleEditorApp = null },
                         )
-                        3 -> ParentAlertsScreen(state, viewModel)
                         else -> ParentFamilyScreen(state, viewModel)
                     }
                 }
@@ -432,6 +491,7 @@ fun ParentHomeScreen(
                                 GuardianMessagingService.cancelLocalSosNotification(context, event.id)
                                 silencedSosIds = silencedSosIds + event.id
                             }
+                            showAlertsOverlay = false
                             selectedTab = 1
                         },
                         modifier = Modifier
@@ -1630,13 +1690,6 @@ private fun ParentDashboard(
             item { UsageDashboardCard(state, viewModel) }
             item { ParentFocusRewardsCard(state, viewModel) }
             item { ParentContractAndGoalsCard(state, viewModel) }
-            item {
-                AutonomyTrustScoreCard(
-                    score = state.parentAutonomyScore,
-                    title = "Trust & Autonomy",
-                    pausedByConsent = state.parentAutonomyPausedByConsent,
-                )
-            }
             item { ParentAiInsightsCard(state) }
             item { ParentDigitalBiomarkersCard(state) }
             item { ParentAiRecommendationsCard(state, viewModel) }

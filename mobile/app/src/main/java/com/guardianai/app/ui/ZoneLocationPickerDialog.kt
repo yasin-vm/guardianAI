@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -101,6 +102,7 @@ fun ZoneLocationPickerDialog(
     )
     var drawShapeMode by remember { mutableStateOf(false) }
     var polygonPoints by remember { mutableStateOf<List<List<Double>>>(emptyList()) }
+    var parentGpsLocation by remember { mutableStateOf<GeofenceLocation?>(null) }
     var selectedLocation by remember(initialLocation, childLastKnownLocation) {
         mutableStateOf(startLocation)
     }
@@ -120,6 +122,7 @@ fun ZoneLocationPickerDialog(
     ) { permissions ->
         if (permissions.values.any { it }) {
             viewModel.captureParentLocation { location ->
+                parentGpsLocation = location
                 selectedLocation = location
                 mapView?.let { map ->
                     map.controller.setZoom(16.0)
@@ -156,6 +159,7 @@ fun ZoneLocationPickerDialog(
         ) == PackageManager.PERMISSION_GRANTED
         if (fineGranted || coarseGranted) {
             viewModel.captureParentLocation { location ->
+                parentGpsLocation = location
                 selectedLocation = location
                 mapView?.let { map ->
                     map.controller.setZoom(16.0)
@@ -271,36 +275,42 @@ fun ZoneLocationPickerDialog(
                             }
                         }
                         if (onConfirmPolygon != null) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                FilterChip(
-                                    selected = !drawShapeMode,
-                                    onClick = { drawShapeMode = false },
-                                    label = { Text("Circle") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = accent.copy(alpha = 0.16f),
-                                        selectedLabelColor = accent,
-                                    ),
-                                )
-                                FilterChip(
-                                    selected = drawShapeMode,
-                                    onClick = { drawShapeMode = true },
-                                    label = { Text("Draw Shape") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = accent.copy(alpha = 0.16f),
-                                        selectedLabelColor = accent,
-                                    ),
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterChip(
+                                        selected = !drawShapeMode,
+                                        onClick = { drawShapeMode = false },
+                                        label = { Text("Circle") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = accent.copy(alpha = 0.16f),
+                                            selectedLabelColor = accent,
+                                        ),
+                                    )
+                                    FilterChip(
+                                        selected = drawShapeMode,
+                                        onClick = { drawShapeMode = true },
+                                        label = { Text("Draw Shape") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = accent.copy(alpha = 0.16f),
+                                            selectedLabelColor = accent,
+                                        ),
+                                    )
+                                }
                                 if (drawShapeMode && polygonPoints.isNotEmpty()) {
-                                    OutlinedButton(
-                                        onClick = { polygonPoints = polygonPoints.dropLast(1) },
-                                    ) { Text("Undo") }
-                                    OutlinedButton(
-                                        onClick = { polygonPoints = emptyList() },
-                                    ) { Text("Clear") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = { polygonPoints = polygonPoints.dropLast(1) },
+                                        ) { Text("Undo") }
+                                        OutlinedButton(
+                                            onClick = { polygonPoints = emptyList() },
+                                        ) { Text("Clear") }
+                                    }
                                 }
                             }
                         }
@@ -356,8 +366,30 @@ fun ZoneLocationPickerDialog(
                         update = { map ->
                             map.overlays.clear()
                             val isRestricted = zoneType.equals("RESTRICTED", true)
-                            val fillColor = (if (isRestricted) 0x26DC2626 else 0x260D9488).toInt()
-                            val strokeColor = (if (isRestricted) 0xFFDC2626 else 0xFF0D9488).toInt()
+                            val fillColor = (if (isRestricted) 0x26DC2626 else 0x33059669).toInt()
+                            val strokeColor = (if (isRestricted) 0xFFDC2626 else 0xFF059669).toInt()
+                            childLastKnownLocation?.let { childLoc ->
+                                map.overlays.add(
+                                    Marker(map).apply {
+                                        position = GeoPoint(childLoc.latitude, childLoc.longitude)
+                                        title = "Child"
+                                    },
+                                )
+                            }
+                            parentGpsLocation?.let { parentLoc ->
+                                map.overlays.add(
+                                    Polygon(map).apply {
+                                        points = geofenceCirclePoints(
+                                            GeoPoint(parentLoc.latitude, parentLoc.longitude),
+                                            18.0,
+                                        )
+                                        fillPaint.color = 0xCC4F46E5.toInt()
+                                        outlinePaint.color = 0xFFFFFFFF.toInt()
+                                        outlinePaint.strokeWidth = 3f
+                                        title = "You"
+                                    },
+                                )
+                            }
                             if (drawShapeMode) {
                                 val geoPts = polygonPoints.map { GeoPoint(it[0], it[1]) }
                                 if (geoPts.size >= 3) {
@@ -493,6 +525,7 @@ fun ZoneLocationPickerDialog(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .zIndex(1f),
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     tonalElevation = 4.dp,

@@ -66,6 +66,11 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 body = message.notification?.body ?: "A notification was flagged for review.",
                 urgent = true,
             )
+            "PERMISSION_TAMPER" -> showNotification(
+                title = message.notification?.title ?: "Safety Permission Off",
+                body = message.notification?.body ?: "A required safety permission was turned off.",
+                urgent = true,
+            )
             else -> when {
                 type.contains("APPROVED") || type.contains("DENIED") -> showNotification(
                     title = "Request update",
@@ -123,6 +128,10 @@ class GuardianMessagingService : FirebaseMessagingService() {
             .setAutoCancel(!sosAlarm)
             .setPriority(if (sosAlarm) NotificationCompat.PRIORITY_MAX else if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
+        if (urgent) {
+            builder.setColor(0xFFDC2626.toInt())
+            builder.setColorized(false)
+        }
         if (sosAlarm) {
             builder.setOngoing(true)
             builder.setFullScreenIntent(pendingIntent, true)

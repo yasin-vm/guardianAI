@@ -335,7 +335,9 @@ fun ParentFocusRewardsCard(
 ) {
     val child = state.selectedChild ?: return
     val summary = state.parentFocusSummary
-    val recentSessions = summary?.sessions.orEmpty().take(5)
+    val allSessions = summary?.sessions.orEmpty()
+    var showAllSessions by rememberSaveable(child.id) { mutableStateOf(false) }
+    val recentSessions = if (showAllSessions) allSessions.take(10) else allSessions.take(1)
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -419,6 +421,13 @@ fun ParentFocusRewardsCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                }
+                if (allSessions.size > 1) {
+                    TextButton(onClick = { showAllSessions = !showAllSessions }) {
+                        Text(
+                            if (showAllSessions) "Show less" else "Show all (${allSessions.size})",
+                        )
                     }
                 }
             }

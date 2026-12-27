@@ -139,8 +139,8 @@ fun GuardianMapCard(
 
                     geofences.forEach { zone ->
                         val restricted = zone.zone_type.uppercase() == "RESTRICTED"
-                        val fillColor = if (restricted) 0x33DC2626 else 0x330D9488
-                        val strokeColor = if (restricted) 0xFFDC2626 else 0xFF0D9488
+                        val fillColor = if (restricted) 0x33DC2626 else 0x33059669
+                        val strokeColor = if (restricted) 0xFFDC2626 else 0xFF059669
                         val polyPts = zone.polygon_points
                             ?.takeIf { it.size >= 3 }
                             ?.mapNotNull { pair ->

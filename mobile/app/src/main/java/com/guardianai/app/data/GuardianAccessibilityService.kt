@@ -41,14 +41,21 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        runCatching {
-            InChatSafetyScanner.onAccessibilityEvent(
-                this,
-                rootInActiveWindow,
-                event.packageName?.toString(),
-                event.eventType,
-                serviceScope,
-            )
+        val eventPkg = event.packageName?.toString()
+        if (eventPkg != null &&
+            InChatSafetyScanner.isAllowlistedMessagingApp(eventPkg) &&
+            (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        ) {
+            runCatching {
+                InChatSafetyScanner.onAccessibilityEvent(
+                    this,
+                    { rootInActiveWindow },
+                    eventPkg,
+                    event.eventType,
+                    serviceScope,
+                )
+            }
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -126,7 +133,6 @@ class GuardianAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             isScreenInteractiveAndUnlocked() &&
             lastKnownForegroundPackage != packageName &&
-            rootPackage == rawPackage &&
             isLaunchableUserApp(rawPackage, homePkg) &&
             !FocusSessionStore.isFocusExemptPackage(rawPackage, packageName, homePkg) &&
             GuidedSetupLockStore.isEnabled(this, childUserId)

@@ -42,7 +42,49 @@ import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 
+import org.json.JSONObject
+
 private const val MAX_INTENT_TEXT_CHARS = 120_000
+
+internal fun formatReadableExportReport(rawJson: String): String {
+    return try {
+        val root = JSONObject(rawJson)
+        val profile = root.optJSONObject("profile")
+        val name = profile?.optString("name").orEmpty().ifBlank { "Child" }
+        val email = profile?.optString("email").orEmpty()
+        val ageGroup = profile?.optString("age_group").orEmpty()
+        val exportedAt = root.optString("exported_at").orEmpty().take(19).replace("T", " ")
+
+        val consentsCount = root.optJSONArray("consents")?.length() ?: 0
+        val historyCount = root.optJSONArray("consent_history")?.length() ?: 0
+        val usageCount = root.optJSONArray("usage_logs")?.length() ?: 0
+        val statsCount = root.optJSONArray("device_daily_stats")?.length() ?: 0
+        val focusCount = root.optJSONArray("focus_sessions")?.length() ?: 0
+        val goalsCount = root.optJSONArray("weekly_goals")?.length() ?: 0
+        val locationsCount = root.optJSONArray("location_history")?.length() ?: 0
+
+        buildString {
+            appendLine("GuardianAI Personal Data Report")
+            appendLine("Exported: $exportedAt UTC")
+            appendLine()
+            appendLine("Profile")
+            appendLine("- Name: $name")
+            if (email.isNotBlank()) appendLine("- Email: $email")
+            if (ageGroup.isNotBlank()) appendLine("- Age group: $ageGroup")
+            appendLine()
+            appendLine("Saved Records")
+            appendLine("- Privacy permissions: $consentsCount")
+            appendLine("- Permission changes: $historyCount")
+            appendLine("- App usage entries: $usageCount")
+            appendLine("- Daily unlock summaries: $statsCount")
+            appendLine("- Focus sessions: $focusCount")
+            appendLine("- Weekly goals: $goalsCount")
+            appendLine("- Location history entries: $locationsCount")
+        }.trim()
+    } catch (_: Exception) {
+        "GuardianAI Personal Data Report\n\nSummary unavailable. Use Copy Raw JSON to inspect the full export."
+    }
+}
 
 internal fun autonomyTierLabel(tier: String): String = when (tier.uppercase()) {
     "TRUSTED" -> "Trusted"
@@ -121,48 +163,41 @@ fun ChildMyDataPrivacyCard(
     }
 
     exportedJson?.let { json ->
+        val readableReport = formatReadableExportReport(json)
         AlertDialog(
             onDismissRequest = { exportedJson = null },
             title = { Text("Your Data Export") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                ) {
                     Text(
-                        text = "${json.length} characters ready. Copy full JSON or share below.",
+                        text = readableReport,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 180.dp),
-                    ) {
-                        Text(
-                            text = json.take(2_500),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(10.dp),
-                        )
-                    }
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val shared = shareJsonSafely(context, json)
+                        val shared = shareJsonSafely(context, readableReport)
                         if (!shared) {
-                            val copied = copyJsonToClipboard(context, json)
+                            val copied = copyJsonToClipboard(context, readableReport)
                             viewModel.showMessage(
-                                if (copied) "Copied export JSON to clipboard." else "Could not open share sheet.",
+                                if (copied) "Copied report to clipboard." else "Could not open share sheet.",
                             )
                         }
                         exportedJson = null
                     },
                 ) {
-                    Text("Share")
+                    Text("Share Report")
                 }
             },
             dismissButton = {
@@ -171,11 +206,11 @@ fun ChildMyDataPrivacyCard(
                         onClick = {
                             val copied = copyJsonToClipboard(context, json)
                             viewModel.showMessage(
-                                if (copied) "Export JSON copied to clipboard." else "Could not copy export.",
+                                if (copied) "Raw JSON copied to clipboard." else "Could not copy export.",
                             )
                         },
                     ) {
-                        Text("Copy JSON")
+                        Text("Copy Raw JSON")
                     }
                     TextButton(onClick = { exportedJson = null }) {
                         Text("Close")

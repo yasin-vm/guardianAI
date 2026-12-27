@@ -1147,7 +1147,20 @@ private fun HabitCoachCard(state: GuardianUiState) {
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("AI Habit & Study Coach", style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("AI Habit & Study Coach", style = MaterialTheme.typography.titleLarge)
+                val todayDow = java.time.LocalDate.now().dayOfWeek
+                val isWeekend = todayDow == java.time.DayOfWeek.SATURDAY ||
+                    todayDow == java.time.DayOfWeek.SUNDAY
+                StatusPill(
+                    label = if (isWeekend) "Weekend Plan" else "School Day",
+                    active = isWeekend,
+                )
+            }
             val insight = state.childHabitInsight
             if (insight == null) {
                 Text(
