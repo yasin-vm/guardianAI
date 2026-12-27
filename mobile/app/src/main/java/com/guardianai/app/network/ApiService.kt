@@ -72,6 +72,10 @@ import com.guardianai.app.data.ContractRuleUpdateRequest
 import com.guardianai.app.data.ContractAcknowledgeRequest
 import com.guardianai.app.data.WeeklyGoalDto
 import com.guardianai.app.data.WeeklyGoalCreateRequest
+import com.guardianai.app.data.DeleteDataRequest
+import com.guardianai.app.data.DeleteDataResponseDto
+import com.guardianai.app.data.AutonomyScoreDto
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
 import okhttp3.HttpUrl
@@ -413,6 +417,22 @@ interface ApiService {
 
     @DELETE("wellbeing/goals/{goalId}")
     suspend fun deleteWeeklyGoal(@Path("goalId") goalId: Int)
+
+    @GET("wellbeing/my/export")
+    suspend fun exportMyData(): JsonObject
+
+    @POST("wellbeing/my/data/delete")
+    suspend fun deleteMyData(
+        @Body request: DeleteDataRequest,
+    ): DeleteDataResponseDto
+
+    @GET("wellbeing/autonomy/my")
+    suspend fun getMyAutonomyScore(): AutonomyScoreDto
+
+    @GET("wellbeing/children/{childUserId}/autonomy")
+    suspend fun getChildAutonomyScore(
+        @Path("childUserId") childUserId: Int,
+    ): AutonomyScoreDto
 }
 
 class ApiClient(tokenStore: TokenStore) {

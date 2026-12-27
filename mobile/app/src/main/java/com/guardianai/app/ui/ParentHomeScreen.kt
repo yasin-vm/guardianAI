@@ -1630,6 +1630,13 @@ private fun ParentDashboard(
             item { UsageDashboardCard(state, viewModel) }
             item { ParentFocusRewardsCard(state, viewModel) }
             item { ParentContractAndGoalsCard(state, viewModel) }
+            item {
+                AutonomyTrustScoreCard(
+                    score = state.parentAutonomyScore,
+                    title = "Trust & Autonomy",
+                    pausedByConsent = state.parentAutonomyPausedByConsent,
+                )
+            }
             item { ParentAiInsightsCard(state) }
             item { ParentDigitalBiomarkersCard(state) }
             item { ParentAiRecommendationsCard(state, viewModel) }

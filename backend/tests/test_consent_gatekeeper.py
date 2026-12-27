@@ -106,6 +106,9 @@ ROUTE_ALLOWLIST = {
     ("POST", "/wellbeing/children/{child_user_id}/goals"): "Creates or updates a weekly goal for a same-family child with audit logging.",
     ("PATCH", "/wellbeing/goals/{goal_id}"): "Updates a weekly goal for a same-family parent.",
     ("DELETE", "/wellbeing/goals/{goal_id}"): "Deletes a weekly goal for a same-family parent.",
+    ("GET", "/wellbeing/my/export"): "Exports only the authenticated child's own data.",
+    ("POST", "/wellbeing/my/data/delete"): "Lets the authenticated child delete their own usage/location history.",
+    ("GET", "/wellbeing/autonomy/my"): "Returns the authenticated child's own autonomy/trust score.",
 }
 
 

@@ -470,3 +470,151 @@ def test_weekly_goals_crud_live_progress_and_guards(client: TestClient):
         ).status_code
         == 204
     )
+
+
+def test_child_data_export_and_delete_preserve_integrity(client: TestClient):
+    fam = _create_family(client, "exp")
+    child_h = fam["child_headers"]
+    parent_h = fam["parent_headers"]
+    child_id = fam["child_id"]
+
+    # Grant usage_summary and sync one row so delete has real data to clear
+    client.put(
+        "/consent/usage_summary",
+        json={"status": "GRANTED"},
+        headers=child_h,
+    )
+    device_id = client.get("/family", headers=parent_h).json()["members"]
+    # Grab device id from pairing response via a second test helper lookup
+    me = client.get("/auth/me", headers=child_h).json()
+    assert me["id"] == child_id
+
+    # Create a focus session & contract rule
+    s = client.post(
+        "/wellbeing/focus/start", json={"duration_mins": 20}, headers=child_h
+    ).json()
+    client.post(f"/wellbeing/focus/{s['id']}/complete", headers=child_h)
+    client.post(
+        "/wellbeing/contract",
+        json={"title": "Charge outside bedroom"},
+        headers=parent_h,
+    )
+
+    # Export returns clean bundle with ZERO secret/hash/token keys
+    export_res = client.get("/wellbeing/my/export", headers=child_h)
+    assert export_res.status_code == 200
+    raw_text = export_res.text.lower()
+    assert "password_hash" not in raw_text
+    assert "fcm_token" not in raw_text
+    assert "emergency_pin_hash" not in raw_text
+    assert "token_hash" not in raw_text
+    body = export_res.json()
+    assert body["profile"]["id"] == child_id
+    assert len(body["focus_sessions"]) == 1
+
+    # Role guard: parent cannot call child export/delete
+    assert client.get("/wellbeing/my/export", headers=parent_h).status_code == 403
+    assert (
+        client.post(
+            "/wellbeing/my/data/delete",
+            json={"confirm": True},
+            headers=parent_h,
+        ).status_code
+        == 403
+    )
+
+    # Confirm=false returns 422
+    assert (
+        client.post(
+            "/wellbeing/my/data/delete",
+            json={"confirm": False},
+            headers=child_h,
+        ).status_code
+        == 422
+    )
+
+    # Delete succeeds and writes audit events; account & contract stay intact
+    del_res = client.post(
+        "/wellbeing/my/data/delete",
+        json={"confirm": True},
+        headers=child_h,
+    )
+    assert del_res.status_code == 200
+    assert client.get("/auth/me", headers=child_h).status_code == 200
+    assert len(client.get("/wellbeing/contract/my", headers=child_h).json()) == 1
+
+    actions = {entry["action"] for entry in client.get("/consent/audit-log", headers=child_h).json()}
+    assert "DATA_EXPORTED" in actions
+    assert "DATA_DELETED" in actions
+
+
+def test_autonomy_score_computation_and_consent_gatekeeper(client: TestClient):
+    fam_a = _create_family(client, "aut_a")
+    fam_b = _create_family(client, "aut_b")
+    child_a = fam_a["child_id"]
+
+    # Default (no consent): parent gets 403; cross-family parent gets 404
+    assert (
+        client.get(
+            f"/wellbeing/children/{child_a}/autonomy",
+            headers=fam_a["parent_headers"],
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            f"/wellbeing/children/{child_a}/autonomy",
+            headers=fam_b["parent_headers"],
+        ).status_code
+        == 404
+    )
+
+    # Child always sees their own autonomy score (starts in BUILDING)
+    initial = client.get("/wellbeing/autonomy/my", headers=fam_a["child_headers"])
+    assert initial.status_code == 200
+    assert initial.json()["tier"] == "BUILDING"
+    assert initial.json()["score"] == 0
+    assert len(initial.json()["factors"]) == 4
+
+    # Complete a focus session, meet a weekly goal, agree to contract -> score rises
+    s = client.post(
+        "/wellbeing/focus/start",
+        json={"duration_mins": 25},
+        headers=fam_a["child_headers"],
+    ).json()
+    client.post(
+        f"/wellbeing/focus/{s['id']}/complete", headers=fam_a["child_headers"]
+    )
+    client.post(
+        f"/wellbeing/children/{child_a}/goals",
+        json={"goal_type": "FOCUS_MINUTES", "target_value": 25},
+        headers=fam_a["parent_headers"],
+    )
+    rule_id = client.post(
+        "/wellbeing/contract",
+        json={"title": "No phone at dinner"},
+        headers=fam_a["parent_headers"],
+    ).json()["id"]
+    client.post(
+        f"/wellbeing/contract/{rule_id}/acknowledge",
+        json={"agreed": True},
+        headers=fam_a["child_headers"],
+    )
+
+    my_score = client.get("/wellbeing/autonomy/my", headers=fam_a["child_headers"]).json()
+    assert my_score["score"] >= 60
+    assert my_score["tier"] == "STEADY"
+
+    # Once usage_summary consent is granted, parent gets the same autonomy score
+    client.put(
+        "/consent/usage_summary",
+        json={"status": "GRANTED"},
+        headers=fam_a["child_headers"],
+    )
+    parent_score = client.get(
+        f"/wellbeing/children/{child_a}/autonomy",
+        headers=fam_a["parent_headers"],
+    )
+    assert parent_score.status_code == 200
+    assert parent_score.json()["score"] == my_score["score"]
+    assert parent_score.json()["tier"] == "STEADY"

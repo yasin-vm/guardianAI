@@ -89,6 +89,8 @@ import com.guardianai.app.data.ContractRuleUpdateRequest
 import com.guardianai.app.data.ContractAcknowledgeRequest
 import com.guardianai.app.data.WeeklyGoalDto
 import com.guardianai.app.data.WeeklyGoalCreateRequest
+import com.guardianai.app.data.DeleteDataRequest
+import com.guardianai.app.data.AutonomyScoreDto
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
@@ -225,6 +227,9 @@ data class GuardianUiState(
     val parentFocusSummary: FocusRewardsSummaryDto? = null,
     val contractRules: List<ContractRuleDto> = emptyList(),
     val weeklyGoals: List<WeeklyGoalDto> = emptyList(),
+    val childAutonomyScore: AutonomyScoreDto? = null,
+    val parentAutonomyScore: AutonomyScoreDto? = null,
+    val parentAutonomyPausedByConsent: Boolean = false,
     val instantSosAlertActive: Boolean = false,
 )
 
@@ -764,6 +769,35 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun exportMyData(onReady: (String) -> Unit) = runAction {
+        val jsonObject = withContext(Dispatchers.IO) { container.api.exportMyData() }
+        val payload = jsonObject.toString()
+        _state.update {
+            it.copy(
+                message = "Data export ready to share.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+        onReady(payload)
+    }
+
+    fun deleteMyHistory() = runAction {
+        val deleted = withContext(Dispatchers.IO) {
+            container.api.deleteMyData(DeleteDataRequest(confirm = true))
+        }
+        val totalDeleted = deleted.deleted_usage_logs +
+            deleted.deleted_daily_stats +
+            deleted.deleted_location_history +
+            deleted.deleted_flagged_notifications
+        _state.update {
+            it.copy(
+                message = "Deleted $totalDeleted history record${if (totalDeleted == 1) "" else "s"}.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+        fetchChildData()
+    }
+
     fun selectChild(child: FamilyMemberDto) = runAction {
         appUsageHistoryJob?.cancel()
         appUsageHistoryJob = null
@@ -794,6 +828,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 selectedChildGeofences = emptyList(),
                 parentFocusSummary = null,
                 weeklyGoals = emptyList(),
+                parentAutonomyScore = null,
+                parentAutonomyPausedByConsent = false,
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -2381,6 +2417,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known goals if response differs.
         }
+        var childAutonomyScore: AutonomyScoreDto? = _state.value.childAutonomyScore
+        try {
+            childAutonomyScore = withContext(Dispatchers.IO) {
+                container.api.getMyAutonomyScore()
+            }
+        } catch (_: HttpException) {
+            // Keep last known score on transient failure.
+        } catch (_: IOException) {
+            // Keep last known score when offline.
+        } catch (_: SerializationException) {
+            // Keep last known score if response differs.
+        }
         val policies = policyResponse.effectivePolicies
         val cachedRules = saveCachedPolicies(policyResponse)
         val familyRules = withContext(Dispatchers.IO) {
@@ -2405,6 +2453,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childFocusSummary = childFocusSummary,
                 contractRules = childContractRules,
                 weeklyGoals = childWeeklyGoals,
+                childAutonomyScore = childAutonomyScore,
                 message = null,
             )
         }
@@ -2644,6 +2693,22 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known goals if response differs.
         }
+        var parentAutonomyScore: AutonomyScoreDto? = currentState.parentAutonomyScore
+        var parentAutonomyPausedByConsent = false
+        try {
+            parentAutonomyScore = withContext(Dispatchers.IO) {
+                container.api.getChildAutonomyScore(child.id)
+            }
+        } catch (error: HttpException) {
+            if (error.code() == 403) {
+                parentAutonomyPausedByConsent = true
+                parentAutonomyScore = null
+            }
+        } catch (_: IOException) {
+            // Keep last known score when offline.
+        } catch (_: SerializationException) {
+            // Keep last known score if response differs.
+        }
 
         if (fetchHabitInsight) {
             try {
@@ -2749,6 +2814,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentFocusSummary = parentFocusSummary,
                 contractRules = parentContractRules,
                 weeklyGoals = parentWeeklyGoals,
+                parentAutonomyScore = parentAutonomyScore,
+                parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
                 message = if (preserveMessage) it.message else null,
             )
         }

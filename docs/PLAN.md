@@ -283,6 +283,14 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * Device Admin: uninstall requires Parent PIN; deactivation alerts Parent.
 * On-device `VpnService` local DNS filter (adult, gambling, malware),
   SafeSearch, and custom lists. Browsing history is never uploaded.
+* Guided Setup Lock & Permission Tamper Alerts: optional parent-enabled mode
+  that redirects non-essential apps to a one-tap Settings prompt when required
+  OS permissions (Usage Access, Notification Access, Location, Notifications)
+  are missing (Phone, Emergency, SOS, and Settings always stay open; never
+  forces data-sharing consent ON), plus remote parent tamper alerts.
+* Optional Consented On-Device In-Chat Safety Check (future enhancement):
+  local-only keyword screening inside open messaging apps strictly when
+  `notification_content` consent is ON; zero raw chat text leaves the device.
 
 ### Milestone 11: Android Enhancements
 
@@ -292,6 +300,10 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
    - Screen-on dark-room detection using `TYPE_LIGHT`.
    - 20-20-20 eye-rest, water, and doomscroll breathing reminders.
 2. **Demo Server URL Setting** in Android.
+3. **Custom Polygon Geofence Zones**: optional `Circle | Draw Shape` mode
+   in `ZoneLocationPickerDialog` (`osmdroid` tap-to-draw polygon with
+   Undo/Clear) backed by optional `polygon_points` + Ray-Casting
+   point-in-polygon detection alongside existing Haversine circles.
 
 ## 7. Definition of Done (every milestone)
 

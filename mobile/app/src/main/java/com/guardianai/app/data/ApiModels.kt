@@ -1014,3 +1014,33 @@ data class WeeklyGoalCreateRequest(
     val goal_type: String = "FOCUS_MINUTES",
     val target_value: Int,
 )
+
+@Serializable
+data class DeleteDataRequest(
+    val confirm: Boolean = true,
+)
+
+@Serializable
+data class DeleteDataResponseDto(
+    val deleted_usage_logs: Int = 0,
+    val deleted_daily_stats: Int = 0,
+    val deleted_location_history: Int = 0,
+    val deleted_flagged_notifications: Int = 0,
+    val cleared_devices: Int = 0,
+)
+
+@Serializable
+data class AutonomyFactorDto(
+    val label: String,
+    val points: Int,
+    val max_points: Int,
+)
+
+@Serializable
+data class AutonomyScoreDto(
+    val child_user_id: Int,
+    val score: Int = 0,
+    val tier: String = "BUILDING",
+    val factors: List<AutonomyFactorDto> = emptyList(),
+    val suggested_perk: String = "",
+)

@@ -225,6 +225,13 @@ class ChildHomeScreenTest {
         assertEquals(4_000L, feedbackAutoDismissMillis(FeedbackTone.ERROR))
     }
 
+    @Test
+    fun autonomyTierLabelsAreHumanFriendly() {
+        assertEquals("Trusted", autonomyTierLabel("TRUSTED"))
+        assertEquals("Steady", autonomyTierLabel("STEADY"))
+        assertEquals("Building", autonomyTierLabel("BUILDING"))
+    }
+
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(
         id = 1,
         family_id = 1,

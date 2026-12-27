@@ -4,17 +4,27 @@ from datetime import date, datetime, time, timedelta, timezone
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from app.core.security import ensure_utc, require_roles
 from app.db.models import (
     AuditResult,
+    ConsentHistory,
+    ConsentPermission,
+    Device,
+    DeviceDailyStat,
     FamilyAgreementRule,
+    FlaggedNotificationAlert,
     FocusSession,
     FocusSessionStatus,
+    HabitInsight,
+    LocationHistory,
+    PermissionType,
     Reward,
     RewardStatus,
+    UsageLog,
     User,
     UserRole,
     WeeklyGoal,
@@ -23,6 +33,7 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.services.audit_service import record_audit_event
+from app.services.consent_gatekeeper import require_consent
 
 router = APIRouter(prefix="/wellbeing", tags=["wellbeing"])
 
@@ -830,3 +841,411 @@ def delete_weekly_goal(
     session.delete(goal)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --------------------------------------------------------------------------
+# Milestone 9 (Part 3): Child Data Export, Delete & Graduated Autonomy
+# --------------------------------------------------------------------------
+
+
+class ExportProfileRead(BaseModel):
+    id: int
+    name: str
+    email: str
+    age_group: str
+
+
+class ExportConsentRead(BaseModel):
+    permission_type: str
+    status: str
+    updated_at: datetime
+
+
+class ExportConsentHistoryRead(BaseModel):
+    permission_type: str
+    old_status: str | None
+    new_status: str
+    changed_at: datetime
+
+
+class ExportUsageLogRead(BaseModel):
+    device_id: int
+    usage_date: date
+    app_name: str
+    package_name: str
+    category: str
+    duration_mins: int
+    launch_count: int | None
+    recorded_at: datetime
+
+
+class ExportDailyStatRead(BaseModel):
+    device_id: int
+    stat_date: date
+    unlock_count: int | None
+    updated_at: datetime
+
+
+class ExportLocationPointRead(BaseModel):
+    device_id: int
+    latitude: float
+    longitude: float
+    is_mock: bool
+    recorded_at: datetime
+
+
+class ChildDataExportRead(BaseModel):
+    exported_at: datetime
+    profile: ExportProfileRead
+    consents: list[ExportConsentRead]
+    consent_history: list[ExportConsentHistoryRead]
+    usage_logs: list[ExportUsageLogRead]
+    device_daily_stats: list[ExportDailyStatRead]
+    focus_sessions: list[FocusSessionRead]
+    weekly_goals: list[WeeklyGoalRead]
+    location_history: list[ExportLocationPointRead]
+
+
+class DeleteDataWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    confirm: bool
+
+    @field_validator("confirm")
+    @classmethod
+    def require_true(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("confirm must be true to delete your history")
+        return value
+
+
+class DeleteDataResponse(BaseModel):
+    deleted_usage_logs: int
+    deleted_daily_stats: int
+    deleted_location_history: int
+    deleted_flagged_notifications: int
+    cleared_devices: int
+
+
+class AutonomyFactorRead(BaseModel):
+    label: str
+    points: int
+    max_points: int
+
+
+class AutonomyScoreRead(BaseModel):
+    child_user_id: int
+    score: int
+    tier: str
+    factors: list[AutonomyFactorRead]
+    suggested_perk: str
+
+
+def _compute_autonomy_score(session: Session, child: User) -> AutonomyScoreRead:
+    assert child.id is not None
+    child_id = child.id
+    cutoff_dt = utcnow() - timedelta(days=14)
+    cutoff_date = cutoff_dt.date()
+
+    # 1. Focus completion & streak (up to 35 pts)
+    recent_sessions = session.exec(
+        select(FocusSession).where(
+            FocusSession.child_user_id == child_id,
+            FocusSession.started_at >= cutoff_dt,
+        )
+    ).all()
+    completed_sessions = [
+        s for s in recent_sessions if s.status == FocusSessionStatus.COMPLETED
+    ]
+    decided_sessions = [
+        s
+        for s in recent_sessions
+        if s.status in (FocusSessionStatus.COMPLETED, FocusSessionStatus.CANCELLED)
+    ]
+    completion_pts = (
+        round((len(completed_sessions) / len(decided_sessions)) * 20)
+        if decided_sessions
+        else 0
+    )
+    completed_days = {ensure_utc(s.started_at).date() for s in completed_sessions}
+    streak = 0
+    cursor = utcnow().date()
+    if cursor not in completed_days and (cursor - timedelta(days=1)) in completed_days:
+        cursor = cursor - timedelta(days=1)
+    while cursor in completed_days:
+        streak += 1
+        cursor -= timedelta(days=1)
+    streak_pts = min(15, streak * 3)
+    focus_pts = min(35, completion_pts + streak_pts)
+
+    # 2. Weekly goals progress (up to 25 pts)
+    goals = _list_child_weekly_goals(session, child_id)
+    if goals:
+        avg_pct = sum(min(100, g.progress_percent) for g in goals) / len(goals)
+        goals_pts = min(25, round((avg_pct / 100.0) * 25))
+    else:
+        goals_pts = 0
+
+    # 3. Family Digital Contract acknowledgement (up to 20 pts)
+    contract_rules: list[FamilyAgreementRule] = []
+    if child.family_id is not None:
+        contract_rules = list(
+            session.exec(
+                select(FamilyAgreementRule).where(
+                    FamilyAgreementRule.family_id == child.family_id,
+                    FamilyAgreementRule.is_active.is_(True),
+                    (FamilyAgreementRule.child_user_id.is_(None))
+                    | (FamilyAgreementRule.child_user_id == child_id),
+                )
+            ).all()
+        )
+    if contract_rules:
+        agreed_count = sum(1 for r in contract_rules if r.agreed_by_child)
+        contract_pts = min(20, round((agreed_count / len(contract_rules)) * 20))
+    else:
+        contract_pts = 0
+
+    # 4. Balanced screen habits when available (up to 20 pts)
+    recent_habits = session.exec(
+        select(HabitInsight)
+        .where(
+            HabitInsight.child_user_id == child_id,
+            HabitInsight.summary_date >= cutoff_date,
+        )
+        .order_by(HabitInsight.summary_date.desc())
+    ).all()
+    if recent_habits:
+        avg_focus_score = sum(h.focus_score for h in recent_habits) / len(recent_habits)
+        habits_pts = min(20, round((avg_focus_score / 100.0) * 20))
+    else:
+        habits_pts = 0
+
+    total = max(0, min(100, focus_pts + goals_pts + contract_pts + habits_pts))
+    if total >= 80:
+        tier = "TRUSTED"
+        perk = "Consider +30 min weekend flexibility or self-managed study breaks."
+    elif total >= 50:
+        tier = "STEADY"
+        perk = "Consider +15 min on a favorite app after homework."
+    else:
+        tier = "BUILDING"
+        perk = "Complete 2 focus sessions and agree to family rules to unlock perks."
+
+    return AutonomyScoreRead(
+        child_user_id=child_id,
+        score=total,
+        tier=tier,
+        factors=[
+            AutonomyFactorRead(label="Focus & Streak", points=focus_pts, max_points=35),
+            AutonomyFactorRead(label="Weekly Goals", points=goals_pts, max_points=25),
+            AutonomyFactorRead(
+                label="Family Contract", points=contract_pts, max_points=20
+            ),
+            AutonomyFactorRead(label="Balanced Habits", points=habits_pts, max_points=20),
+        ],
+        suggested_perk=perk,
+    )
+
+
+@router.get("/my/export", response_model=ChildDataExportRead)
+def export_my_data(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> ChildDataExportRead:
+    assert current_user.id is not None
+    child_id = current_user.id
+
+    device_ids = list(
+        session.exec(select(Device.id).where(Device.child_user_id == child_id)).all()
+    )
+    consents = session.exec(
+        select(ConsentPermission).where(ConsentPermission.child_user_id == child_id)
+    ).all()
+    consent_history = session.exec(
+        select(ConsentHistory)
+        .where(ConsentHistory.child_user_id == child_id)
+        .order_by(ConsentHistory.changed_at.desc())
+    ).all()
+    usage_logs = (
+        session.exec(select(UsageLog).where(UsageLog.device_id.in_(device_ids))).all()
+        if device_ids
+        else []
+    )
+    daily_stats = (
+        session.exec(
+            select(DeviceDailyStat).where(DeviceDailyStat.device_id.in_(device_ids))
+        ).all()
+        if device_ids
+        else []
+    )
+    location_rows = (
+        session.exec(
+            select(LocationHistory)
+            .where(LocationHistory.device_id.in_(device_ids))
+            .order_by(LocationHistory.recorded_at.desc())
+        ).all()
+        if device_ids
+        else []
+    )
+    focus_sessions = session.exec(
+        select(FocusSession)
+        .where(FocusSession.child_user_id == child_id)
+        .order_by(FocusSession.started_at.desc())
+    ).all()
+    weekly_goals = _list_child_weekly_goals(session, child_id)
+
+    if current_user.family_id is not None:
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=child_id,
+            child_user_id=child_id,
+            action="DATA_EXPORTED",
+            resource="child_data_export",
+            result=AuditResult.ALLOWED,
+        )
+
+    return ChildDataExportRead(
+        exported_at=utcnow(),
+        profile=ExportProfileRead(
+            id=child_id,
+            name=current_user.name,
+            email=current_user.email,
+            age_group=current_user.age_group.value,
+        ),
+        consents=[
+            ExportConsentRead(
+                permission_type=c.permission_type.value,
+                status=c.status.value,
+                updated_at=ensure_utc(c.updated_at),
+            )
+            for c in consents
+        ],
+        consent_history=[
+            ExportConsentHistoryRead(
+                permission_type=h.permission_type.value,
+                old_status=h.old_status.value if h.old_status is not None else None,
+                new_status=h.new_status.value,
+                changed_at=ensure_utc(h.changed_at),
+            )
+            for h in consent_history
+        ],
+        usage_logs=[
+            ExportUsageLogRead(
+                device_id=u.device_id,
+                usage_date=u.usage_date,
+                app_name=u.app_name,
+                package_name=u.package_name,
+                category=u.category,
+                duration_mins=u.duration_mins,
+                launch_count=u.launch_count,
+                recorded_at=ensure_utc(u.recorded_at),
+            )
+            for u in usage_logs
+        ],
+        device_daily_stats=[
+            ExportDailyStatRead(
+                device_id=d.device_id,
+                stat_date=d.stat_date,
+                unlock_count=d.unlock_count,
+                updated_at=ensure_utc(d.updated_at),
+            )
+            for d in daily_stats
+        ],
+        focus_sessions=[_to_session_read(s) for s in focus_sessions],
+        weekly_goals=weekly_goals,
+        location_history=[
+            ExportLocationPointRead(
+                device_id=loc.device_id,
+                latitude=loc.latitude,
+                longitude=loc.longitude,
+                is_mock=loc.is_mock,
+                recorded_at=ensure_utc(loc.recorded_at),
+            )
+            for loc in location_rows
+        ],
+    )
+
+
+@router.post("/my/data/delete", response_model=DeleteDataResponse)
+def delete_my_history(
+    payload: DeleteDataWrite,
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> DeleteDataResponse:
+    assert current_user.id is not None
+    child_id = current_user.id
+
+    devices = session.exec(
+        select(Device).where(Device.child_user_id == child_id)
+    ).all()
+    device_ids = [d.id for d in devices if d.id is not None]
+
+    deleted_usage = 0
+    deleted_stats = 0
+    deleted_locations = 0
+    if device_ids:
+        res_usage = session.exec(
+            delete(UsageLog).where(UsageLog.device_id.in_(device_ids))
+        )
+        res_stats = session.exec(
+            delete(DeviceDailyStat).where(DeviceDailyStat.device_id.in_(device_ids))
+        )
+        res_locs = session.exec(
+            delete(LocationHistory).where(LocationHistory.device_id.in_(device_ids))
+        )
+        deleted_usage = res_usage.rowcount or 0
+        deleted_stats = res_stats.rowcount or 0
+        deleted_locations = res_locs.rowcount or 0
+
+    res_flagged = session.exec(
+        delete(FlaggedNotificationAlert).where(
+            FlaggedNotificationAlert.child_user_id == child_id
+        )
+    )
+    deleted_flagged = res_flagged.rowcount or 0
+
+    for device in devices:
+        device.active_package = None
+        device.active_app_name = None
+        device.active_since = None
+        session.add(device)
+
+    session.commit()
+
+    if current_user.family_id is not None:
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=child_id,
+            child_user_id=child_id,
+            action="DATA_DELETED",
+            resource="child_data_history",
+            result=AuditResult.ALLOWED,
+        )
+
+    return DeleteDataResponse(
+        deleted_usage_logs=deleted_usage,
+        deleted_daily_stats=deleted_stats,
+        deleted_location_history=deleted_locations,
+        deleted_flagged_notifications=deleted_flagged,
+        cleared_devices=len(devices),
+    )
+
+
+@router.get("/autonomy/my", response_model=AutonomyScoreRead)
+def get_my_autonomy_score(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> AutonomyScoreRead:
+    return _compute_autonomy_score(session, current_user)
+
+
+@router.get("/children/{child_user_id}/autonomy", response_model=AutonomyScoreRead)
+def get_child_autonomy_score(
+    child: User = Depends(
+        require_consent(PermissionType.usage_summary, "autonomy_score")
+    ),
+    session: Session = Depends(get_session),
+) -> AutonomyScoreRead:
+    return _compute_autonomy_score(session, child)

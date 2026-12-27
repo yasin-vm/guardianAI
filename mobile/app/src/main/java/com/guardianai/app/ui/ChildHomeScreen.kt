@@ -796,6 +796,7 @@ private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel)
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { HabitCoachCard(state) }
+        item { AutonomyTrustScoreCard(score = state.childAutonomyScore, title = "My Trust Score") }
         item { ChildFocusModeAndRewardsCard(state, viewModel) }
         item { ChildContractAndGoalsCard(state, viewModel) }
         item { PrivateStudyPlanCard(state) }
@@ -1561,6 +1562,7 @@ private fun PrivacyConsentScreen(
                 }
             }
         }
+        item { ChildMyDataPrivacyCard(state, viewModel) }
         item { GlassboxCard(state) }
     }
 }
@@ -1770,6 +1772,7 @@ private fun PermissionsOnboardingScreen(
             }
         }
         if (state.ageGroup == "KIDS_6_10") {
+            item { ChildMyDataPrivacyCard(state, viewModel) }
             item { GlassboxCard(state) }
         }
     }
