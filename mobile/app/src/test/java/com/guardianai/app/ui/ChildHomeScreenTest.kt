@@ -110,6 +110,31 @@ class ChildHomeScreenTest {
         assertEquals(900L, remaining)
     }
 
+    @Test
+    fun focusStatusLabelsElapsedTimeAndExemptPackagesWork() {
+        assertEquals("Completed", focusStatusLabel("COMPLETED"))
+        assertEquals("Ended Early", focusStatusLabel("CANCELLED"))
+        assertEquals("Focusing Now", focusStatusLabel("ACTIVE"))
+
+        assertEquals(
+            "3 min 12 sec",
+            formatElapsedFocusDuration("2026-12-27T08:00:00Z", "2026-12-27T08:03:12Z"),
+        )
+        assertEquals(
+            "25 min",
+            formatElapsedFocusDuration("2026-12-27T08:00:00Z", "2026-12-27T08:25:00Z"),
+        )
+        assertNull(formatElapsedFocusDuration("2026-12-27T08:00:00Z", null))
+
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.guardianai.app"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.google.android.dialer"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.incallui"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.server.telecom"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.systemui"))
+        assertFalse(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.instagram.android"))
+        assertFalse(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.google.android.youtube"))
+    }
+
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(
         id = 1,
         family_id = 1,

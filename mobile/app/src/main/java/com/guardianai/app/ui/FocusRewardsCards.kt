@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -27,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,6 +62,38 @@ internal fun formatFocusCountdown(remainingSeconds: Long): String {
     val mins = safeSeconds / 60L
     val secs = safeSeconds % 60L
     return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+internal fun focusStatusLabel(status: String): String = when (status.uppercase(Locale.ROOT)) {
+    "COMPLETED" -> "Completed"
+    "CANCELLED" -> "Ended Early"
+    "ACTIVE" -> "Focusing Now"
+    else -> status
+}
+
+internal fun formatElapsedFocusDuration(
+    startedAtIso: String,
+    endedAtIso: String?,
+): String? {
+    if (endedAtIso.isNullOrBlank()) return null
+    val startMs = try {
+        OffsetDateTime.parse(startedAtIso).toInstant().toEpochMilli()
+    } catch (_: RuntimeException) {
+        return null
+    }
+    val endMs = try {
+        OffsetDateTime.parse(endedAtIso).toInstant().toEpochMilli()
+    } catch (_: RuntimeException) {
+        return null
+    }
+    val totalSecs = ((endMs - startMs) / 1_000L).coerceAtLeast(0L)
+    val mins = totalSecs / 60L
+    val secs = totalSecs % 60L
+    return when {
+        mins <= 0L -> "$secs sec"
+        secs == 0L -> "$mins min"
+        else -> "$mins min $secs sec"
+    }
 }
 
 @Composable
@@ -273,16 +307,86 @@ fun ParentFocusRewardsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            val recentSessions = summary?.sessions.orEmpty().take(3)
+            val recentSessions = summary?.sessions.orEmpty().take(5)
             if (recentSessions.isNotEmpty()) {
                 Text("Recent focus sessions", style = MaterialTheme.typography.labelLarge)
                 recentSessions.forEach { session ->
-                    Text(
-                        "${session.duration_mins} min · ${session.status} · +${session.points_earned} pts · " +
-                            formatLocalTimestamp(session.started_at),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    val statusUpper = session.status.uppercase(Locale.ROOT)
+                    val statusColor = when (statusUpper) {
+                        "COMPLETED" -> GuardianPalette.Teal
+                        "CANCELLED" -> Color(0xFFB45309)
+                        "ACTIVE" -> Color(0xFF2563EB)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val actualElapsed = formatElapsedFocusDuration(
+                        session.started_at,
+                        session.ended_at,
                     )
+                    val timeDetail = buildString {
+                        append("${session.duration_mins} min")
+                        if (actualElapsed != null) {
+                            append(" · actual $actualElapsed")
+                        }
+                    }
+                    val pointsText = if (statusUpper == "COMPLETED") {
+                        "+${session.points_earned} pts"
+                    } else {
+                        "0 pts"
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = statusColor.copy(alpha = 0.14f),
+                                        contentColor = statusColor,
+                                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.30f)),
+                                    ) {
+                                        Text(
+                                            text = focusStatusLabel(session.status),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                        )
+                                    }
+                                    Text(
+                                        text = pointsText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (statusUpper == "COMPLETED") {
+                                            GuardianPalette.Teal
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = "$timeDetail · ${formatLocalTimestamp(session.started_at)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

@@ -81,6 +81,7 @@ import com.guardianai.app.data.LocationHelper
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.FocusRewardsSummaryDto
 import com.guardianai.app.data.FocusSessionStartRequest
+import com.guardianai.app.data.FocusSessionStore
 import com.guardianai.app.data.RewardCreateRequest
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
@@ -561,7 +562,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startFocusSession(durationMins: Int, blockedPackages: List<String> = emptyList()) = runAction {
-        withContext(Dispatchers.IO) {
+        val started = withContext(Dispatchers.IO) {
             container.api.startFocusSession(
                 FocusSessionStartRequest(
                     duration_mins = durationMins,
@@ -569,6 +570,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 ),
             )
         }
+        val childUserId = _state.value.session?.userId ?: started.child_user_id
+        FocusSessionStore.saveActiveSession(
+            context = getApplication(),
+            childUserId = childUserId,
+            sessionId = started.id,
+            startedAtIso = started.started_at,
+            durationMins = started.duration_mins,
+        )
         val summary = withContext(Dispatchers.IO) { container.api.getMyFocusSummary() }
         _state.update {
             it.copy(
@@ -583,6 +592,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val completed = withContext(Dispatchers.IO) {
             container.api.completeFocusSession(sessionId)
         }
+        FocusSessionStore.clear(getApplication())
         val summary = withContext(Dispatchers.IO) { container.api.getMyFocusSummary() }
         _state.update {
             it.copy(
@@ -597,6 +607,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         withContext(Dispatchers.IO) {
             container.api.cancelFocusSession(sessionId)
         }
+        FocusSessionStore.clear(getApplication())
         val summary = withContext(Dispatchers.IO) { container.api.getMyFocusSummary() }
         _state.update {
             it.copy(
@@ -2147,6 +2158,19 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         try {
             childFocusSummary = withContext(Dispatchers.IO) {
                 container.api.getMyFocusSummary()
+            }
+            val activeFocus = childFocusSummary.active_session
+            val childUserId = _state.value.session?.userId
+            if (activeFocus != null && childUserId != null) {
+                FocusSessionStore.saveActiveSession(
+                    context = getApplication(),
+                    childUserId = childUserId,
+                    sessionId = activeFocus.id,
+                    startedAtIso = activeFocus.started_at,
+                    durationMins = activeFocus.duration_mins,
+                )
+            } else {
+                FocusSessionStore.clear(getApplication())
             }
         } catch (_: HttpException) {
             childFocusSummary = _state.value.childFocusSummary

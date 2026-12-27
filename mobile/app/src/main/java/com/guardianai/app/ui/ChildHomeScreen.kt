@@ -128,10 +128,19 @@ private val childDestinations = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+fun ChildHomeScreen(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    openFocusNonce: Long = 0L,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(openFocusNonce) {
+        if (openFocusNonce > 0L) {
+            selectedTab = 1
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var batteryExempt by remember { mutableStateOf(false) }
     var pullRefreshing by remember { mutableStateOf(false) }

@@ -8,6 +8,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.ui.BlockedAppActivity
+import com.guardianai.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +58,31 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (rawPackage == packageName) return
 
         val now = SystemClock.elapsedRealtime()
+        val childUserId = (application as GuardianApplication).container.tokenStore.currentSession()
+            ?.takeIf { it.role == UserRole.CHILD }?.userId
+        if (childUserId != null) {
+            val focusEndsAt = FocusSessionStore.activeEndsAtMillis(this, childUserId)
+            if (focusEndsAt != null && !FocusSessionStore.isFocusExemptPackage(rawPackage, packageName)) {
+                val lastRedirect = lastFocusRedirectAt
+                if (now - lastRedirect >= FOCUS_REDIRECT_DEBOUNCE_MS) {
+                    lastFocusRedirectAt = now
+                    Log.d(
+                        BLOCK_LOG_TAG,
+                        "Focus Mode active; redirecting pkg=$rawPackage back to GuardianAI (endsAt=$focusEndsAt)",
+                    )
+                    val focusIntent = Intent(this, MainActivity::class.java)
+                        .putExtra(MainActivity.EXTRA_OPEN_FOCUS_MODE, true)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                        )
+                    startActivity(focusIntent)
+                }
+                return
+            }
+        }
+
         val previous = lastEventAt.put(rawPackage, now)
         if (rawPackage !in restrictedPackages &&
             previous != null &&
@@ -109,6 +135,22 @@ class GuardianAccessibilityService : AccessibilityService() {
         val container = (application as GuardianApplication).container
         val childUserId = container.tokenStore.currentSession()
             ?.takeIf { it.role == UserRole.CHILD }?.userId ?: return
+        val focusEndsAt = FocusSessionStore.activeEndsAtMillis(this, childUserId)
+        if (focusEndsAt != null && !FocusSessionStore.isFocusExemptPackage(targetPackage, packageName)) {
+            Log.d(
+                BLOCK_LOG_TAG,
+                "Focus Mode active (observer); redirecting pkg=$targetPackage back to GuardianAI",
+            )
+            val focusIntent = Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_FOCUS_MODE, true)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                )
+            startActivity(focusIntent)
+            return
+        }
         val dao = container.database.telemetryDao()
         val policy = dao.getPolicy(childUserId, targetPackage)
         val liveTodayMinutes = if (policy?.timeLimitMins != null && !policy.isBlocked) {
@@ -170,6 +212,10 @@ class GuardianAccessibilityService : AccessibilityService() {
         const val TAG = "GuardianAccessibility"
         private const val BLOCK_LOG_TAG = "GuardianBlock"
         const val EVENT_DEBOUNCE_MS = 1_000L
+        private const val FOCUS_REDIRECT_DEBOUNCE_MS = 400L
+
+        @Volatile
+        private var lastFocusRedirectAt: Long = 0L
 
         @Volatile
         var lastKnownForegroundPackage: String? = null
