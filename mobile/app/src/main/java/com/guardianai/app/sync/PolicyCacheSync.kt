@@ -1,5 +1,6 @@
 package com.guardianai.app.sync
 
+import android.util.Log
 import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.CachedPolicyEntity
 import com.guardianai.app.data.FamilyRuleCache
@@ -48,6 +49,10 @@ internal suspend fun syncChildPoliciesToCache(
 ): PoliciesMyResponse? = policySyncGate.runIfDue(childUserId, minIntervalMs) {
     withContext(Dispatchers.IO) {
         val response = api.getMyPolicies()
+        Log.d(
+            "GuardianBlock",
+            "Synced policies: rules=${response.effectivePolicies.size} instantLocked=${response.instant_locked} schedules=${response.schedules.size}",
+        )
         val currentPolicies = dao.policiesForChild(childUserId)
         replaceCachedPolicySnapshot(
             childUserId,

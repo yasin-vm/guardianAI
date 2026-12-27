@@ -43,6 +43,60 @@ class ChildHomeScreenTest {
         assertEquals("Support", studyChatCaption("direct_chat", true, true))
     }
 
+    @Test
+    fun replaceAndUpsertConsentUpdateOnlyTargetedPermission() {
+        val initial = listOf(
+            com.guardianai.app.data.ConsentPermissionDto(
+                permission_type = com.guardianai.app.data.ConsentType.USAGE_SUMMARY,
+                status = com.guardianai.app.data.ConsentStatus.REVOKED,
+                updated_at = "2026-01-01T00:00:00Z",
+            ),
+            com.guardianai.app.data.ConsentPermissionDto(
+                permission_type = com.guardianai.app.data.ConsentType.LIVE_LOCATION,
+                status = com.guardianai.app.data.ConsentStatus.GRANTED,
+                updated_at = "2026-01-01T00:00:00Z",
+            ),
+        )
+
+        val optimistic = replaceConsentStatus(
+            consents = initial,
+            permission = com.guardianai.app.data.ConsentType.USAGE_SUMMARY,
+            status = com.guardianai.app.data.ConsentStatus.GRANTED,
+        )
+        assertEquals(2, optimistic.size)
+        assertEquals(com.guardianai.app.data.ConsentStatus.GRANTED, optimistic[0].status)
+        assertEquals(com.guardianai.app.data.ConsentStatus.GRANTED, optimistic[1].status)
+
+        val reverted = replaceConsentStatus(
+            consents = optimistic,
+            permission = com.guardianai.app.data.ConsentType.USAGE_SUMMARY,
+            status = com.guardianai.app.data.ConsentStatus.REVOKED,
+        )
+        assertEquals(com.guardianai.app.data.ConsentStatus.REVOKED, reverted[0].status)
+        assertEquals(com.guardianai.app.data.ConsentStatus.GRANTED, reverted[1].status)
+
+        val added = upsertConsentDto(
+            consents = initial,
+            saved = com.guardianai.app.data.ConsentPermissionDto(
+                permission_type = com.guardianai.app.data.ConsentType.FLAGGED_SEARCHES,
+                status = com.guardianai.app.data.ConsentStatus.GRANTED,
+                updated_at = "2026-01-02T00:00:00Z",
+            ),
+        )
+        assertEquals(3, added.size)
+        assertEquals(com.guardianai.app.data.ConsentType.FLAGGED_SEARCHES, added[2].permission_type)
+    }
+
+    @Test
+    fun detectsXiaomiRedmiAndPocoDevicesCaseInsensitively() {
+        assertTrue(isXiaomiFamilyDevice(manufacturer = "Xiaomi", brand = "Xiaomi"))
+        assertTrue(isXiaomiFamilyDevice(manufacturer = "Xiaomi", brand = "POCO"))
+        assertTrue(isXiaomiFamilyDevice(manufacturer = "xiaomi", brand = "Redmi"))
+        assertTrue(isXiaomiFamilyDevice(manufacturer = "Unknown", brand = "poco"))
+        assertFalse(isXiaomiFamilyDevice(manufacturer = "Google", brand = "google"))
+        assertFalse(isXiaomiFamilyDevice(manufacturer = "samsung", brand = "samsung"))
+    }
+
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(
         id = 1,
         family_id = 1,

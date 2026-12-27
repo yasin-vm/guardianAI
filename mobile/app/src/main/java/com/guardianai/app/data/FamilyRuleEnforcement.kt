@@ -214,7 +214,9 @@ object FamilyRuleEnforcement {
     private val ESSENTIAL_PACKAGES = setOf(
         "com.android.dialer",
         "com.android.emergency",
+        "com.android.incallui",
         "com.android.phone",
+        "com.android.server.telecom",
         "com.google.android.dialer",
         "com.motorola.dialer",
         "com.samsung.android.dialer",

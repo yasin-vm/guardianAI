@@ -38,12 +38,14 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +56,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -100,8 +103,11 @@ import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.UserRole
+import com.guardianai.app.data.MAX_ZONE_DIAMETER_METERS
+import com.guardianai.app.data.MIN_ZONE_DIAMETER_METERS
+import com.guardianai.app.data.diameterToRadiusMeters
+import com.guardianai.app.data.geofenceDiameterDraftError
 import com.guardianai.app.data.isValidGeofence
-import com.guardianai.app.data.geofenceDraftError
 import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.isValidSosPin
 import com.guardianai.app.data.selectGeocoderResult
@@ -1189,8 +1195,25 @@ private fun ExtraTimeRequestCard(
 private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel) {
     var pullRefreshing by remember { mutableStateOf(false) }
     var pullRefreshStarted by remember { mutableStateOf(false) }
+    val selectedChildId = state.selectedChild?.id
+    var addingZone by rememberSaveable(selectedChildId) { mutableStateOf(false) }
+    var zoneType by rememberSaveable(selectedChildId) { mutableStateOf("SAFE") }
+    var diameterText by rememberSaveable(selectedChildId) { mutableStateOf("400") }
+    var panTarget by remember(selectedChildId) { mutableStateOf<GeofenceLocation?>(null) }
+    var validationError by rememberSaveable(selectedChildId) { mutableStateOf<String?>(null) }
+    var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
+    var resolveSosPinText by rememberSaveable { mutableStateOf("") }
     val children = state.family?.members.orEmpty().filter {
         it.role == UserRole.CHILD
+    }
+    val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
+    val parsedDiameter = diameterText.toIntOrNull()
+    val previewRadiusMeters = parsedDiameter
+        ?.takeIf { it in MIN_ZONE_DIAMETER_METERS..MAX_ZONE_DIAMETER_METERS }
+        ?.let(::diameterToRadiusMeters)
+
+    LaunchedEffect(selectedChildId) {
+        viewModel.clearGeofenceLocation()
     }
     LaunchedEffect(pullRefreshing, state.busy) {
         if (pullRefreshing && state.busy) {
@@ -1227,9 +1250,85 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
                     )
                 }
             }
-            item { LocationDashboardCard(state) }
-            item { SafetyNetDashboardCard(state, viewModel) }
+            if (activeSosEvents.isNotEmpty()) {
+                item {
+                    SosEmergencyBannerCard(
+                        activeSosEvents = activeSosEvents,
+                        childName = state.selectedChild?.name ?: "child",
+                        busy = state.busy,
+                        hasPin = state.sosPinStatus.has_pin,
+                        onResolveDirect = viewModel::resolveSos,
+                        onRequestPinResolve = { sosResolvePinEventId = it },
+                    )
+                }
+            }
+            item {
+                LocationDashboardCard(
+                    state = state,
+                    pickSpotMode = addingZone && state.selectedChild != null,
+                    draftRadiusMeters = if (addingZone) previewRadiusMeters else null,
+                    draftZoneType = zoneType,
+                    panTarget = if (addingZone) panTarget else null,
+                    onMapTap = if (addingZone && state.selectedChild != null) {
+                        { lat, lng ->
+                            viewModel.selectGeofenceLocation(
+                                GeofenceLocation("Pinned spot", lat, lng),
+                            )
+                            validationError = null
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            item {
+                SafetyNetDashboardCard(
+                    state = state,
+                    viewModel = viewModel,
+                    addingZone = addingZone,
+                    onAddingZoneChange = { addingZone = it },
+                    zoneType = zoneType,
+                    onZoneTypeChange = { zoneType = it },
+                    diameterText = diameterText,
+                    onDiameterTextChange = { diameterText = it },
+                    previewRadiusMeters = previewRadiusMeters,
+                    onPanTargetChange = { panTarget = it },
+                    validationError = validationError,
+                    onValidationErrorChange = { validationError = it },
+                )
+            }
         }
+    }
+    sosResolvePinEventId?.let { sosId ->
+        AlertDialog(
+            onDismissRequest = { sosResolvePinEventId = null },
+            title = { Text("Enter SOS PIN") },
+            text = {
+                OutlinedTextField(
+                    value = resolveSosPinText,
+                    onValueChange = { resolveSosPinText = it.filter(Char::isDigit).take(6) },
+                    label = { Text("4–6 digit PIN") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isValidSosPin(resolveSosPinText)) {
+                            viewModel.resolveSosWithPin(sosId, resolveSosPinText)
+                            sosResolvePinEventId = null
+                            resolveSosPinText = ""
+                        }
+                    },
+                    enabled = isValidSosPin(resolveSosPinText),
+                ) { Text("Resolve") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -1807,19 +1906,78 @@ private fun ParentAiRecommendationsCard(
 }
 
 @Composable
-private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianViewModel) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var sosPinText by rememberSaveable { mutableStateOf("") }
-    var currentSosPinText by rememberSaveable { mutableStateOf("") }
-    var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
-    var resolveSosPinText by rememberSaveable { mutableStateOf("") }
-    var latitude by rememberSaveable { mutableStateOf("") }
-    var longitude by rememberSaveable { mutableStateOf("") }
-    var radius by rememberSaveable { mutableStateOf("200") }
-    var zoneType by rememberSaveable { mutableStateOf("SAFE") }
-    var placeQuery by rememberSaveable { mutableStateOf("") }
-    var advancedCoordinates by rememberSaveable { mutableStateOf(false) }
-    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+private fun SosEmergencyBannerCard(
+    activeSosEvents: List<SosEventDto>,
+    childName: String,
+    busy: Boolean,
+    hasPin: Boolean,
+    onResolveDirect: (Int) -> Unit,
+    onRequestPinResolve: (Int) -> Unit,
+) {
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "SOS Emergency",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+            activeSosEvents.forEach { event ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Emergency SOS from $childName",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    val coords = if (event.latitude != null && event.longitude != null) {
+                        "${event.latitude}, ${event.longitude}"
+                    } else {
+                        "Location unavailable"
+                    }
+                    Text(coords)
+                    event.note?.takeIf(String::isNotBlank)?.let { Text(it) }
+                    Text(
+                        "Sent ${formatLocalTimestamp(event.created_at)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button(
+                        onClick = {
+                            if (hasPin) {
+                                onRequestPinResolve(event.id)
+                            } else {
+                                onResolveDirect(event.id)
+                            }
+                        },
+                        enabled = !busy,
+                    ) { Text("Acknowledge / Resolve") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafetyNetDashboardCard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    addingZone: Boolean,
+    onAddingZoneChange: (Boolean) -> Unit,
+    zoneType: String,
+    onZoneTypeChange: (String) -> Unit,
+    diameterText: String,
+    onDiameterTextChange: (String) -> Unit,
+    previewRadiusMeters: Int?,
+    onPanTargetChange: (GeofenceLocation?) -> Unit,
+    validationError: String?,
+    onValidationErrorChange: (String?) -> Unit,
+) {
+    var name by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+    var latitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+    var longitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+    var placeQuery by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+    var advancedCoordinates by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -1844,106 +2002,39 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
         }
     LaunchedEffect(state.selectedGeofenceLocation) {
         state.selectedGeofenceLocation?.let { location ->
-            latitude = location.latitude.toString()
-            longitude = location.longitude.toString()
+            latitude = String.format(Locale.US, "%.6f", location.latitude)
+            longitude = String.format(Locale.US, "%.6f", location.longitude)
+            if (location.label != "Pinned spot" && location.label != "Coordinates") {
+                onPanTargetChange(location)
+            }
         }
     }
-    val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
+    val resetDraftAndClose = {
+        name = ""
+        latitude = ""
+        longitude = ""
+        placeQuery = ""
+        advancedCoordinates = false
+        onZoneTypeChange("SAFE")
+        onDiameterTextChange("400")
+        onPanTargetChange(null)
+        onValidationErrorChange(null)
+        viewModel.clearGeofenceLocation()
+        onAddingZoneChange(false)
+    }
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Safe Zones & SOS", style = MaterialTheme.typography.titleMedium)
-            GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("SOS PIN", style = MaterialTheme.typography.titleSmall)
-                    val locked = state.sosPinStatus.locked_until
-                    Text(
-                        if (locked != null) "Lockout status: $locked" else
-                            if (state.sosPinStatus.has_pin) "A PIN is configured" else "No PIN configured",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (state.sosPinStatus.has_pin) {
-                        OutlinedTextField(
-                            value = currentSosPinText,
-                            onValueChange = { currentSosPinText = it.filter(Char::isDigit).take(6) },
-                            label = { Text("Current PIN (optional)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = sosPinText,
-                        onValueChange = { sosPinText = it.filter(Char::isDigit).take(6) },
-                        label = { Text("New 4–6 digit PIN") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = {
-                            viewModel.setSosPin(
-                                sosPinText,
-                                currentSosPinText.takeIf(String::isNotBlank),
-                            )
-                        },
-                        enabled = isValidSosPin(sosPinText),
-                    ) {
-                        Text(if (state.sosPinStatus.has_pin) "Change PIN" else "Set PIN")
-                    }
-                }
-            }
-            Text("SOS Emergency", style = MaterialTheme.typography.titleMedium)
-            if (activeSosEvents.isEmpty()) {
-                Text("No active SOS alerts.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                activeSosEvents.forEach { event ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Emergency SOS from ${state.selectedChild?.name ?: "child"}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        val coords = if (event.latitude != null && event.longitude != null) {
-                            "${event.latitude}, ${event.longitude}"
-                        } else {
-                            "Location unavailable"
-                        }
-                        Text(coords)
-                        event.note?.takeIf(String::isNotBlank)?.let { Text(it) }
-                        Text(
-                            "Sent ${formatLocalTimestamp(event.created_at)}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Button(
-                            onClick = {
-                                if (state.sosPinStatus.has_pin) {
-                                    sosResolvePinEventId = event.id
-                                } else {
-                                    viewModel.resolveSos(event.id)
-                                }
-                            },
-                            enabled = !state.busy,
-                        ) { Text("Acknowledge / Resolve") }
-                    }
-                }
-            }
-            Text("Safe Zones (Geofences)", style = MaterialTheme.typography.titleMedium)
+            Text("Safe & Restricted Zones", style = MaterialTheme.typography.titleMedium)
             if (state.selectedChild == null) {
-                Text("Select a child to manage safe zones.")
+                Text("Select a child to manage safe and restricted zones.")
             } else {
                 if (state.locationPausedByConsent) {
                     Text(
-                        "Hidden by child's privacy setting",
+                        "Child live location sharing is paused; you can still pin zones on the map above.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
@@ -1953,11 +2044,12 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                     )
                 }
                 state.selectedChildGeofences.forEach { zone ->
-                    val alertSummary = when {
-                        zone.notify_on_entry && zone.notify_on_exit -> "Entry & Exit alerts"
-                        zone.notify_on_entry -> "Entry alerts"
-                        zone.notify_on_exit -> "Exit alerts"
-                        else -> "Alerts off"
+                    val isRestricted = zone.zone_type.uppercase() == "RESTRICTED"
+                    val zoneAccent = if (isRestricted) GuardianPalette.Error else GuardianPalette.Teal
+                    val subtitle = if (isRestricted) {
+                        "${zone.radius_meters} m radius · Immediate alert on entry"
+                    } else {
+                        "${zone.radius_meters} m radius · Arrival & departure alerts"
                     }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -1973,24 +2065,45 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                imageVector = if (isRestricted) Icons.Default.Warning else Icons.Default.LocationOn,
+                                contentDescription = if (isRestricted) "Restricted zone" else "Safe zone",
+                                tint = zoneAccent,
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    zone.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (zone.zone_type.uppercase() == "RESTRICTED") {
-                                    StatusPill(label = "RESTRICTED", active = false)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        zone.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (isRestricted) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = GuardianPalette.Error.copy(alpha = 0.12f),
+                                            contentColor = GuardianPalette.Error,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                GuardianPalette.Error.copy(alpha = 0.25f),
+                                            ),
+                                        ) {
+                                            Text(
+                                                text = "RESTRICTED",
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                            )
+                                        }
+                                    }
                                 }
                                 Text(
-                                    "${zone.radius_meters} m radius · $alertSummary",
+                                    subtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2013,227 +2126,271 @@ private fun SafetyNetDashboardCard(state: GuardianUiState, viewModel: GuardianVi
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = zoneType == "SAFE",
-                        onClick = { zoneType = "SAFE" },
-                        label = { Text("SAFE") },
+                if (!addingZone) {
+                    Button(
+                        onClick = {
+                            onValidationErrorChange(null)
+                            onAddingZoneChange(true)
+                        },
+                        enabled = !state.busy,
+                    ) {
+                        Text("+ Add Zone")
+                    }
+                } else {
+                    Text("New Safe / Restricted Zone", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Tap the map above to drop or move the pin, or search a place below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FilterChip(
-                        selected = zoneType == "RESTRICTED",
-                        onClick = { zoneType = "RESTRICTED" },
-                        label = { Text("RESTRICTED") },
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = zoneType == "SAFE",
+                            onClick = { onZoneTypeChange("SAFE") },
+                            label = { Text("SAFE") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GuardianPalette.Teal.copy(alpha = 0.16f),
+                                selectedLabelColor = GuardianPalette.Teal,
+                            ),
+                        )
+                        FilterChip(
+                            selected = zoneType == "RESTRICTED",
+                            onClick = { onZoneTypeChange("RESTRICTED") },
+                            label = { Text("RESTRICTED") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = GuardianPalette.Error.copy(alpha = 0.16f),
+                                selectedLabelColor = GuardianPalette.Error,
+                            ),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it.take(120)
+                            onValidationErrorChange(null)
+                        },
+                        label = { Text("Zone name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it.take(120)
-                        validationError = null
-                    },
-                    label = { Text("Zone name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = placeQuery,
-                    onValueChange = {
-                        placeQuery = it
-                        validationError = null
-                    },
-                    label = { Text("Search place or address") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = { viewModel.searchGeofencePlaces(placeQuery) },
-                    enabled = !state.geofenceSearchLoading && placeQuery.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                    Text(if (state.geofenceSearchLoading) "Searching…" else "Search place")
-                }
-                state.geofencePlaceResults.forEachIndexed { index, _ ->
-                    val result = selectGeocoderResult(state.geofencePlaceResults, index)
-                    if (result != null) {
-                        TextButton(
-                            onClick = {
-                                viewModel.selectGeofenceLocation(result)
-                                validationError = null
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(result.label)
+                    OutlinedTextField(
+                        value = placeQuery,
+                        onValueChange = {
+                            placeQuery = it
+                            onValidationErrorChange(null)
+                        },
+                        label = { Text("Search place or address (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.searchGeofencePlaces(placeQuery) },
+                        enabled = !state.geofenceSearchLoading && placeQuery.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null)
+                        Text(if (state.geofenceSearchLoading) "Searching…" else "Search place")
+                    }
+                    state.geofencePlaceResults.forEachIndexed { index, _ ->
+                        val result = selectGeocoderResult(state.geofencePlaceResults, index)
+                        if (result != null) {
+                            TextButton(
+                                onClick = {
+                                    onPanTargetChange(result)
+                                    viewModel.selectGeofenceLocation(result)
+                                    onValidationErrorChange(null)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(result.label)
+                            }
                         }
                     }
-                }
-                OutlinedButton(
-                    onClick = {
-                        val fineGranted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        val coarseGranted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (fineGranted || coarseGranted) {
-                            viewModel.captureParentLocation()
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val fineGranted = ContextCompat.checkSelfPermission(
+                                    context,
                                     Manifest.permission.ACCESS_FINE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val coarseGranted = ContextCompat.checkSelfPermission(
+                                    context,
                                     Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ),
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (fineGranted || coarseGranted) {
+                                    viewModel.captureParentLocation()
+                                } else {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                                        ),
+                                    )
+                                }
+                                onValidationErrorChange(null)
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !state.busy,
+                        ) { Text("My Location") }
+                        OutlinedButton(
+                            onClick = {
+                                childLastLocation?.let { loc ->
+                                    onPanTargetChange(loc)
+                                    viewModel.selectGeofenceLocation(loc)
+                                }
+                                onValidationErrorChange(null)
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = childLastLocation != null,
+                        ) { Text("Child Location") }
+                    }
+                    state.selectedGeofenceLocation?.let { location ->
+                        Text(
+                            String.format(
+                                Locale.US,
+                                "Selected: %s (%.4f, %.4f)",
+                                location.label,
+                                location.latitude,
+                                location.longitude,
+                            ),
+                            color = if (zoneType == "RESTRICTED") {
+                                GuardianPalette.Error
+                            } else {
+                                GuardianPalette.Teal
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    state.geofenceLocationError?.let { error ->
+                        Text(error, color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(
+                        onClick = { advancedCoordinates = !advancedCoordinates },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            if (advancedCoordinates) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                        )
+                        Text("Coordinates")
+                    }
+                    if (advancedCoordinates) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = latitude,
+                                onValueChange = { value ->
+                                    latitude = value.take(16)
+                                    onValidationErrorChange(null)
+                                    val lat = latitude.toDoubleOrNull()
+                                    val lng = longitude.toDoubleOrNull()
+                                    if (lat != null && lng != null) {
+                                        viewModel.selectGeofenceLocation(GeofenceLocation("Coordinates", lat, lng))
+                                    } else {
+                                        viewModel.clearGeofenceLocation()
+                                    }
+                                },
+                                label = { Text("Latitude") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = longitude,
+                                onValueChange = { value ->
+                                    longitude = value.take(16)
+                                    onValidationErrorChange(null)
+                                    val lat = latitude.toDoubleOrNull()
+                                    val lng = longitude.toDoubleOrNull()
+                                    if (lat != null && lng != null) {
+                                        viewModel.selectGeofenceLocation(GeofenceLocation("Coordinates", lat, lng))
+                                    } else {
+                                        viewModel.clearGeofenceLocation()
+                                    }
+                                },
+                                label = { Text("Longitude") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
                             )
                         }
-                        validationError = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.busy,
-                ) { Text("Use My Current Location") }
-                OutlinedButton(
-                    onClick = {
-                        childLastLocation?.let(viewModel::selectGeofenceLocation)
-                        validationError = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = childLastLocation != null,
-                ) { Text("Use Child's Last Known Location") }
-                state.selectedGeofenceLocation?.let { location ->
-                    Text(
-                        "Selected: ${location.label}",
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                state.geofenceLocationError?.let { error ->
-                    Text(error, color = MaterialTheme.colorScheme.error)
-                }
-                TextButton(
-                    onClick = { advancedCoordinates = !advancedCoordinates },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        if (advancedCoordinates) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                    )
-                    Text("Advanced (Coordinates)")
-                }
-                if (advancedCoordinates) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = latitude,
-                            onValueChange = { value ->
-                                latitude = value.take(16)
-                                validationError = null
-                                val lat = latitude.toDoubleOrNull()
-                                val lng = longitude.toDoubleOrNull()
-                                if (lat != null && lng != null) {
-                                    viewModel.selectGeofenceLocation(GeofenceLocation("Coordinates", lat, lng))
-                                } else {
-                                    viewModel.clearGeofenceLocation()
-                                }
-                            },
-                            label = { Text("Latitude") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = longitude,
-                            onValueChange = { value ->
-                                longitude = value.take(16)
-                                validationError = null
-                                val lat = latitude.toDoubleOrNull()
-                                val lng = longitude.toDoubleOrNull()
-                                if (lat != null && lng != null) {
-                                    viewModel.selectGeofenceLocation(GeofenceLocation("Coordinates", lat, lng))
-                                } else {
-                                    viewModel.clearGeofenceLocation()
-                                }
-                            },
-                            label = { Text("Longitude") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
                     }
-                }
-                OutlinedTextField(
-                    value = radius,
-                    onValueChange = {
-                        radius = it.filter(Char::isDigit).take(4)
-                        validationError = null
-                    },
-                    label = { Text("Radius (100–1,000 m)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val request = GeofenceWrite(
-                    name = name,
-                    latitude = state.selectedGeofenceLocation?.latitude ?: Double.NaN,
-                    longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
-                    radius_meters = radius.toIntOrNull() ?: 0,
-                    zone_type = zoneType,
-                )
-                Button(
-                    onClick = {
-                        val error = geofenceDraftError(
-                            name,
-                            state.selectedGeofenceLocation,
-                            radius,
-                        )
-                        if (error == null && isValidGeofence(request)) {
-                            viewModel.createGeofence(request)
-                            name = ""
-                            latitude = ""
-                            longitude = ""
-                            placeQuery = ""
-                            validationError = null
-                            viewModel.clearGeofenceLocation()
-                        } else {
-                            validationError = error
+                    val parsedDiameter = diameterText.toIntOrNull()
+                    val sliderValue = (parsedDiameter ?: 400)
+                        .coerceIn(MIN_ZONE_DIAMETER_METERS, MAX_ZONE_DIAMETER_METERS)
+                        .toFloat()
+                    Text(
+                        "Diameter: ${parsedDiameter ?: "—"} m" +
+                            (previewRadiusMeters?.let { " (radius $it m)" } ?: ""),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = { value ->
+                            val snapped = ((value / 50f).toInt() * 50)
+                                .coerceIn(MIN_ZONE_DIAMETER_METERS, MAX_ZONE_DIAMETER_METERS)
+                            onDiameterTextChange(snapped.toString())
+                            onValidationErrorChange(null)
+                        },
+                        valueRange = MIN_ZONE_DIAMETER_METERS.toFloat()..MAX_ZONE_DIAMETER_METERS.toFloat(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = diameterText,
+                        onValueChange = {
+                            onDiameterTextChange(it.filter(Char::isDigit).take(4))
+                            onValidationErrorChange(null)
+                        },
+                        label = { Text("Diameter in meters (200–2,000 m)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val radiusMeters = previewRadiusMeters ?: 0
+                    val request = GeofenceWrite(
+                        name = name,
+                        latitude = state.selectedGeofenceLocation?.latitude ?: Double.NaN,
+                        longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
+                        radius_meters = radiusMeters,
+                        zone_type = zoneType,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                val error = geofenceDiameterDraftError(
+                                    name,
+                                    state.selectedGeofenceLocation,
+                                    diameterText,
+                                )
+                                if (error == null && isValidGeofence(request)) {
+                                    viewModel.createGeofence(request)
+                                    resetDraftAndClose()
+                                } else {
+                                    onValidationErrorChange(error)
+                                }
+                            },
+                            enabled = !state.busy,
+                        ) {
+                            Text("Save Zone")
                         }
-                    },
-                    enabled = !state.busy,
-                ) { Text("Add Safe Zone") }
-                validationError?.let { error ->
-                    Text(error, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(
+                            onClick = resetDraftAndClose,
+                            enabled = !state.busy,
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                    validationError?.let { error ->
+                        Text(error, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
-    }
-    sosResolvePinEventId?.let { sosId ->
-        AlertDialog(
-            onDismissRequest = { sosResolvePinEventId = null },
-            title = { Text("Enter SOS PIN") },
-            text = {
-                OutlinedTextField(
-                    value = resolveSosPinText,
-                    onValueChange = { resolveSosPinText = it.filter(Char::isDigit).take(6) },
-                    label = { Text("4–6 digit PIN") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (isValidSosPin(resolveSosPinText)) {
-                            viewModel.resolveSosWithPin(sosId, resolveSosPinText)
-                            sosResolvePinEventId = null
-                            resolveSosPinText = ""
-                        }
-                    },
-                    enabled = isValidSosPin(resolveSosPinText),
-                ) { Text("Resolve") }
-            },
-            dismissButton = {
-                TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
-            },
-        )
     }
 }
 
@@ -2364,8 +2521,20 @@ private fun UsageDashboardCard(
 }
 
 @Composable
-private fun LocationDashboardCard(state: GuardianUiState) {
+private fun LocationDashboardCard(
+    state: GuardianUiState,
+    pickSpotMode: Boolean = false,
+    draftRadiusMeters: Int? = null,
+    draftZoneType: String = "SAFE",
+    panTarget: GeofenceLocation? = null,
+    onMapTap: ((latitude: Double, longitude: Double) -> Unit)? = null,
+) {
     var showHistory by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
+    val devices = if (state.locationPausedByConsent) {
+        emptyList()
+    } else {
+        state.childLocation?.devices.orEmpty()
+    }
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -2388,31 +2557,50 @@ private fun LocationDashboardCard(state: GuardianUiState) {
                     "Hidden by child's privacy setting",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else if (devices.isEmpty()) {
+                Text(
+                    "Select a child to view consented location.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                val devices = state.childLocation?.devices.orEmpty()
-                if (devices.isEmpty()) {
+                devices.forEach { device ->
                     Text(
-                        "Select a child to view consented location.",
+                        "${device.device_name} · Battery " +
+                            "${device.battery_level?.let { "$it%" } ?: "not available"} · Last seen " +
+                            "${device.last_seen_at?.let(::formatLocalTimestamp) ?: "not available"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    devices.forEach { device ->
-                        Text(
-                            "${device.device_name} · Battery " +
-                                "${device.battery_level?.let { "$it%" } ?: "not available"} · Last seen " +
-                                "${device.last_seen_at?.let(::formatLocalTimestamp) ?: "not available"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
-                GuardianMapCard(
-                    liveDevices = devices,
-                    geofences = state.selectedChildGeofences,
-                    historyEntries = if (showHistory) state.locationHistory?.entries.orEmpty() else emptyList(),
-                    historyPaused = state.locationHistoryPausedByConsent,
+            }
+            if (pickSpotMode) {
+                Text(
+                    "Pick-a-spot mode: tap anywhere on the map to drop or move the zone pin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (draftZoneType.uppercase() == "RESTRICTED") {
+                        GuardianPalette.Error
+                    } else {
+                        GuardianPalette.Teal
+                    },
                 )
+            }
+            GuardianMapCard(
+                liveDevices = devices,
+                geofences = state.selectedChildGeofences,
+                historyEntries = if (!state.locationPausedByConsent && showHistory) {
+                    state.locationHistory?.entries.orEmpty()
+                } else {
+                    emptyList()
+                },
+                historyPaused = !state.locationPausedByConsent && state.locationHistoryPausedByConsent,
+                draftLocation = if (pickSpotMode) state.selectedGeofenceLocation else null,
+                draftRadiusMeters = if (pickSpotMode) draftRadiusMeters else null,
+                draftZoneType = draftZoneType,
+                panTarget = if (pickSpotMode) panTarget else null,
+                onMapTap = onMapTap,
+            )
+            if (!state.locationPausedByConsent) {
                 if (!state.locationHistoryPausedByConsent) {
                     TextButton(onClick = { showHistory = !showHistory }) {
                         Text(if (showHistory) "Hide 24h route" else "Show 24h route")
@@ -2531,6 +2719,12 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
             }
         }
         item {
+            Text("Security", style = MaterialTheme.typography.titleMedium)
+        }
+        item {
+            SosPinSecurityCard(state, viewModel)
+        }
+        item {
             Text("Family members", style = MaterialTheme.typography.titleMedium)
         }
         items(state.family?.members.orEmpty(), key = { it.id }) { member ->
@@ -2554,6 +2748,66 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
                         StatusPill(label = "Child mode", active = true)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SosPinSecurityCard(state: GuardianUiState, viewModel: GuardianViewModel) {
+    var sosPinText by rememberSaveable { mutableStateOf("") }
+    var currentSosPinText by rememberSaveable { mutableStateOf("") }
+
+    GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("SOS PIN", style = MaterialTheme.typography.titleMedium)
+            val locked = state.sosPinStatus.locked_until
+            Text(
+                if (locked != null) {
+                    "Lockout status: $locked"
+                } else if (state.sosPinStatus.has_pin) {
+                    "A PIN is configured for resolving SOS alerts."
+                } else {
+                    "No PIN configured yet. Set a 4–6 digit PIN to protect SOS resolution."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (state.sosPinStatus.has_pin) {
+                OutlinedTextField(
+                    value = currentSosPinText,
+                    onValueChange = { currentSosPinText = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Current PIN (optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                value = sosPinText,
+                onValueChange = { sosPinText = it.filter(Char::isDigit).take(6) },
+                label = { Text("New 4–6 digit PIN") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    viewModel.setSosPin(
+                        sosPinText,
+                        currentSosPinText.takeIf(String::isNotBlank),
+                    )
+                    sosPinText = ""
+                    currentSosPinText = ""
+                },
+                enabled = isValidSosPin(sosPinText) && !state.busy,
+            ) {
+                Text(if (state.sosPinStatus.has_pin) "Change PIN" else "Set PIN")
             }
         }
     }

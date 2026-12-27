@@ -279,12 +279,16 @@ class UsageCollectionService : Service() {
         if (reason != null &&
             GuardianAccessibilityService.lastKnownForegroundPackage?.let { it == targetPackage } != false
         ) {
+            Log.d(
+                "GuardianBlock",
+                "Service fallback block for pkg=$targetPackage reason=$reason instantLocked=${rules.instantLocked}",
+            )
             startActivity(
                 Intent(this, BlockedAppActivity::class.java)
                     .putExtra(BlockedAppActivity.EXTRA_REASON, reason.name)
                     .putExtra(BlockedAppActivity.EXTRA_PACKAGE_NAME, targetPackage)
                     .putExtra(BlockedAppActivity.EXTRA_APP_NAME, policy?.appName ?: targetPackage)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             )
         }
         return FamilyRuleEnforcement.nextSmartExceptionExpiryMillis(

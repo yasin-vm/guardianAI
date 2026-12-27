@@ -36,4 +36,36 @@ class GeofenceLocationSelectionTest {
         assertNull(selectGeocoderResult(results, -1))
         assertNull(selectGeocoderResult(results, results.size))
     }
+
+    @Test
+    fun diameterInputValidatesRangeAndConvertsToHalfRadius() {
+        val location = GeofenceLocation("Home", 11.25, 75.78)
+
+        assertEquals(100, diameterToRadiusMeters(200))
+        assertEquals(250, diameterToRadiusMeters(500))
+        assertEquals(1_000, diameterToRadiusMeters(2_000))
+
+        assertNull(geofenceDiameterDraftError("Home", location, "200"))
+        assertNull(geofenceDiameterDraftError("Home", location, "2000"))
+        assertEquals(
+            "Enter a name for this zone.",
+            geofenceDiameterDraftError("   ", location, "500"),
+        )
+        assertEquals(
+            "Tap the map, search a place, or choose a location first.",
+            geofenceDiameterDraftError("Home", null, "500"),
+        )
+        assertEquals(
+            "Tap the map, search a place, or choose a location first.",
+            geofenceDiameterDraftError("Home", GeofenceLocation("Invalid", 91.0, 75.78), "500"),
+        )
+        assertEquals(
+            "Enter a diameter from 200 to 2,000 metres.",
+            geofenceDiameterDraftError("Home", location, "199"),
+        )
+        assertEquals(
+            "Enter a diameter from 200 to 2,000 metres.",
+            geofenceDiameterDraftError("Home", location, "2001"),
+        )
+    }
 }

@@ -5,11 +5,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.Settings
+import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -49,11 +53,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -125,6 +132,7 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var batteryExempt by remember { mutableStateOf(false) }
     var pullRefreshing by remember { mutableStateOf(false) }
     var pullRefreshStarted by remember { mutableStateOf(false) }
@@ -236,7 +244,15 @@ fun ChildHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    LaunchedEffect(state.message, state.messageTone) {
+        val msg = state.message
+        if (msg != null && state.messageTone == FeedbackTone.ERROR) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearMessage()
+        }
+    }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = when {
             isKidsTier -> Color(0xFFFFFAF0)
             isTeenTier -> Color(0xFFF1F5F9)
@@ -1494,7 +1510,6 @@ private fun PrivacyConsentScreen(
                                 )
                             }
                         },
-                        enabled = !state.busy,
                     )
                 }
             }
@@ -1724,18 +1739,10 @@ private fun PermissionsOnboardingScreen(
                         "If collection pauses, review your device's battery settings. You can use GuardianAI without disabling battery protection.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        "Xiaomi/MIUI: allow Autostart and enable Display pop-up windows while running in background for GuardianAI.",
-                    )
                     Text("Samsung: check whether GuardianAI is in Sleeping apps.")
-                    Text("Oppo: review Auto-launch and background activity.")
+                    Text("Oppo / Vivo: review Auto-launch and background activity.")
                     Button(
-                        onClick = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                    .setData(Uri.fromParts("package", context.packageName, null)),
-                            )
-                        },
+                        onClick = { openAppDetailsSettings(context) },
                     ) {
                         Text("Open app info")
                     }
@@ -1751,6 +1758,13 @@ private fun PermissionsOnboardingScreen(
                 }
             }
         }
+        item {
+            XiaomiBackgroundProtectionChecklistItem(
+                isXiaomiDevice = remember { isXiaomiFamilyDevice() },
+                onOpenAppPermissions = { openAppDetailsSettings(context) },
+                onOpenAutostart = { openXiaomiAutostartOrAppDetails(context) },
+            )
+        }
         if (state.busy) {
             item {
                 CircularProgressIndicator()
@@ -1759,5 +1773,123 @@ private fun PermissionsOnboardingScreen(
         if (state.ageGroup == "KIDS_6_10") {
             item { GlassboxCard(state) }
         }
+    }
+}
+
+/**
+ * Returns true when running on a Xiaomi, Redmi, or POCO handset based on device build metadata.
+ */
+internal fun isXiaomiFamilyDevice(
+    manufacturer: String = Build.MANUFACTURER,
+    brand: String = Build.BRAND,
+): Boolean {
+    return listOf(manufacturer, brand).any { field ->
+        val normalized = field.trim().lowercase(Locale.ROOT)
+        normalized.contains("xiaomi") || normalized.contains("redmi") || normalized.contains("poco")
+    }
+}
+
+private fun openAppDetailsSettings(context: Context) {
+    val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        .setData(Uri.fromParts("package", context.packageName, null))
+    try {
+        context.startActivity(detailsIntent)
+    } catch (_: ActivityNotFoundException) {
+        // Best-effort settings navigation when no handler is available.
+    }
+}
+
+private fun openXiaomiAutostartOrAppDetails(context: Context) {
+    val autostartIntents = listOf(
+        Intent().setComponent(
+            ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity",
+            ),
+        ),
+        Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT),
+    )
+    for (intent in autostartIntents) {
+        try {
+            context.startActivity(intent)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Try the next MIUI/HyperOS Autostart entry point.
+        } catch (_: SecurityException) {
+            // Unexported on this ROM build; fall back to App Details safely.
+        }
+    }
+    openAppDetailsSettings(context)
+}
+
+@Composable
+private fun XiaomiBackgroundProtectionChecklistItem(
+    isXiaomiDevice: Boolean,
+    onOpenAppPermissions: () -> Unit,
+    onOpenAutostart: () -> Unit,
+) {
+    var tipExpanded by rememberSaveable { mutableStateOf(false) }
+
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (isXiaomiDevice) {
+                XiaomiBackgroundProtectionContent(
+                    onOpenAppPermissions = onOpenAppPermissions,
+                    onOpenAutostart = onOpenAutostart,
+                )
+            } else {
+                TextButton(
+                    onClick = { tipExpanded = !tipExpanded },
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Text(
+                        text = if (tipExpanded) {
+                            "Hide Xiaomi / POCO / Oppo / Vivo tips"
+                        } else {
+                            "Using a Xiaomi / POCO / Oppo / Vivo phone?"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                if (tipExpanded) {
+                    XiaomiBackgroundProtectionContent(
+                        onOpenAppPermissions = onOpenAppPermissions,
+                        onOpenAutostart = onOpenAutostart,
+                    )
+                    Text(
+                        text = "On Oppo or Vivo phones, also enable Auto-launch and Allow background activity in App Info.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun XiaomiBackgroundProtectionContent(
+    onOpenAppPermissions: () -> Unit,
+    onOpenAutostart: () -> Unit,
+) {
+    Text(
+        text = "Xiaomi / POCO Background Protection",
+        style = MaterialTheme.typography.titleMedium,
+    )
+    Text(
+        text = "Turn on these 3 MIUI / HyperOS settings so protection and lock screens work reliably:",
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text("1. Autostart — Turn on so protection survives restarts.")
+    Text("2. Display pop-up windows while running in the background — Turn on in Other permissions so the lock screen can appear over blocked apps.")
+    Text("3. Battery saver \u2192 No restrictions — Select No restrictions so MIUI doesn't stop GuardianAI.")
+    Button(onClick = onOpenAppPermissions) {
+        Text("Open App Permissions")
+    }
+    OutlinedButton(onClick = onOpenAutostart) {
+        Text("Open Autostart")
     }
 }

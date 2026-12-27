@@ -33,7 +33,7 @@ class TelemetrySyncWorker(
                 container.api,
                 dao,
                 session.userId,
-                minIntervalMs = POLICY_SYNC_INTERVAL_MS,
+                minIntervalMs = 0L,
             )
             DeviceWatchdog.reportPending(applicationContext, container.api)
             UsageSyncRepository.collectAndSync(applicationContext)

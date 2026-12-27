@@ -111,13 +111,17 @@ import java.io.IOException
 import java.time.Duration
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.coroutines.resume
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
 private const val MAX_LAST_KNOWN_AGE_MILLIS = 2 * 60 * 1_000L
@@ -224,6 +228,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private var studyChatGeneration = 0L
     private var nextStudyChatMessageId = 0L
     private val notifiedActiveSosIds = mutableSetOf<Int>()
+    private val consentMutexes = ConcurrentHashMap<ConsentType, Mutex>()
+    private val consentToggleGenerations = ConcurrentHashMap<ConsentType, AtomicLong>()
 
     init {
         GuardianNotificationListenerService.ensureBound(getApplication())
@@ -274,23 +280,82 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         fetchChildData()
     }
 
-    fun updateConsent(permission: ConsentType, granted: Boolean) = runAction {
-        val status = if (granted) ConsentStatus.GRANTED else ConsentStatus.REVOKED
-        if (permission == ConsentType.NOTIFICATION_CONTENT && !granted) {
-            NotificationConsentStore.cache(getApplication(), false)
+    fun updateConsent(permission: ConsentType, granted: Boolean) {
+        val newStatus = if (granted) ConsentStatus.GRANTED else ConsentStatus.REVOKED
+        val generation = consentToggleGenerations
+            .computeIfAbsent(permission) { AtomicLong(0L) }
+            .incrementAndGet()
+        val previousStatus = _state.value.consents
+            .firstOrNull { it.permission_type == permission }
+            ?.status ?: ConsentStatus.REVOKED
+
+        // Flip the switch immediately in UI without locking other toggles or reloading unrelated endpoints.
+        _state.update { current ->
+            current.copy(
+                consents = replaceConsentStatus(current.consents, permission, newStatus),
+                message = null,
+            )
         }
-        container.api.updateConsent(
-            permission.apiValue(),
-            ConsentUpdateRequest(status),
-        )
         if (permission == ConsentType.NOTIFICATION_CONTENT) {
             NotificationConsentStore.cache(getApplication(), granted)
-            if (granted) GuardianNotificationListenerService.ensureBound(getApplication())
+        } else if (permission == ConsentType.LIVE_LOCATION) {
+            LocationHelper.cacheLiveLocationConsent(getApplication(), granted)
         }
-        if (permission == ConsentType.USAGE_SUMMARY && granted) {
-            TelemetryWork.syncNow(getApplication())
+
+        val mutex = consentMutexes.computeIfAbsent(permission) { Mutex() }
+        viewModelScope.launch {
+            mutex.withLock {
+                try {
+                    val saved = withContext(Dispatchers.IO) {
+                        container.api.updateConsent(
+                            permission.apiValue(),
+                            ConsentUpdateRequest(newStatus),
+                        )
+                    }
+                    if (consentToggleGenerations[permission]?.get() == generation) {
+                        _state.update { current ->
+                            current.copy(consents = upsertConsentDto(current.consents, saved))
+                        }
+                        if (permission == ConsentType.NOTIFICATION_CONTENT && granted) {
+                            GuardianNotificationListenerService.ensureBound(getApplication())
+                        } else if (permission == ConsentType.USAGE_SUMMARY && granted) {
+                            TelemetryWork.syncNow(getApplication())
+                        } else if (permission == ConsentType.LIVE_LOCATION &&
+                            granted &&
+                            hasLocationPermission(getApplication())
+                        ) {
+                            withContext(Dispatchers.IO) {
+                                shareCurrentLocation(getApplication())
+                            }
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (consentToggleGenerations[permission]?.get() == generation) {
+                        val revertGranted = previousStatus == ConsentStatus.GRANTED
+                        if (permission == ConsentType.NOTIFICATION_CONTENT) {
+                            NotificationConsentStore.cache(getApplication(), revertGranted)
+                        } else if (permission == ConsentType.LIVE_LOCATION) {
+                            LocationHelper.cacheLiveLocationConsent(getApplication(), revertGranted)
+                        }
+                        val errorMessage = when (error) {
+                            is HttpException -> "Could not update ${permission.displayName()} (HTTP ${error.code()})."
+                            is IOException -> "Could not reach GuardianAI. Reverted ${permission.displayName()}."
+                            is SerializationException -> "GuardianAI returned an unexpected consent response."
+                            else -> "Could not update ${permission.displayName()}."
+                        }
+                        _state.update { current ->
+                            current.copy(
+                                consents = replaceConsentStatus(current.consents, permission, previousStatus),
+                                message = errorMessage,
+                                messageTone = FeedbackTone.ERROR,
+                            )
+                        }
+                    }
+                }
+            }
         }
-        fetchChildData()
     }
 
     fun refreshChildData() = runAction {
@@ -605,19 +670,21 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
         appUsageHistoryJob = viewModelScope.launch {
             try {
-                val history = if (detail.isParentView) {
-                    container.api.getChildAppUsageHistory(
-                        childUserId = requireNotNull(childUserId),
-                        packageName = detail.packageName,
-                        weekOffset = detail.weekOffset,
-                        tzOffsetMins = currentUtcOffsetMinutes(),
-                    )
-                } else {
-                    container.api.getMyAppUsageHistory(
-                        packageName = detail.packageName,
-                        weekOffset = detail.weekOffset,
-                        tzOffsetMins = currentUtcOffsetMinutes(),
-                    )
+                val history = withContext(Dispatchers.IO) {
+                    if (detail.isParentView) {
+                        container.api.getChildAppUsageHistory(
+                            childUserId = requireNotNull(childUserId),
+                            packageName = detail.packageName,
+                            weekOffset = detail.weekOffset,
+                            tzOffsetMins = currentUtcOffsetMinutes(),
+                        )
+                    } else {
+                        container.api.getMyAppUsageHistory(
+                            packageName = detail.packageName,
+                            weekOffset = detail.weekOffset,
+                            tzOffsetMins = currentUtcOffsetMinutes(),
+                        )
+                    }
                 }
                 updateAppUsageDetail(detail, loading = false, history = history)
             } catch (error: HttpException) {
@@ -1746,6 +1813,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(message = message, messageTone = FeedbackTone.INFO) }
     }
 
+    fun clearMessage() {
+        _state.update { it.copy(message = null) }
+    }
+
     private fun activateSession(session: UserSession) {
         when (session.role) {
             UserRole.CHILD -> {
@@ -2388,3 +2459,44 @@ fun ConsentType.displayName(): String = when (this) {
 }
 
 fun ConsentPermissionDto?.isGranted(): Boolean = this?.status == ConsentStatus.GRANTED
+
+internal fun replaceConsentStatus(
+    consents: List<ConsentPermissionDto>,
+    permission: ConsentType,
+    status: ConsentStatus,
+): List<ConsentPermissionDto> {
+    var replaced = false
+    val next = consents.map { dto ->
+        if (dto.permission_type == permission) {
+            replaced = true
+            dto.copy(status = status)
+        } else {
+            dto
+        }
+    }
+    return if (replaced) {
+        next
+    } else {
+        next + ConsentPermissionDto(
+            permission_type = permission,
+            status = status,
+            updated_at = "",
+        )
+    }
+}
+
+internal fun upsertConsentDto(
+    consents: List<ConsentPermissionDto>,
+    saved: ConsentPermissionDto,
+): List<ConsentPermissionDto> {
+    var replaced = false
+    val next = consents.map { dto ->
+        if (dto.permission_type == saved.permission_type) {
+            replaced = true
+            saved
+        } else {
+            dto
+        }
+    }
+    return if (replaced) next else next + saved
+}

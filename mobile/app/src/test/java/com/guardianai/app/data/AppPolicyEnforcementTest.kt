@@ -149,6 +149,22 @@ class AppPolicyEnforcementTest {
             AppPolicyEnforcement.reason(
                 policy = policy(isBlocked = true),
                 todayMinutes = 0,
+                packageName = "com.android.incallui",
+                familyRules = locked,
+            ),
+        )
+        assertNull(
+            AppPolicyEnforcement.reason(
+                policy = policy(isBlocked = true),
+                todayMinutes = 0,
+                packageName = "com.android.server.telecom",
+                familyRules = locked,
+            ),
+        )
+        assertNull(
+            AppPolicyEnforcement.reason(
+                policy = policy(isBlocked = true),
+                todayMinutes = 0,
                 packageName = "com.example.my-dialer",
                 familyRules = locked,
                 homePackageName = "com.example.my-dialer",
