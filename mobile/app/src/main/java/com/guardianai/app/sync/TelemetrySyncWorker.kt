@@ -5,8 +5,10 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.FamilyRuleCache
+import com.guardianai.app.data.GuidedSetupLockStore
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
+import com.guardianai.app.data.TamperAlertRequest
 import com.guardianai.app.data.UserRole
 import retrofit2.HttpException
 import java.io.IOException
@@ -36,6 +38,21 @@ class TelemetrySyncWorker(
                 minIntervalMs = 0L,
             )
             DeviceWatchdog.reportPending(applicationContext, container.api)
+            runCatching {
+                val lockDto = container.api.getMySetupLock()
+                GuidedSetupLockStore.setEnabled(
+                    applicationContext,
+                    lockDto.child_user_id,
+                    lockDto.setup_lock_enabled,
+                )
+                if (lockDto.setup_lock_enabled) {
+                    val missing = GuidedSetupLockStore.missingOsPermissions(applicationContext)
+                    if (GuidedSetupLockStore.shouldSendTamperAlert(applicationContext, missing)) {
+                        container.api.reportTamperAlert(TamperAlertRequest(missing))
+                        GuidedSetupLockStore.markTamperAlertSent(applicationContext, missing)
+                    }
+                }
+            }
             UsageSyncRepository.collectAndSync(applicationContext)
             Result.success()
         } catch (error: HttpException) {

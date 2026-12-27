@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -303,13 +304,39 @@ fun ZoneLocationPickerDialog(
                                     )
                                 }
                                 if (drawShapeMode && polygonPoints.isNotEmpty()) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         OutlinedButton(
                                             onClick = { polygonPoints = polygonPoints.dropLast(1) },
                                         ) { Text("Undo") }
                                         OutlinedButton(
                                             onClick = { polygonPoints = emptyList() },
                                         ) { Text("Clear") }
+                                        if (PolygonGeofenceHelper.isValidPolygon(polygonPoints) &&
+                                            onConfirmPolygon != null
+                                        ) {
+                                            Button(
+                                                onClick = {
+                                                    val center = PolygonGeofenceHelper.centroid(polygonPoints)
+                                                    if (center != null) {
+                                                        onConfirmPolygon(
+                                                            GeofenceLocation(
+                                                                "Custom shape (${polygonPoints.size} pts)",
+                                                                center.first,
+                                                                center.second,
+                                                            ),
+                                                            polygonPoints,
+                                                        )
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = androidx.compose.ui.graphics.Color(0xFF059669),
+                                                    contentColor = androidx.compose.ui.graphics.Color.White,
+                                                ),
+                                            ) { Text("Done") }
+                                        }
                                     }
                                 }
                             }
@@ -366,7 +393,7 @@ fun ZoneLocationPickerDialog(
                         update = { map ->
                             map.overlays.clear()
                             val isRestricted = zoneType.equals("RESTRICTED", true)
-                            val fillColor = (if (isRestricted) 0x26DC2626 else 0x33059669).toInt()
+                            val fillColor = (if (isRestricted) 0x26DC2626 else 0x55059669).toInt()
                             val strokeColor = (if (isRestricted) 0xFFDC2626 else 0xFF059669).toInt()
                             childLastKnownLocation?.let { childLoc ->
                                 map.overlays.add(
@@ -398,7 +425,7 @@ fun ZoneLocationPickerDialog(
                                             points = geoPts
                                             fillPaint.color = fillColor
                                             outlinePaint.color = strokeColor
-                                            outlinePaint.strokeWidth = 4f
+                                            outlinePaint.strokeWidth = 8f
                                         },
                                     )
                                 }
@@ -445,7 +472,7 @@ fun ZoneLocationPickerDialog(
                                         )
                                         fillPaint.color = fillColor
                                         outlinePaint.color = strokeColor
-                                        outlinePaint.strokeWidth = 4f
+                                        outlinePaint.strokeWidth = 8f
                                     },
                                 )
                             }

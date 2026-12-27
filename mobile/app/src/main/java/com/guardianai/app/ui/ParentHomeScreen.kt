@@ -24,7 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.People
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -1628,6 +1631,13 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
     }
 }
 
+private enum class ParentHomeSection {
+    OVERVIEW,
+    AI_INSIGHTS,
+    FOCUS_SESSIONS,
+    WEEKLY_GOALS,
+}
+
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun ParentDashboard(
@@ -1637,6 +1647,9 @@ private fun ParentDashboard(
 ) {
     var pullRefreshing by remember { mutableStateOf(false) }
     var pullRefreshStarted by remember { mutableStateOf(false) }
+    var activeSection by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf(ParentHomeSection.OVERVIEW)
+    }
     val children = state.family?.members.orEmpty().filter {
         it.role == UserRole.CHILD
     }
@@ -1665,34 +1678,107 @@ private fun ParentDashboard(
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
-                Text("Wellbeing dashboard", style = MaterialTheme.typography.titleLarge)
-            }
-            item {
-                ChildSelector(
-                    children = children,
-                    selectedChild = state.selectedChild,
-                    onSelect = viewModel::selectChild,
-                )
-            }
-            item { ParentFocusSummaryCard(state, onViewAlerts) }
-            val pendingCount = state.childRequests.count {
-                it.status.equals("PENDING", ignoreCase = true)
-            }
-            if (pendingCount > 0) {
-                item {
-                    PendingRequestsSummaryCard(
-                        requests = state.childRequests,
-                        onViewAlerts = onViewAlerts,
-                    )
+            when (activeSection) {
+                ParentHomeSection.OVERVIEW -> {
+                    item {
+                        Text("Wellbeing dashboard", style = MaterialTheme.typography.titleLarge)
+                    }
+                    item {
+                        ChildSelector(
+                            children = children,
+                            selectedChild = state.selectedChild,
+                            onSelect = viewModel::selectChild,
+                        )
+                    }
+                    item { ParentFocusSummaryCard(state, onViewAlerts) }
+                    val pendingCount = state.childRequests.count {
+                        it.status.equals("PENDING", ignoreCase = true)
+                    }
+                    if (pendingCount > 0) {
+                        item {
+                            PendingRequestsSummaryCard(
+                                requests = state.childRequests,
+                                onViewAlerts = onViewAlerts,
+                            )
+                        }
+                    }
+                    item { UsageDashboardCard(state, viewModel) }
+                    val aiSubtitle = when {
+                        state.parentHabitPausedByConsent -> "Paused by child's privacy setting"
+                        state.parentAiDisabled -> "AI insights currently disabled"
+                        state.parentHabitInsight != null -> {
+                            val recs = state.parentAiRecommendations.size
+                            if (recs > 0) {
+                                "Focus score ${state.parentHabitInsight.focus_score}/100 · $recs suggestion${if (recs == 1) "" else "s"}"
+                            } else {
+                                "Focus score ${state.parentHabitInsight.focus_score}/100 · habits & biomarkers"
+                            }
+                        }
+                        else -> "Habits, biomarkers & suggested actions"
+                    }
+                    val focusSummary = state.parentFocusSummary
+                    val focusSubtitle = when {
+                        focusSummary?.active_session != null -> "Active ${focusSummary.active_session.duration_mins} min focus session"
+                        (focusSummary?.completed_sessions_count ?: 0) > 0 ->
+                            "${focusSummary!!.completed_sessions_count} completed session${if (focusSummary.completed_sessions_count == 1) "" else "s"}"
+                        else -> "View recent focus sessions"
+                    }
+                    val goalsCount = state.weeklyGoals.size
+                    val rulesCount = state.contractRules.size
+                    val goalsSubtitle = "$goalsCount goal${if (goalsCount == 1) "" else "s"} · $rulesCount rule${if (rulesCount == 1) "" else "s"}"
+                    item {
+                        StudyHubRowCard(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "AI Habits & Insights",
+                            subtitle = aiSubtitle,
+                            highlighted = true,
+                            onClick = { activeSection = ParentHomeSection.AI_INSIGHTS },
+                        )
+                    }
+                    item {
+                        StudyHubRowCard(
+                            icon = Icons.Default.Timer,
+                            title = "Focus Sessions",
+                            subtitle = focusSubtitle,
+                            onClick = { activeSection = ParentHomeSection.FOCUS_SESSIONS },
+                        )
+                    }
+                    item {
+                        StudyHubRowCard(
+                            icon = Icons.Default.Flag,
+                            title = "Weekly Goals & Family Rules",
+                            subtitle = goalsSubtitle,
+                            onClick = { activeSection = ParentHomeSection.WEEKLY_GOALS },
+                        )
+                    }
+                }
+                ParentHomeSection.AI_INSIGHTS -> {
+                    item {
+                        StudyHubBackHeader("AI Habits & Insights") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    item { ParentAiInsightsCard(state) }
+                    item { ParentDigitalBiomarkersCard(state) }
+                    item { ParentAiRecommendationsCard(state, viewModel) }
+                }
+                ParentHomeSection.FOCUS_SESSIONS -> {
+                    item {
+                        StudyHubBackHeader("Focus Sessions") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    item { ParentFocusRewardsCard(state, viewModel) }
+                }
+                ParentHomeSection.WEEKLY_GOALS -> {
+                    item {
+                        StudyHubBackHeader("Weekly Goals & Family Rules") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    item { ParentContractAndGoalsCard(state, viewModel) }
                 }
             }
-            item { UsageDashboardCard(state, viewModel) }
-            item { ParentFocusRewardsCard(state, viewModel) }
-            item { ParentContractAndGoalsCard(state, viewModel) }
-            item { ParentAiInsightsCard(state) }
-            item { ParentDigitalBiomarkersCard(state) }
-            item { ParentAiRecommendationsCard(state, viewModel) }
         }
     }
 }

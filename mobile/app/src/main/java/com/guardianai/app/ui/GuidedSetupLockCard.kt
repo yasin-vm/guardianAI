@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.ui.theme.GuardianCard
 
@@ -20,32 +21,74 @@ fun GuidedSetupLockCard(
     viewModel: GuardianViewModel,
 ) {
     val child = state.selectedChild ?: return
+    val tamperAlert = state.alerts.firstOrNull {
+        it.child_user_id == child.id &&
+            it.alert_type == "PERMISSION_TAMPER" &&
+            !it.is_read
+    }
+    val pausedConsents = buildList {
+        if (state.usagePausedByConsent) add("Usage sharing")
+        if (state.locationPausedByConsent) add("Live location")
+        if (state.locationHistoryPausedByConsent) add("Location history")
+        if (state.flaggedNotificationsPausedByConsent) add("Flagged notifications")
+    }
+
     GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Guided Setup Lock", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Prompts ${child.name} to turn missing OS permissions back on.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("Guided Setup Lock", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Prompts ${child.name} to turn missing OS permissions back on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.setupLockEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.setSetupLockEnabled(enabled)
+                    },
+                    enabled = !state.busy,
                 )
             }
-            Switch(
-                checked = state.setupLockEnabled,
-                onCheckedChange = { enabled ->
-                    viewModel.setSetupLockEnabled(enabled)
-                },
-                enabled = !state.busy,
-            )
+
+            if (tamperAlert != null || pausedConsents.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Currently OFF",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    if (tamperAlert != null) {
+                        Text(
+                            text = "${tamperAlert.message} · Guided prompt active when locked",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    pausedConsents.forEach { consentLabel ->
+                        Text(
+                            text = "$consentLabel · Paused by child (cannot be forced)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }

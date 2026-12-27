@@ -140,6 +140,19 @@ class GuardianAccessibilityService : AccessibilityService() {
             val missing = GuidedSetupLockStore.missingOsPermissions(this)
             if (missing.isNotEmpty() && now - lastSetupLockPromptAt >= SETUP_LOCK_DEBOUNCE_MS) {
                 lastSetupLockPromptAt = now
+                if (GuidedSetupLockStore.shouldSendTamperAlert(this, missing)) {
+                    val appContainer = (application as GuardianApplication).container
+                    val missingCopy = missing.toList()
+                    serviceScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            appContainer.api.reportTamperAlert(TamperAlertRequest(missingCopy))
+                            GuidedSetupLockStore.markTamperAlertSent(
+                                this@GuardianAccessibilityService,
+                                missingCopy,
+                            )
+                        }
+                    }
+                }
                 startActivity(
                     Intent(this, GuidedSetupLockActivity::class.java).addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK or
