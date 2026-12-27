@@ -364,6 +364,7 @@ data class GeofenceWrite(
     val notify_on_entry: Boolean = true,
     val notify_on_exit: Boolean = true,
     val zone_type: String = "SAFE",
+    val polygon_points: List<List<Double>>? = null,
 )
 
 @Serializable
@@ -376,6 +377,7 @@ data class GeofenceUpdate(
     val notify_on_exit: Boolean? = null,
     val is_active: Boolean? = null,
     val zone_type: String? = null,
+    val polygon_points: List<List<Double>>? = null,
 )
 
 @Serializable
@@ -391,6 +393,7 @@ data class GeofenceDto(
     val notify_on_exit: Boolean,
     val is_active: Boolean,
     val zone_type: String = "SAFE",
+    val polygon_points: List<List<Double>>? = null,
     val created_at: String,
 )
 

@@ -1,11 +1,12 @@
 """Parent-read location endpoints (ConsentGatekeeper-guarded)."""
 
+import json
 import math
 from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlmodel import Session, select
 
 from app.core.security import ensure_utc, hash_password, require_roles, verify_password
@@ -29,6 +30,12 @@ from app.services.device_telemetry import get_owned_device, require_child_consen
 from app.services.consent_gatekeeper import require_consent
 from app.services.audit_service import record_audit_event
 from app.services.fcm_service import send_family_notification
+from app.services.polygon_geofence import (
+    is_point_in_geofence,
+    parse_polygon_points,
+    polygon_centroid,
+    validate_polygon_points,
+)
 
 router = APIRouter(prefix="/location", tags=["location"])
 
@@ -90,6 +97,14 @@ class GeofenceWrite(BaseModel):
     notify_on_entry: bool = True
     notify_on_exit: bool = True
     zone_type: Literal["SAFE", "RESTRICTED"] = "SAFE"
+    polygon_points: list[list[float]] | None = None
+
+    @field_validator("polygon_points")
+    @classmethod
+    def check_polygon_points(
+        cls, value: list[list[float]] | None
+    ) -> list[list[float]] | None:
+        return validate_polygon_points(value)
 
 
 class GeofenceUpdate(BaseModel):
@@ -103,6 +118,14 @@ class GeofenceUpdate(BaseModel):
     notify_on_exit: bool | None = None
     is_active: bool | None = None
     zone_type: Literal["SAFE", "RESTRICTED"] | None = None
+    polygon_points: list[list[float]] | None = None
+
+    @field_validator("polygon_points")
+    @classmethod
+    def check_polygon_points(
+        cls, value: list[list[float]] | None
+    ) -> list[list[float]] | None:
+        return validate_polygon_points(value)
 
 
 class GeofenceRead(BaseModel):
@@ -119,7 +142,26 @@ class GeofenceRead(BaseModel):
     notify_on_exit: bool
     is_active: bool
     zone_type: Literal["SAFE", "RESTRICTED"] = "SAFE"
+    polygon_points: list[list[float]] | None = None
     created_at: datetime
+
+
+def _geofence_to_read(geofence: Geofence) -> GeofenceRead:
+    return GeofenceRead(
+        id=geofence.id,  # type: ignore[arg-type]
+        family_id=geofence.family_id,
+        child_user_id=geofence.child_user_id,
+        name=geofence.name,
+        latitude=geofence.latitude,
+        longitude=geofence.longitude,
+        radius_meters=geofence.radius_meters,
+        notify_on_entry=geofence.notify_on_entry,
+        notify_on_exit=geofence.notify_on_exit,
+        is_active=geofence.is_active,
+        zone_type=geofence.zone_type,  # type: ignore[arg-type]
+        polygon_points=parse_polygon_points(geofence.polygon_points_json),
+        created_at=geofence.created_at,
+    )
 
 
 class SosPinStatusRead(BaseModel):
@@ -219,21 +261,29 @@ def create_geofence(
 ) -> GeofenceRead:
     family_id = _require_family_id(current_user)
     _family_child(session, family_id, child_user_id)
+    lat = payload.latitude
+    lon = payload.longitude
+    radius = max(100, min(1000, payload.radius_meters))
+    polygon_json: str | None = None
+    if payload.polygon_points is not None:
+        lat, lon = polygon_centroid(payload.polygon_points)
+        polygon_json = json.dumps(payload.polygon_points)
     geofence = Geofence(
         family_id=family_id,
         child_user_id=child_user_id,
         name=payload.name,
-        latitude=payload.latitude,
-        longitude=payload.longitude,
-        radius_meters=payload.radius_meters,
+        latitude=lat,
+        longitude=lon,
+        radius_meters=radius,
         notify_on_entry=payload.notify_on_entry,
         notify_on_exit=payload.notify_on_exit,
         zone_type=payload.zone_type,
+        polygon_points_json=polygon_json,
     )
     session.add(geofence)
     session.commit()
     session.refresh(geofence)
-    return GeofenceRead.model_validate(geofence)
+    return _geofence_to_read(geofence)
 
 
 @router.get("/geofences/{child_user_id}", response_model=list[GeofenceRead])
@@ -252,7 +302,7 @@ def list_geofences(
         )
         .order_by(Geofence.created_at.desc(), Geofence.id.desc())
     ).all()
-    return [GeofenceRead.model_validate(item) for item in geofences]
+    return [_geofence_to_read(item) for item in geofences]
 
 
 @router.patch("/geofences/{geofence_id}", response_model=GeofenceRead)
@@ -278,12 +328,18 @@ def update_geofence(
     }
     if not updates:
         raise HTTPException(status_code=422, detail="At least one field is required")
+    if "polygon_points" in updates:
+        polygon_points = updates.pop("polygon_points")
+        centroid_lat, centroid_lon = polygon_centroid(polygon_points)
+        geofence.latitude = centroid_lat
+        geofence.longitude = centroid_lon
+        geofence.polygon_points_json = json.dumps(polygon_points)
     for key, value in updates.items():
         setattr(geofence, key, value)
     session.add(geofence)
     session.commit()
     session.refresh(geofence)
-    return GeofenceRead.model_validate(geofence)
+    return _geofence_to_read(geofence)
 
 
 @router.delete("/geofences/{geofence_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -390,23 +446,17 @@ def update_child_location(
             )
         ).all()
         for geofence in geofences:
-            was_inside = (
-                _distance_meters(
-                    previous_latitude,
-                    previous_longitude,
-                    geofence.latitude,
-                    geofence.longitude,
-                )
-                <= geofence.radius_meters
+            was_inside = is_point_in_geofence(
+                previous_latitude,
+                previous_longitude,
+                geofence,
+                _distance_meters,
             )
-            is_inside = (
-                _distance_meters(
-                    payload.latitude,
-                    payload.longitude,
-                    geofence.latitude,
-                    geofence.longitude,
-                )
-                <= geofence.radius_meters
+            is_inside = is_point_in_geofence(
+                payload.latitude,
+                payload.longitude,
+                geofence,
+                _distance_meters,
             )
             if was_inside == is_inside:
                 continue

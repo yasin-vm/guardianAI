@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.guardianai.app.data.GeofenceLocation
+import com.guardianai.app.data.PolygonGeofenceHelper
 import com.guardianai.app.ui.theme.GuardianPalette
 import java.io.IOException
 import java.util.Locale
@@ -68,6 +71,8 @@ import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 
 @Composable
@@ -80,6 +85,7 @@ fun ZoneLocationPickerDialog(
     viewModel: GuardianViewModel,
     onDismiss: () -> Unit,
     onConfirm: (GeofenceLocation) -> Unit,
+    onConfirmPolygon: ((GeofenceLocation, List<List<Double>>) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -93,11 +99,15 @@ fun ZoneLocationPickerDialog(
         20.5937,
         78.9629,
     )
+    var drawShapeMode by remember { mutableStateOf(false) }
+    var polygonPoints by remember { mutableStateOf<List<List<Double>>>(emptyList()) }
     var selectedLocation by remember(initialLocation, childLastKnownLocation) {
         mutableStateOf(startLocation)
     }
     var searchQuery by remember { mutableStateOf("") }
     var mapView by remember { mutableStateOf<MapView?>(null) }
+    val currentDrawMode by rememberUpdatedState(drawShapeMode)
+    val currentPolygonPoints by rememberUpdatedState(polygonPoints)
     val currentOnCenterChanged = rememberUpdatedState<(GeoPoint) -> Unit> { center ->
         selectedLocation = selectedLocation.copy(
             latitude = center.latitude,
@@ -229,31 +239,69 @@ fun ZoneLocationPickerDialog(
                     tonalElevation = 6.dp,
                     shadowElevation = 6.dp,
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close map picker")
-                        }
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("Search place or address") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { search() }),
-                        )
-                        IconButton(
-                            onClick = search,
-                            enabled = !state.geofenceSearchLoading,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (state.geofenceSearchLoading) {
-                                CircularProgressIndicator(modifier = Modifier.size(22.dp))
-                            } else {
-                                Icon(Icons.Default.Search, contentDescription = "Search places")
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Default.Close, contentDescription = "Close map picker")
+                            }
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.weight(1f),
+                                label = { Text("Search place or address") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { search() }),
+                            )
+                            IconButton(
+                                onClick = search,
+                                enabled = !state.geofenceSearchLoading,
+                            ) {
+                                if (state.geofenceSearchLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                                } else {
+                                    Icon(Icons.Default.Search, contentDescription = "Search places")
+                                }
+                            }
+                        }
+                        if (onConfirmPolygon != null) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilterChip(
+                                    selected = !drawShapeMode,
+                                    onClick = { drawShapeMode = false },
+                                    label = { Text("Circle") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accent.copy(alpha = 0.16f),
+                                        selectedLabelColor = accent,
+                                    ),
+                                )
+                                FilterChip(
+                                    selected = drawShapeMode,
+                                    onClick = { drawShapeMode = true },
+                                    label = { Text("Draw Shape") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accent.copy(alpha = 0.16f),
+                                        selectedLabelColor = accent,
+                                    ),
+                                )
+                                if (drawShapeMode && polygonPoints.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { polygonPoints = polygonPoints.dropLast(1) },
+                                    ) { Text("Undo") }
+                                    OutlinedButton(
+                                        onClick = { polygonPoints = emptyList() },
+                                    ) { Text("Clear") }
+                                }
                             }
                         }
                     }
@@ -307,50 +355,91 @@ fun ZoneLocationPickerDialog(
                         },
                         update = { map ->
                             map.overlays.clear()
-                            val radius = diameterMeters / 2.0
-                            map.overlays.add(
-                                Polygon(map).apply {
-                                    points = geofenceCirclePoints(
-                                        GeoPoint(
-                                            selectedLocation.latitude,
-                                            selectedLocation.longitude,
-                                        ),
-                                        radius,
+                            val isRestricted = zoneType.equals("RESTRICTED", true)
+                            val fillColor = (if (isRestricted) 0x26DC2626 else 0x260D9488).toInt()
+                            val strokeColor = (if (isRestricted) 0xFFDC2626 else 0xFF0D9488).toInt()
+                            if (drawShapeMode) {
+                                val geoPts = polygonPoints.map { GeoPoint(it[0], it[1]) }
+                                if (geoPts.size >= 3) {
+                                    map.overlays.add(
+                                        Polygon(map).apply {
+                                            points = geoPts
+                                            fillPaint.color = fillColor
+                                            outlinePaint.color = strokeColor
+                                            outlinePaint.strokeWidth = 4f
+                                        },
                                     )
-                                    fillPaint.color = if (zoneType.equals("RESTRICTED", true)) {
-                                        0x26DC2626
-                                    } else {
-                                        0x260D9488
-                                    }.toInt()
-                                    outlinePaint.color = if (zoneType.equals("RESTRICTED", true)) {
-                                        0xFFDC2626
-                                    } else {
-                                        0xFF0D9488
-                                    }.toInt()
-                                    outlinePaint.strokeWidth = 4f
-                                },
-                            )
+                                }
+                                geoPts.forEachIndexed { idx, pt ->
+                                    map.overlays.add(
+                                        Marker(map).apply {
+                                            position = pt
+                                            title = "Point ${idx + 1}"
+                                        },
+                                    )
+                                }
+                                map.overlays.add(
+                                    object : Overlay() {
+                                        override fun onSingleTapConfirmed(
+                                            e: android.view.MotionEvent,
+                                            mapView: MapView,
+                                        ): Boolean {
+                                            if (currentDrawMode &&
+                                                currentPolygonPoints.size < PolygonGeofenceHelper.MAX_POINTS
+                                            ) {
+                                                val p = mapView.projection.fromPixels(
+                                                    e.x.toInt(),
+                                                    e.y.toInt(),
+                                                ) as GeoPoint
+                                                polygonPoints = currentPolygonPoints + listOf(
+                                                    listOf(p.latitude, p.longitude),
+                                                )
+                                                return true
+                                            }
+                                            return false
+                                        }
+                                    },
+                                )
+                            } else {
+                                val radius = diameterMeters / 2.0
+                                map.overlays.add(
+                                    Polygon(map).apply {
+                                        points = geofenceCirclePoints(
+                                            GeoPoint(
+                                                selectedLocation.latitude,
+                                                selectedLocation.longitude,
+                                            ),
+                                            radius,
+                                        )
+                                        fillPaint.color = fillColor
+                                        outlinePaint.color = strokeColor
+                                        outlinePaint.strokeWidth = 4f
+                                    },
+                                )
+                            }
                             map.invalidate()
                         },
                     )
 
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .offset(y = (-20).dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp,
-                        shadowElevation = 4.dp,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = "Selected map location",
-                            tint = accent,
+                    if (!drawShapeMode) {
+                        Surface(
                             modifier = Modifier
-                                .padding(5.dp)
-                                .size(38.dp),
-                        )
+                                .align(Alignment.Center)
+                                .offset(y = (-20).dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp,
+                            shadowElevation = 4.dp,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = "Selected map location",
+                                tint = accent,
+                                modifier = Modifier
+                                    .padding(5.dp)
+                                    .size(38.dp),
+                            )
+                        }
                     }
 
                     Row(
@@ -413,36 +502,73 @@ fun ZoneLocationPickerDialog(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            selectedLocation.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            String.format(
-                                Locale.US,
-                                "%.6f, %.6f",
-                                selectedLocation.latitude,
-                                selectedLocation.longitude,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "Diameter $diameterMeters m · Radius ${diameterMeters / 2} m",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = accent,
-                        )
-                        Text(
-                            "© OpenStreetMap contributors",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = { onConfirm(selectedLocation) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Confirm Location", fontWeight = FontWeight.Bold)
+                        if (drawShapeMode) {
+                            val canSave = PolygonGeofenceHelper.isValidPolygon(polygonPoints)
+                            Text(
+                                text = if (canSave) {
+                                    "Custom shape ready (${polygonPoints.size} points)"
+                                } else {
+                                    "Tap the map to add at least 3 points (${polygonPoints.size}/3)"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "© OpenStreetMap contributors",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(
+                                onClick = {
+                                    val center = PolygonGeofenceHelper.centroid(polygonPoints)
+                                    if (center != null && onConfirmPolygon != null) {
+                                        onConfirmPolygon(
+                                            GeofenceLocation(
+                                                "Custom shape (${polygonPoints.size} pts)",
+                                                center.first,
+                                                center.second,
+                                            ),
+                                            polygonPoints,
+                                        )
+                                    }
+                                },
+                                enabled = canSave,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Confirm Shape", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Text(
+                                selectedLocation.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                String.format(
+                                    Locale.US,
+                                    "%.6f, %.6f",
+                                    selectedLocation.latitude,
+                                    selectedLocation.longitude,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Diameter $diameterMeters m · Radius ${diameterMeters / 2} m",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = accent,
+                            )
+                            Text(
+                                "© OpenStreetMap contributors",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(
+                                onClick = { onConfirm(selectedLocation) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Confirm Location", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

@@ -534,6 +534,7 @@ class Geofence(SQLModel, table=True):
         max_length=20,
         sa_column_kwargs={"server_default": "SAFE"},
     )
+    polygon_points_json: str | None = Field(default=None, sa_type=sa.Text)
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 
 

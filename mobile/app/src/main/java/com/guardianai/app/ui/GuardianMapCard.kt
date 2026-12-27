@@ -141,12 +141,26 @@ fun GuardianMapCard(
                         val restricted = zone.zone_type.uppercase() == "RESTRICTED"
                         val fillColor = if (restricted) 0x33DC2626 else 0x330D9488
                         val strokeColor = if (restricted) 0xFFDC2626 else 0xFF0D9488
+                        val polyPts = zone.polygon_points
+                            ?.takeIf { it.size >= 3 }
+                            ?.mapNotNull { pair ->
+                                if (pair.size == 2 && pair[0].isFinite() && pair[1].isFinite()) {
+                                    GeoPoint(pair[0], pair[1])
+                                } else {
+                                    null
+                                }
+                            }
+                        val shapePoints = if (polyPts != null && polyPts.size >= 3) {
+                            polyPts
+                        } else {
+                            geofenceCirclePoints(
+                                GeoPoint(zone.latitude, zone.longitude),
+                                zone.radius_meters.toDouble(),
+                            )
+                        }
                         view.overlays.add(
                             Polygon(view).apply {
-                                points = geofenceCirclePoints(
-                                    GeoPoint(zone.latitude, zone.longitude),
-                                    zone.radius_meters.toDouble(),
-                                )
+                                points = shapePoints
                                 fillPaint.color = fillColor.toInt()
                                 outlinePaint.color = strokeColor.toInt()
                                 outlinePaint.strokeWidth = 3f

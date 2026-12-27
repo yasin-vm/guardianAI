@@ -2256,6 +2256,7 @@ private fun SafetyNetDashboardCard(
     var latitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var longitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var advancedCoordinates by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
+    var draftPolygonPoints by remember(state.selectedChild?.id) { mutableStateOf<List<List<Double>>?>(null) }
     var showZoneMapPicker by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val childLastLocation = if (state.locationPausedByConsent) {
         null
@@ -2284,6 +2285,7 @@ private fun SafetyNetDashboardCard(
         latitude = ""
         longitude = ""
         advancedCoordinates = false
+        draftPolygonPoints = null
         onZoneTypeChange("SAFE")
         onDiameterTextChange("400")
         onValidationErrorChange(null)
@@ -2314,10 +2316,14 @@ private fun SafetyNetDashboardCard(
                 state.selectedChildGeofences.forEach { zone ->
                     val isRestricted = zone.zone_type.uppercase() == "RESTRICTED"
                     val zoneAccent = if (isRestricted) GuardianPalette.Error else GuardianPalette.Teal
+                    val shapeLabel = com.guardianai.app.data.PolygonGeofenceHelper.shapeSummary(
+                        zone.radius_meters,
+                        zone.polygon_points,
+                    )
                     val subtitle = if (isRestricted) {
-                        "${zone.radius_meters} m radius · Immediate alert on entry"
+                        "$shapeLabel · Immediate alert on entry"
                     } else {
-                        "${zone.radius_meters} m radius · Arrival & departure alerts"
+                        "$shapeLabel · Arrival & departure alerts"
                     }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -2563,6 +2569,7 @@ private fun SafetyNetDashboardCard(
                         longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
                         radius_meters = radiusMeters,
                         zone_type = zoneType,
+                        polygon_points = draftPolygonPoints,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2609,7 +2616,14 @@ private fun SafetyNetDashboardCard(
                     viewModel = viewModel,
                     onDismiss = { showZoneMapPicker = false },
                     onConfirm = { location ->
+                        draftPolygonPoints = null
                         viewModel.selectGeofenceLocation(location)
+                        onValidationErrorChange(null)
+                        showZoneMapPicker = false
+                    },
+                    onConfirmPolygon = { centroid, pts ->
+                        draftPolygonPoints = pts
+                        viewModel.selectGeofenceLocation(centroid)
                         onValidationErrorChange(null)
                         showZoneMapPicker = false
                     },
