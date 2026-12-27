@@ -91,6 +91,9 @@ import com.guardianai.app.data.WeeklyGoalDto
 import com.guardianai.app.data.WeeklyGoalCreateRequest
 import com.guardianai.app.data.DeleteDataRequest
 import com.guardianai.app.data.AutonomyScoreDto
+import com.guardianai.app.data.GuidedSetupLockStore
+import com.guardianai.app.data.SetupLockUpdateRequest
+import com.guardianai.app.data.TamperAlertRequest
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
@@ -230,6 +233,7 @@ data class GuardianUiState(
     val childAutonomyScore: AutonomyScoreDto? = null,
     val parentAutonomyScore: AutonomyScoreDto? = null,
     val parentAutonomyPausedByConsent: Boolean = false,
+    val setupLockEnabled: Boolean = false,
     val instantSosAlertActive: Boolean = false,
 )
 
@@ -781,6 +785,27 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         onReady(payload)
     }
 
+    fun setSetupLockEnabled(enabled: Boolean) = runAction {
+        val child = _state.value.selectedChild ?: return@runAction
+        val updated = withContext(Dispatchers.IO) {
+            container.api.updateChildSetupLock(
+                child.id,
+                SetupLockUpdateRequest(setup_lock_enabled = enabled),
+            )
+        }
+        _state.update {
+            it.copy(
+                setupLockEnabled = updated.setup_lock_enabled,
+                message = if (updated.setup_lock_enabled) {
+                    "Guided Setup Lock enabled for ${child.name}."
+                } else {
+                    "Guided Setup Lock disabled for ${child.name}."
+                },
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
     fun deleteMyHistory() = runAction {
         val deleted = withContext(Dispatchers.IO) {
             container.api.deleteMyData(DeleteDataRequest(confirm = true))
@@ -830,6 +855,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 weeklyGoals = emptyList(),
                 parentAutonomyScore = null,
                 parentAutonomyPausedByConsent = false,
+                setupLockEnabled = false,
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -1953,6 +1979,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         studyChatJob = null
         container.tokenStore.clearSession()
         FocusSessionStore.clear(getApplication())
+        GuidedSetupLockStore.clear(getApplication())
         SosAlarmPlayer.stop()
         NotificationConsentStore.cache(getApplication(), false)
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
@@ -2429,6 +2456,35 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known score if response differs.
         }
+        var childSetupLockEnabled = _state.value.setupLockEnabled
+        try {
+            val lockDto = withContext(Dispatchers.IO) { container.api.getMySetupLock() }
+            childSetupLockEnabled = lockDto.setup_lock_enabled
+            GuidedSetupLockStore.setEnabled(
+                getApplication(),
+                lockDto.child_user_id,
+                lockDto.setup_lock_enabled,
+            )
+            if (lockDto.setup_lock_enabled) {
+                val missing = GuidedSetupLockStore.missingOsPermissions(getApplication())
+                if (GuidedSetupLockStore.shouldSendTamperAlert(getApplication(), missing)) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            container.api.reportTamperAlert(TamperAlertRequest(missing))
+                        }
+                        GuidedSetupLockStore.markTamperAlertSent(getApplication(), missing)
+                    } catch (_: Exception) {
+                        // Best-effort tamper alert; local Guided Setup Lock still works.
+                    }
+                }
+            }
+        } catch (_: HttpException) {
+            // Keep cached flag on transient failure.
+        } catch (_: IOException) {
+            // Keep cached flag when offline.
+        } catch (_: SerializationException) {
+            // Keep cached flag if response differs.
+        }
         val policies = policyResponse.effectivePolicies
         val cachedRules = saveCachedPolicies(policyResponse)
         val familyRules = withContext(Dispatchers.IO) {
@@ -2454,6 +2510,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 contractRules = childContractRules,
                 weeklyGoals = childWeeklyGoals,
                 childAutonomyScore = childAutonomyScore,
+                setupLockEnabled = childSetupLockEnabled,
                 message = null,
             )
         }
@@ -2709,6 +2766,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known score if response differs.
         }
+        var parentSetupLockEnabled = currentState.setupLockEnabled
+        try {
+            parentSetupLockEnabled = withContext(Dispatchers.IO) {
+                container.api.getChildSetupLock(child.id).setup_lock_enabled
+            }
+        } catch (_: HttpException) {
+            // Keep last known flag on transient failure.
+        } catch (_: IOException) {
+            // Keep last known flag when offline.
+        } catch (_: SerializationException) {
+            // Keep last known flag if response differs.
+        }
 
         if (fetchHabitInsight) {
             try {
@@ -2816,6 +2885,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 weeklyGoals = parentWeeklyGoals,
                 parentAutonomyScore = parentAutonomyScore,
                 parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
+                setupLockEnabled = parentSetupLockEnabled,
                 message = if (preserveMessage) it.message else null,
             )
         }

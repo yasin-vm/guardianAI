@@ -75,6 +75,10 @@ import com.guardianai.app.data.WeeklyGoalCreateRequest
 import com.guardianai.app.data.DeleteDataRequest
 import com.guardianai.app.data.DeleteDataResponseDto
 import com.guardianai.app.data.AutonomyScoreDto
+import com.guardianai.app.data.SetupLockDto
+import com.guardianai.app.data.SetupLockUpdateRequest
+import com.guardianai.app.data.TamperAlertRequest
+import com.guardianai.app.data.TamperAlertResponseDto
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
@@ -433,6 +437,25 @@ interface ApiService {
     suspend fun getChildAutonomyScore(
         @Path("childUserId") childUserId: Int,
     ): AutonomyScoreDto
+
+    @GET("setup-lock/my")
+    suspend fun getMySetupLock(): SetupLockDto
+
+    @GET("setup-lock/{childUserId}")
+    suspend fun getChildSetupLock(
+        @Path("childUserId") childUserId: Int,
+    ): SetupLockDto
+
+    @PUT("setup-lock/{childUserId}")
+    suspend fun updateChildSetupLock(
+        @Path("childUserId") childUserId: Int,
+        @Body request: SetupLockUpdateRequest,
+    ): SetupLockDto
+
+    @POST("setup-lock/tamper-alert")
+    suspend fun reportTamperAlert(
+        @Body request: TamperAlertRequest,
+    ): TamperAlertResponseDto
 }
 
 class ApiClient(tokenStore: TokenStore) {

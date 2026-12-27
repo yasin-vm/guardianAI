@@ -232,6 +232,16 @@ class ChildHomeScreenTest {
         assertEquals("Building", autonomyTierLabel("BUILDING"))
     }
 
+    @Test
+    fun guidedSetupLockFormatsMissingPermissionsClearly() {
+        assertEquals(
+            "Usage Access, Location",
+            com.guardianai.app.data.GuidedSetupLockStore.formatMissingSummary(
+                listOf("Usage Access", "Location"),
+            ),
+        )
+    }
+
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(
         id = 1,
         family_id = 1,

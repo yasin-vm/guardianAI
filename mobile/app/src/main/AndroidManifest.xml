@@ -45,6 +45,11 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:noHistory="true" />
+        <activity
+            android:name=".ui.GuidedSetupLockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop" />
 
         <receiver
             android:name=".sync.BootCompletedReceiver"

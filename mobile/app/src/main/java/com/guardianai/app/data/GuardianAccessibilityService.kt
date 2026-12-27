@@ -11,6 +11,7 @@ import android.view.inputmethod.InputMethodManager
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.ui.BlockedAppActivity
+import com.guardianai.app.ui.GuidedSetupLockActivity
 import com.guardianai.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +113,28 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
 
         val previous = lastEventAt.put(rawPackage, now)
+        if (childUserId != null &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            isScreenInteractiveAndUnlocked() &&
+            lastKnownForegroundPackage != packageName &&
+            rootPackage == rawPackage &&
+            isLaunchableUserApp(rawPackage, homePkg) &&
+            !FocusSessionStore.isFocusExemptPackage(rawPackage, packageName, homePkg) &&
+            GuidedSetupLockStore.isEnabled(this, childUserId)
+        ) {
+            val missing = GuidedSetupLockStore.missingOsPermissions(this)
+            if (missing.isNotEmpty() && now - lastSetupLockPromptAt >= SETUP_LOCK_DEBOUNCE_MS) {
+                lastSetupLockPromptAt = now
+                startActivity(
+                    Intent(this, GuidedSetupLockActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                    ),
+                )
+                return
+            }
+        }
         if (rawPackage !in restrictedPackages &&
             previous != null &&
             now - previous < EVENT_DEBOUNCE_MS
@@ -289,7 +312,11 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val BLOCK_LOG_TAG = "GuardianBlock"
         const val EVENT_DEBOUNCE_MS = 1_000L
         private const val FOCUS_REDIRECT_DEBOUNCE_MS = 1_000L
+        private const val SETUP_LOCK_DEBOUNCE_MS = 1_500L
         private const val ACTIVE_APP_DEBOUNCE_MS = 3_000L
+
+        @Volatile
+        private var lastSetupLockPromptAt: Long = 0L
 
         @Volatile
         private var lastFocusRedirectAt: Long = 0L

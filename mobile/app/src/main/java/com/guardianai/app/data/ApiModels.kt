@@ -1044,3 +1044,26 @@ data class AutonomyScoreDto(
     val factors: List<AutonomyFactorDto> = emptyList(),
     val suggested_perk: String = "",
 )
+
+@Serializable
+data class SetupLockDto(
+    val child_user_id: Int,
+    val setup_lock_enabled: Boolean = false,
+)
+
+@Serializable
+data class SetupLockUpdateRequest(
+    val setup_lock_enabled: Boolean,
+)
+
+@Serializable
+data class TamperAlertRequest(
+    val missing_permissions: List<String>,
+)
+
+@Serializable
+data class TamperAlertResponseDto(
+    val created: Boolean = false,
+    val deduplicated: Boolean = false,
+    val alert_id: Int? = null,
+)

@@ -2929,6 +2929,9 @@ private fun ParentFamilyScreen(state: GuardianUiState, viewModel: GuardianViewMo
             SosPinSecurityCard(state, viewModel)
         }
         item {
+            GuidedSetupLockCard(state, viewModel)
+        }
+        item {
             Text("Family members", style = MaterialTheme.typography.titleMedium)
         }
         items(state.family?.members.orEmpty(), key = { it.id }) { member ->

@@ -109,6 +109,10 @@ ROUTE_ALLOWLIST = {
     ("GET", "/wellbeing/my/export"): "Exports only the authenticated child's own data.",
     ("POST", "/wellbeing/my/data/delete"): "Lets the authenticated child delete their own usage/location history.",
     ("GET", "/wellbeing/autonomy/my"): "Returns the authenticated child's own autonomy/trust score.",
+    ("GET", "/setup-lock/my"): "Returns the child's own Guided Setup Lock enforcement flag.",
+    ("GET", "/setup-lock/{child_user_id}"): "Returns a same-family child's Guided Setup Lock flag (enforcement, not telemetry).",
+    ("PUT", "/setup-lock/{child_user_id}"): "Sets a same-family child's Guided Setup Lock flag with audit logging.",
+    ("POST", "/setup-lock/tamper-alert"): "Reports missing OS permissions as a Safety Net alert independent of consent.",
 }
 
 

@@ -155,6 +155,9 @@ class User(SQLModel, table=True):
         default=AgeGroup.PRETEEN_11_14, sa_type=enum_type(AgeGroup)
     )
     instant_locked: bool = Field(default=False)
+    setup_lock_enabled: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
     fcm_token: str | None = Field(default=None, max_length=4096)
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 

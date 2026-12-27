@@ -20,6 +20,7 @@ from app.routers import (
     policies,
     requests,
     schedules,
+    setup_lock,
     usage,
     wellbeing,
 )
@@ -66,3 +67,4 @@ app.include_router(devices.router)
 app.include_router(alerts.router)
 app.include_router(ai.router)
 app.include_router(wellbeing.router)
+app.include_router(setup_lock.router)
