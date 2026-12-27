@@ -95,6 +95,17 @@ ROUTE_ALLOWLIST = {
     ("GET", "/wellbeing/children/{child_user_id}"): "Returns family-scoped Focus Mode & Rewards summary with audit logging.",
     ("POST", "/wellbeing/children/{child_user_id}/rewards"): "Lets a same-family parent create a reward perk with audit logging.",
     ("POST", "/wellbeing/rewards/{reward_id}/approve"): "Lets a same-family parent approve a reward perk with audit logging.",
+    ("GET", "/wellbeing/contract"): "Lists family digital contract rules for a same-family parent.",
+    ("POST", "/wellbeing/contract"): "Creates a family digital contract rule for a same-family parent.",
+    ("PATCH", "/wellbeing/contract/{rule_id}"): "Updates or toggles a family digital contract rule for a same-family parent.",
+    ("DELETE", "/wellbeing/contract/{rule_id}"): "Deletes a family digital contract rule for a same-family parent.",
+    ("GET", "/wellbeing/contract/my"): "Lists active family digital contract rules for the authenticated child.",
+    ("POST", "/wellbeing/contract/{rule_id}/acknowledge"): "Lets the authenticated child agree to a family digital contract rule.",
+    ("GET", "/wellbeing/goals/my"): "Returns the authenticated child's weekly goals and focus progress.",
+    ("GET", "/wellbeing/children/{child_user_id}/goals"): "Returns a same-family child's weekly goals with audit logging.",
+    ("POST", "/wellbeing/children/{child_user_id}/goals"): "Creates or updates a weekly goal for a same-family child with audit logging.",
+    ("PATCH", "/wellbeing/goals/{goal_id}"): "Updates a weekly goal for a same-family parent.",
+    ("DELETE", "/wellbeing/goals/{goal_id}"): "Deletes a weekly goal for a same-family parent.",
 }
 
 

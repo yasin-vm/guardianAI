@@ -4,6 +4,7 @@ import android.content.Context
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.ActiveAppStatus
 import com.guardianai.app.data.ConsentType
+import com.guardianai.app.data.FocusSessionStore
 import com.guardianai.app.data.LocalUsageEvent
 import com.guardianai.app.data.UsageCollector
 import com.guardianai.app.data.UsageSyncEntryDto
@@ -139,6 +140,50 @@ object UsageSyncRepository {
                 )
             }
         }
+    }
+
+    /**
+     * Sends a lightweight foreground-app update using the existing POST /usage/sync
+     * endpoint with empty usage entries. Passing null clears the active app (e.g. Home/idle).
+     */
+    suspend fun syncActiveApp(context: Context, packageName: String?) = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val container = (appContext as GuardianApplication).container
+        val session = container.tokenStore.currentSession()
+        if (session?.role != UserRole.CHILD) return@withContext
+        val deviceId = session.deviceId ?: return@withContext
+        val consents = container.api.getConsents()
+        if (!hasGrantedConsent(consents, ConsentType.USAGE_SUMMARY)) return@withContext
+
+        val cleanPkg = packageName?.takeIf { pkg ->
+            pkg.isNotBlank() &&
+                pkg !in FocusSessionStore.IGNORED_SYSTEM_PACKAGES &&
+                pkg != appContext.packageName &&
+                appContext.packageManager.getLaunchIntentForPackage(pkg) != null
+        }
+        val appLabel = cleanPkg?.let { pkg ->
+            try {
+                val pm = appContext.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                    .takeIf(String::isNotBlank)
+            } catch (_: Exception) {
+                null
+            } ?: pkg
+        }
+        val activeSinceIso = cleanPkg?.let {
+            UsageCollector.recordedAtIso(System.currentTimeMillis())
+        }
+        container.api.syncUsage(
+            UsageSyncRequest(
+                device_id = deviceId,
+                entries = emptyList(),
+                sync_date = null,
+                active_package = cleanPkg,
+                active_app_name = appLabel,
+                active_since = activeSinceIso,
+                unlock_count = null,
+            ),
+        )
     }
 
     private const val BATCH_LIMIT = 500

@@ -253,15 +253,14 @@ fun ChildHomeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(state.message, state.messageTone) {
-        val msg = state.message
-        if (msg != null && state.messageTone == FeedbackTone.ERROR) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearMessage()
-        }
-    }
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            FloatingFeedbackBanner(
+                message = state.message,
+                tone = state.messageTone,
+                onDismiss = viewModel::clearMessage,
+            )
+        },
         containerColor = when {
             isKidsTier -> Color(0xFFFFFAF0)
             isTeenTier -> Color(0xFFF1F5F9)
@@ -487,17 +486,6 @@ private fun ChildStatusCards(
                     } is off. Open Setup to restore it.",
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(14.dp),
-                )
-            }
-        }
-        state.message?.let { message ->
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = message,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(14.dp),
                 )
             }
@@ -809,6 +797,7 @@ private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel)
     ) {
         item { HabitCoachCard(state) }
         item { ChildFocusModeAndRewardsCard(state, viewModel) }
+        item { ChildContractAndGoalsCard(state, viewModel) }
         item { PrivateStudyPlanCard(state) }
         if (state.session?.role == UserRole.CHILD) {
             item { PrivateStudyBuddyCard(state, viewModel) }

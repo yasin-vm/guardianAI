@@ -13,18 +13,27 @@ object FocusSessionStore {
     private const val KEY_SESSION_ID = "focus_session_id"
     private const val KEY_CHILD_USER_ID = "focus_child_user_id"
 
-    private val FOCUS_EXEMPT_PACKAGES = setOf(
+    val IGNORED_SYSTEM_PACKAGES = setOf(
         "com.android.dialer",
         "com.android.emergency",
         "com.android.incallui",
+        "com.android.packageinstaller",
+        "com.android.permissioncontroller",
         "com.android.phone",
         "com.android.server.telecom",
+        "com.android.settings",
         "com.android.systemui",
         "com.google.android.dialer",
+        "com.google.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.miui.securityadd",
+        "com.miui.securitycenter",
         "com.motorola.dialer",
         "com.samsung.android.dialer",
         "com.samsung.android.incallui",
     )
+
+    private val FOCUS_EXEMPT_PACKAGES = IGNORED_SYSTEM_PACKAGES
 
     fun saveActiveSession(
         context: Context,
@@ -91,7 +100,9 @@ object FocusSessionStore {
     fun isFocusExemptPackage(
         packageName: String,
         appPackageName: String = "com.guardianai.app",
+        homePackageName: String? = null,
     ): Boolean = packageName == appPackageName ||
         packageName == "com.guardianai.app" ||
+        (homePackageName != null && packageName == homePackageName) ||
         packageName in FOCUS_EXEMPT_PACKAGES
 }

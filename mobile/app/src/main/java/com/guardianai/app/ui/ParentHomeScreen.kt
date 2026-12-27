@@ -87,7 +87,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
+import com.guardianai.app.sync.GuardianMessagingService
+import com.guardianai.app.sync.SosAlarmPlayer
 import com.guardianai.app.data.FamilyMemberDto
 import com.guardianai.app.data.AiRecommendationAction
 import com.guardianai.app.data.AiRecommendationDto
@@ -112,13 +116,23 @@ import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+fun ParentHomeScreen(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    openSosNonce: Long = 0L,
+) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(openSosNonce) {
+        if (openSosNonce > 0L) {
+            viewModel.triggerInstantSosAlert()
+        }
+    }
     var pendingRuleEditorApp by remember { mutableStateOf<ParentInstalledAppDto?>(null) }
     var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -142,6 +156,34 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     }
     val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
     val children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD }
+    val context = LocalContext.current
+    var silencedSosIds by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+    var dismissedRecKeys by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf(emptyList<String>())
+    }
+    var snoozedRecKey by remember { mutableStateOf<String?>(null) }
+    val activeAlarmSos = activeSosEvents.firstOrNull { it.id !in silencedSosIds }
+    val alarmPlaying by SosAlarmPlayer.alarmActive.collectAsStateWithLifecycle()
+    val showSosAlarmDialog = activeAlarmSos != null || state.instantSosAlertActive || alarmPlaying
+    LaunchedEffect(activeAlarmSos?.id) {
+        if (activeAlarmSos != null) {
+            SosAlarmPlayer.start(context)
+        }
+    }
+    val promptRec = if (
+        !showSosAlarmDialog &&
+        selectedTabIndex == 0 &&
+        state.selectedChild != null &&
+        !state.parentHabitPausedByConsent &&
+        !state.parentAiDisabled
+    ) {
+        state.parentAiRecommendations.firstOrNull { rec ->
+            val key = "${state.selectedChild.id}:${rec.label}:${rec.reason}"
+            key !in dismissedRecKeys && key != snoozedRecKey
+        }
+    } else {
+        null
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -168,6 +210,13 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                 ),
+            )
+        },
+        snackbarHost = {
+            FloatingFeedbackBanner(
+                message = state.message,
+                tone = state.messageTone,
+                onDismiss = viewModel::clearMessage,
             )
         },
         bottomBar = {
@@ -201,31 +250,6 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                         }
                     },
                 )
-            }
-            state.message?.let { message ->
-                if (message != "Access Paused by Child Consent") {
-                    val tone = state.messageTone
-                    val (containerColor, contentColor) = when (tone) {
-                        FeedbackTone.SUCCESS -> MaterialTheme.colorScheme.secondaryContainer to
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        FeedbackTone.ERROR -> MaterialTheme.colorScheme.errorContainer to
-                            MaterialTheme.colorScheme.onErrorContainer
-                        FeedbackTone.INFO -> MaterialTheme.colorScheme.tertiaryContainer to
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                    }
-                    Surface(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                        shape = CircleShape,
-                        color = containerColor,
-                        contentColor = contentColor,
-                    ) {
-                        Text(
-                            message,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
-                    }
-                }
             }
             if (children.isEmpty() && state.busy) {
                 ParentFamilySyncingCard(modifier = Modifier.weight(1f))
@@ -278,34 +302,217 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     }
     sosResolvePinEventId?.let { sosId ->
         var pin by rememberSaveable(sosId) { mutableStateOf("") }
+        var pinError by rememberSaveable(sosId) { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { sosResolvePinEventId = null },
+            onDismissRequest = { if (!state.busy) sosResolvePinEventId = null },
             title = { Text("Enter SOS PIN") },
             text = {
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = { pin = it.filter(Char::isDigit).take(6) },
-                    label = { Text("4–6 digit PIN") },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.NumberPassword,
-                    ),
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    singleLine = true,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = {
+                            pin = it.filter(Char::isDigit).take(6)
+                            pinError = null
+                        },
+                        label = { Text("4–6 digit PIN") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                        ),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true,
+                        isError = pinError != null,
+                    )
+                    pinError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         if (isValidSosPin(pin)) {
-                            viewModel.resolveSosWithPin(sosId, pin)
-                            sosResolvePinEventId = null
+                            pinError = null
+                            viewModel.resolveSosWithPin(
+                                sosId = sosId,
+                                pin = pin,
+                                onError = { msg -> pinError = msg },
+                                onSuccess = {
+                                    silencedSosIds = silencedSosIds + sosId
+                                    sosResolvePinEventId = null
+                                },
+                            )
                         }
                     },
-                    enabled = isValidSosPin(pin),
+                    enabled = !state.busy && isValidSosPin(pin),
                 ) { Text("Resolve") }
             },
             dismissButton = {
-                TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
+                TextButton(
+                    onClick = { sosResolvePinEventId = null },
+                    enabled = !state.busy,
+                ) { Text("Cancel") }
+            },
+        )
+    }
+    if (showSosAlarmDialog) {
+        val event = activeAlarmSos
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = GuardianPalette.Error,
+                contentColor = Color.White,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(28.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Emergency SOS",
+                        tint = Color.White,
+                        modifier = Modifier.size(64.dp),
+                    )
+                    Text(
+                        text = "EMERGENCY SOS",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                    Text(
+                        text = if (event != null) {
+                            "${state.selectedChild?.name ?: "Your child"} triggered an emergency alert."
+                        } else {
+                            "Emergency SOS received — loading live details..."
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    if (event != null) {
+                        val coords = if (event.latitude != null && event.longitude != null) {
+                            String.format(Locale.US, "%.4f, %.4f", event.latitude, event.longitude)
+                        } else {
+                            "Location unavailable"
+                        }
+                        Text(
+                            text = "$coords · ${formatLocalTimestamp(event.created_at)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        event.note?.takeIf(String::isNotBlank)?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color.White,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            SosAlarmPlayer.stop()
+                            viewModel.clearInstantSosAlert()
+                            if (event != null) {
+                                GuardianMessagingService.cancelLocalSosNotification(context, event.id)
+                                silencedSosIds = silencedSosIds + event.id
+                            }
+                            selectedTab = 1
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 32.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = GuardianPalette.Error,
+                        ),
+                    ) {
+                        Text(
+                            text = "Stop Alarm & View Map",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    promptRec?.let { recommendation ->
+        val childId = state.selectedChild?.id
+        val recKey = "${childId}:${recommendation.label}:${recommendation.reason}"
+        val parsedAction = childId?.let { parseAiRecommendationAction(recommendation, it) }
+        AlertDialog(
+            onDismissRequest = { snoozedRecKey = recKey },
+            title = { Text("Suggested Action") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = recommendation.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = recommendation.reason,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (parsedAction == null) {
+                        Text(
+                            text = "Open the dashboard suggestion card to review details.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (val action = parsedAction) {
+                            is AiRecommendationAction.SetTimeLimit -> viewModel.savePolicy(
+                                childUserId = action.childUserId,
+                                packageName = action.request.package_name,
+                                appName = action.request.app_name,
+                                timeLimitMins = action.request.time_limit_mins,
+                                isBlocked = action.request.is_blocked,
+                            )
+                            is AiRecommendationAction.CreateBedtime -> {
+                                if (childId == action.childUserId) {
+                                    viewModel.createChildSchedule(action.request)
+                                }
+                            }
+                            null -> Unit
+                        }
+                        dismissedRecKeys = dismissedRecKeys + recKey
+                    },
+                    enabled = !state.busy && parsedAction != null,
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { snoozedRecKey = recKey }) {
+                        Text("Not Now")
+                    }
+                    TextButton(onClick = { dismissedRecKeys = dismissedRecKeys + recKey }) {
+                        Text("Dismiss")
+                    }
+                }
             },
         )
     }
@@ -1279,7 +1486,7 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
                         childName = state.selectedChild?.name ?: "child",
                         busy = state.busy,
                         hasPin = state.sosPinStatus.has_pin,
-                        onResolveDirect = viewModel::resolveSos,
+                        onResolveDirect = { id -> viewModel.resolveSos(id) },
                         onRequestPinResolve = { sosResolvePinEventId = it },
                     )
                 }
@@ -1305,33 +1512,57 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
         }
     }
     sosResolvePinEventId?.let { sosId ->
+        var pinError by rememberSaveable(sosId) { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { sosResolvePinEventId = null },
+            onDismissRequest = { if (!state.busy) sosResolvePinEventId = null },
             title = { Text("Enter SOS PIN") },
             text = {
-                OutlinedTextField(
-                    value = resolveSosPinText,
-                    onValueChange = { resolveSosPinText = it.filter(Char::isDigit).take(6) },
-                    label = { Text("4–6 digit PIN") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    singleLine = true,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = resolveSosPinText,
+                        onValueChange = {
+                            resolveSosPinText = it.filter(Char::isDigit).take(6)
+                            pinError = null
+                        },
+                        label = { Text("4–6 digit PIN") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        singleLine = true,
+                        isError = pinError != null,
+                    )
+                    pinError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         if (isValidSosPin(resolveSosPinText)) {
-                            viewModel.resolveSosWithPin(sosId, resolveSosPinText)
-                            sosResolvePinEventId = null
-                            resolveSosPinText = ""
+                            pinError = null
+                            viewModel.resolveSosWithPin(
+                                sosId = sosId,
+                                pin = resolveSosPinText,
+                                onError = { msg -> pinError = msg },
+                                onSuccess = {
+                                    sosResolvePinEventId = null
+                                    resolveSosPinText = ""
+                                },
+                            )
                         }
                     },
-                    enabled = isValidSosPin(resolveSosPinText),
+                    enabled = !state.busy && isValidSosPin(resolveSosPinText),
                 ) { Text("Resolve") }
             },
             dismissButton = {
-                TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
+                TextButton(
+                    onClick = { sosResolvePinEventId = null },
+                    enabled = !state.busy,
+                ) { Text("Cancel") }
             },
         )
     }
@@ -1398,9 +1629,46 @@ private fun ParentDashboard(
             }
             item { UsageDashboardCard(state, viewModel) }
             item { ParentFocusRewardsCard(state, viewModel) }
+            item { ParentContractAndGoalsCard(state, viewModel) }
             item { ParentAiInsightsCard(state) }
             item { ParentDigitalBiomarkersCard(state) }
             item { ParentAiRecommendationsCard(state, viewModel) }
+        }
+    }
+}
+
+internal fun formatActiveAppUsageDetail(
+    activePackage: String,
+    entries: List<com.guardianai.app.data.UsageEntryDto>,
+): String {
+    val match = entries.firstOrNull {
+        it.package_name.equals(activePackage, ignoreCase = true)
+    } ?: return "Just opened"
+    val duration = formatMinutes(match.duration_mins)
+    val opens = match.launch_count
+    return if (opens != null) {
+        "$duration today · $opens ${if (opens == 1) "open" else "opens"}"
+    } else {
+        "$duration today"
+    }
+}
+
+internal fun formatActiveAppRecency(
+    startedAtIso: String,
+    nowEpochMillis: Long = System.currentTimeMillis(),
+): String {
+    val startMs = try {
+        java.time.OffsetDateTime.parse(startedAtIso).toInstant().toEpochMilli()
+    } catch (_: RuntimeException) {
+        return "Active now"
+    }
+    val elapsedMins = ((nowEpochMillis - startMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        elapsedMins < 2L -> "Active now"
+        elapsedMins < 60L -> "Last seen $elapsedMins min ago"
+        else -> {
+            val hours = elapsedMins / 60L
+            if (hours == 1L) "Last seen 1 hr ago" else "Last seen $hours hrs ago"
         }
     }
 }
@@ -1459,27 +1727,26 @@ private fun ParentFocusSummaryCard(
                             ) {}
                         }
                         Text(
-                            activeApp?.let { "Using ${it.app_name}" }
-                                ?: "No active app",
+                            activeApp?.let { app ->
+                                val label = app.app_name.ifBlank { app.package_name }
+                                "Using $label"
+                            } ?: "Idle / on Home",
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        state.childUsage?.let {
-                            "${formatMinutes(it.total_mins)} screen time"
-                        } ?: "Screen time unavailable",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        state.childUsage?.unlock_count_today?.let {
-                            "$it unlocks today"
-                        } ?: "— unlocks today",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    activeApp?.let { app ->
+                        val appDetail = formatActiveAppUsageDetail(
+                            activePackage = app.package_name,
+                            entries = state.childUsage?.entries.orEmpty(),
+                        )
+                        Text(
+                            "${formatActiveAppRecency(app.started_at)} · $appDetail",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GuardianPalette.Teal,
+                        )
+                    }
                 }
                 if (unreviewedCount > 0) {
                     TextButton(

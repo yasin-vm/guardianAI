@@ -101,6 +101,11 @@ class RewardStatus(str, Enum):
     APPROVED = "APPROVED"
 
 
+class WeeklyGoalType(str, Enum):
+    FOCUS_MINUTES = "FOCUS_MINUTES"
+    COMPLETED_SESSIONS = "COMPLETED_SESSIONS"
+
+
 class ScheduleType(str, Enum):
     BEDTIME = "BEDTIME"
     SCHOOL = "SCHOOL"
@@ -711,3 +716,46 @@ class Reward(SQLModel, table=True):
     granted_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
     approved_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# Milestone 9 (Part 2): Family Digital Contract & Weekly Goals
+# --------------------------------------------------------------------------
+
+
+class FamilyAgreementRule(SQLModel, table=True):
+    __tablename__ = "family_agreement_rules"
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    title: str = Field(max_length=120)
+    category: str = Field(default="GENERAL", max_length=40)
+    description: str | None = Field(default=None, max_length=400)
+    is_active: bool = Field(default=True)
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    parent_approved_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    agreed_by_child: bool = Field(default=False)
+    child_acknowledged_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+class WeeklyGoal(SQLModel, table=True):
+    __tablename__ = "weekly_goals"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "target_value >= 1 AND target_value <= 5000",
+            name="ck_weekly_goal_target_value",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    week_start: date = Field(index=True)
+    goal_type: WeeklyGoalType = Field(sa_type=enum_type(WeeklyGoalType))
+    target_value: int
+    created_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)

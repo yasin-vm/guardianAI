@@ -47,6 +47,8 @@ EXPECTED_TABLES = {
     "audit_log",
     "focus_sessions",
     "rewards",
+    "family_agreement_rules",
+    "weekly_goals",
 }
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"

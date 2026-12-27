@@ -32,11 +32,15 @@ class GuardianMessagingService : FirebaseMessagingService() {
             TelemetryWork.syncNow(applicationContext)
         }
         when (type) {
-            "SOS_EMERGENCY" -> showNotification(
-                title = message.notification?.title ?: "Emergency SOS",
-                body = message.notification?.body ?: "A child has sent an emergency SOS.",
-                urgent = true,
-            )
+            "SOS_EMERGENCY" -> {
+                SosAlarmPlayer.start(applicationContext)
+                showNotification(
+                    title = message.notification?.title ?: "Emergency SOS",
+                    body = message.notification?.body ?: "A child has sent an emergency SOS.",
+                    urgent = true,
+                    sosAlarm = true,
+                )
+            }
             "GEOFENCE_ENTRY" -> showNotification(
                 title = message.notification?.title ?: "Safe zone entered",
                 body = message.notification?.body ?: "A child entered a safe zone.",
@@ -79,13 +83,31 @@ class GuardianMessagingService : FirebaseMessagingService() {
         }
     }
 
-    private fun showNotification(title: String, body: String, urgent: Boolean = false) {
+    private fun showNotification(
+        title: String,
+        body: String,
+        urgent: Boolean = false,
+        sosAlarm: Boolean = false,
+    ) {
         createFamilyChannel()
-        if (urgent) ensureEmergencyChannel(this)
-        val channelId = if (urgent) EMERGENCY_CHANNEL_ID else FAMILY_CHANNEL_ID
+        if (sosAlarm) {
+            ensureSosAlarmChannel(this)
+        } else if (urgent) {
+            ensureEmergencyChannel(this)
+        }
+        val channelId = when {
+            sosAlarm -> SOS_ALARM_CHANNEL_ID
+            urgent -> EMERGENCY_CHANNEL_ID
+            else -> FAMILY_CHANNEL_ID
+        }
         val notificationId = if (urgent) System.currentTimeMillis().toInt() else FAMILY_NOTIFICATION_ID
         val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (sosAlarm) {
+                putExtra(MainActivity.EXTRA_OPEN_SOS_ALERT, true)
+            }
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -93,15 +115,19 @@ class GuardianMessagingService : FirebaseMessagingService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+        val builder = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(if (sosAlarm) android.R.drawable.ic_dialog_alert else android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(!sosAlarm)
+            .setPriority(if (sosAlarm) NotificationCompat.PRIORITY_MAX else if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
-            .build()
+        if (sosAlarm) {
+            builder.setOngoing(true)
+            builder.setFullScreenIntent(pendingIntent, true)
+        }
+        val notification = builder.build()
         try {
             NotificationManagerCompat.from(this).notify(notificationId, notification)
         } catch (_: SecurityException) {
@@ -123,17 +149,22 @@ class GuardianMessagingService : FirebaseMessagingService() {
     companion object {
         private const val FAMILY_CHANNEL_ID = "guardian_family_updates"
         private const val EMERGENCY_CHANNEL_ID = "guardian_emergency_alerts"
+        private const val SOS_ALARM_CHANNEL_ID = "guardian_sos_alarm_v2"
         private const val FAMILY_NOTIFICATION_ID = 5102
         private const val SOS_NOTIFICATION_ID_BASE = 0x53000000
 
         fun showLocalSosNotification(context: Context, sosId: Int): Boolean {
             val appContext = context.applicationContext
-            ensureEmergencyChannel(appContext)
+            ensureSosAlarmChannel(appContext)
+            SosAlarmPlayer.start(appContext)
             val notificationManager = NotificationManagerCompat.from(appContext)
             if (!notificationManager.areNotificationsEnabled()) return false
             val notificationId = SOS_NOTIFICATION_ID_BASE + sosId
             val launchIntent = Intent(appContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(MainActivity.EXTRA_OPEN_SOS_ALERT, true)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             val pendingIntent = PendingIntent.getActivity(
                 appContext,
@@ -141,17 +172,18 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val notification = NotificationCompat.Builder(appContext, EMERGENCY_CHANNEL_ID)
+            val notification = NotificationCompat.Builder(appContext, SOS_ALARM_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle("Emergency SOS")
                 .setContentText("An active emergency SOS needs your attention.")
                 .setContentIntent(pendingIntent)
+                .setFullScreenIntent(pendingIntent, true)
                 .setAutoCancel(false)
                 .setOngoing(true)
-                .setOnlyAlertOnce(true)
+                .setOnlyAlertOnce(false)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
                 .build()
             return try {
                 notificationManager.notify(notificationId, notification)
@@ -162,12 +194,44 @@ class GuardianMessagingService : FirebaseMessagingService() {
         }
 
         fun cancelLocalSosNotification(context: Context, sosId: Int) {
+            SosAlarmPlayer.stop()
             val notificationId = SOS_NOTIFICATION_ID_BASE + sosId
             try {
                 NotificationManagerCompat.from(context.applicationContext)
                     .cancel(notificationId)
             } catch (_: SecurityException) {
                 // Notification permission is optional; resolving the SOS must still succeed.
+            }
+        }
+
+        private fun ensureSosAlarmChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val channel = NotificationChannel(
+                    SOS_ALARM_CHANNEL_ID,
+                    "SOS emergency alarm",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Loud alarm for active child Emergency SOS alerts."
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 600, 200, 600, 200, 800)
+                    try {
+                        setBypassDnd(true)
+                    } catch (_: SecurityException) {
+                        // DND bypass requires user/system permission; alarm stream still plays.
+                    }
+                    setSound(
+                        alarmUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                }
+                context.getSystemService(NotificationManager::class.java)
+                    .createNotificationChannel(channel)
             }
         }
 

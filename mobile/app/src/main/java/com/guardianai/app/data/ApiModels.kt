@@ -957,3 +957,60 @@ data class FocusRewardsSummaryDto(
     val sessions: List<FocusSessionDto> = emptyList(),
     val rewards: List<RewardDto> = emptyList(),
 )
+
+@Serializable
+data class ContractRuleDto(
+    val id: Int,
+    val family_id: Int,
+    val child_user_id: Int? = null,
+    val title: String,
+    val category: String = "GENERAL",
+    val description: String? = null,
+    val is_active: Boolean = true,
+    val parent_approved_at: String? = null,
+    val agreed_by_child: Boolean = false,
+    val child_acknowledged_at: String? = null,
+    val created_at: String,
+    val updated_at: String,
+)
+
+@Serializable
+data class ContractRuleCreateRequest(
+    val title: String,
+    val category: String = "GENERAL",
+    val description: String? = null,
+    val child_user_id: Int? = null,
+)
+
+@Serializable
+data class ContractRuleUpdateRequest(
+    val title: String? = null,
+    val category: String? = null,
+    val description: String? = null,
+    val is_active: Boolean? = null,
+)
+
+@Serializable
+data class ContractAcknowledgeRequest(
+    val agreed: Boolean = true,
+)
+
+@Serializable
+data class WeeklyGoalDto(
+    val id: Int,
+    val child_user_id: Int,
+    val week_start: String,
+    val goal_type: String,
+    val target_value: Int,
+    val current_value: Int = 0,
+    val progress_percent: Int = 0,
+    val completed: Boolean = false,
+    val created_at: String,
+    val updated_at: String,
+)
+
+@Serializable
+data class WeeklyGoalCreateRequest(
+    val goal_type: String = "FOCUS_MINUTES",
+    val target_value: Int,
+)

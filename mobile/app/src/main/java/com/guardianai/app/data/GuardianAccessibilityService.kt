@@ -1,12 +1,15 @@
 package com.guardianai.app.data
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.content.Intent
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import com.guardianai.app.GuardianApplication
+import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.ui.BlockedAppActivity
 import com.guardianai.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -23,7 +27,10 @@ class GuardianAccessibilityService : AccessibilityService() {
     private val lastEventAt = ConcurrentHashMap<String, Long>()
     private val restrictedPackages = ConcurrentHashMap.newKeySet<String>()
     private var ruleObserverJob: Job? = null
+    private var activeAppPushJob: Job? = null
     private var observedChildUserId: Int? = null
+    @Volatile
+    private var lastReportedActivePackage: String? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -49,10 +56,23 @@ class GuardianAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (!isScreenInteractiveAndUnlocked()) {
+                return
+            }
+        }
+
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             lastKnownForegroundPackage == null
         ) {
             lastKnownForegroundPackage = rawPackage
+        }
+
+        val homePkg = UsageCollector.homeLauncherPackage(this)
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val isRealLaunchableApp = isLaunchableUserApp(rawPackage, homePkg)
+            val nextActivePkg = if (isRealLaunchableApp) rawPackage else null
+            scheduleActiveAppPush(nextActivePkg)
         }
 
         if (rawPackage == packageName) return
@@ -60,9 +80,17 @@ class GuardianAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         val childUserId = (application as GuardianApplication).container.tokenStore.currentSession()
             ?.takeIf { it.role == UserRole.CHILD }?.userId
-        if (childUserId != null) {
+        val rootPackage = rootInActiveWindow?.packageName?.toString()?.takeIf(String::isNotBlank)
+        if (childUserId != null &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            isScreenInteractiveAndUnlocked() &&
+            lastKnownForegroundPackage != packageName &&
+            isLaunchableUserApp(rawPackage, homePkg)
+        ) {
             val focusEndsAt = FocusSessionStore.activeEndsAtMillis(this, childUserId)
-            if (focusEndsAt != null && !FocusSessionStore.isFocusExemptPackage(rawPackage, packageName)) {
+            if (focusEndsAt != null &&
+                !FocusSessionStore.isFocusExemptPackage(rawPackage, packageName, homePkg)
+            ) {
                 val lastRedirect = lastFocusRedirectAt
                 if (now - lastRedirect >= FOCUS_REDIRECT_DEBOUNCE_MS) {
                     lastFocusRedirectAt = now
@@ -135,20 +163,32 @@ class GuardianAccessibilityService : AccessibilityService() {
         val container = (application as GuardianApplication).container
         val childUserId = container.tokenStore.currentSession()
             ?.takeIf { it.role == UserRole.CHILD }?.userId ?: return
+        val homePkg = UsageCollector.homeLauncherPackage(this)
         val focusEndsAt = FocusSessionStore.activeEndsAtMillis(this, childUserId)
-        if (focusEndsAt != null && !FocusSessionStore.isFocusExemptPackage(targetPackage, packageName)) {
-            Log.d(
-                BLOCK_LOG_TAG,
-                "Focus Mode active (observer); redirecting pkg=$targetPackage back to GuardianAI",
-            )
-            val focusIntent = Intent(this, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_FOCUS_MODE, true)
-                .addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+        val rootPackage = rootInActiveWindow?.packageName?.toString()?.takeIf(String::isNotBlank)
+        if (focusEndsAt != null &&
+            isScreenInteractiveAndUnlocked() &&
+            lastKnownForegroundPackage != packageName &&
+            (rootPackage == null || rootPackage == targetPackage) &&
+            isLaunchableUserApp(targetPackage, homePkg) &&
+            !FocusSessionStore.isFocusExemptPackage(targetPackage, packageName, homePkg)
+        ) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastFocusRedirectAt >= FOCUS_REDIRECT_DEBOUNCE_MS) {
+                lastFocusRedirectAt = now
+                Log.d(
+                    BLOCK_LOG_TAG,
+                    "Focus Mode active (observer); redirecting pkg=$targetPackage back to GuardianAI",
                 )
-            startActivity(focusIntent)
+                val focusIntent = Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_OPEN_FOCUS_MODE, true)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                    )
+                startActivity(focusIntent)
+            }
             return
         }
         val dao = container.database.telemetryDao()
@@ -193,6 +233,41 @@ class GuardianAccessibilityService : AccessibilityService() {
         startActivity(intent)
     }
 
+    private fun scheduleActiveAppPush(nextPackage: String?) {
+        if (nextPackage == lastReportedActivePackage) return
+        activeAppPushJob?.cancel()
+        activeAppPushJob = serviceScope.launch {
+            delay(ACTIVE_APP_DEBOUNCE_MS)
+            if (nextPackage == lastReportedActivePackage) return@launch
+            try {
+                UsageSyncRepository.syncActiveApp(this@GuardianAccessibilityService, nextPackage)
+                lastReportedActivePackage = nextPackage
+                Log.d(BLOCK_LOG_TAG, "Pushed active app update: pkg=${nextPackage ?: "IDLE"}")
+            } catch (error: Exception) {
+                Log.d(BLOCK_LOG_TAG, "Skipped active app push: ${error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun isScreenInteractiveAndUnlocked(): Boolean {
+        val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+        val keyguardManager = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+        val interactive = powerManager?.isInteractive != false
+        val locked = keyguardManager?.isKeyguardLocked == true
+        return interactive && !locked
+    }
+
+    private fun isLaunchableUserApp(pkg: String, homePkg: String?): Boolean {
+        if (pkg.isBlank() || pkg == packageName || pkg == homePkg) return false
+        if (pkg in FocusSessionStore.IGNORED_SYSTEM_PACKAGES) return false
+        if (pkg in imePackages()) return false
+        return try {
+            packageManager.getLaunchIntentForPackage(pkg) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun imePackages(): Set<String> = try {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.enabledInputMethodList?.map { it.packageName }.orEmpty().toSet()
@@ -203,6 +278,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        activeAppPushJob?.cancel()
         ruleObserverJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -212,7 +288,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         const val TAG = "GuardianAccessibility"
         private const val BLOCK_LOG_TAG = "GuardianBlock"
         const val EVENT_DEBOUNCE_MS = 1_000L
-        private const val FOCUS_REDIRECT_DEBOUNCE_MS = 400L
+        private const val FOCUS_REDIRECT_DEBOUNCE_MS = 1_000L
+        private const val ACTIVE_APP_DEBOUNCE_MS = 3_000L
 
         @Volatile
         private var lastFocusRedirectAt: Long = 0L

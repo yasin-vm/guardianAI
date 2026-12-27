@@ -22,10 +22,11 @@ import com.guardianai.app.ui.theme.GuardianTheme
 
 class MainActivity : ComponentActivity() {
     private val openFocusNonce = mutableLongStateOf(0L)
+    private val openSosNonce = mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        handleFocusIntent(intent)
+        handleLaunchIntent(intent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -36,25 +37,34 @@ class MainActivity : ComponentActivity() {
             val guardianViewModel: GuardianViewModel = viewModel(
                 factory = GuardianViewModel.Factory(application),
             )
-            val nonce by openFocusNonce
-            GuardianApp(guardianViewModel, openFocusNonce = nonce)
+            val focusNonce by openFocusNonce
+            val sosNonce by openSosNonce
+            GuardianApp(
+                guardianViewModel,
+                openFocusNonce = focusNonce,
+                openSosNonce = sosNonce,
+            )
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleFocusIntent(intent)
+        handleLaunchIntent(intent)
     }
 
-    private fun handleFocusIntent(intent: Intent?) {
+    private fun handleLaunchIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_OPEN_FOCUS_MODE, false) == true) {
             openFocusNonce.longValue = System.currentTimeMillis()
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_SOS_ALERT, false) == true) {
+            openSosNonce.longValue = System.currentTimeMillis()
         }
     }
 
     companion object {
         const val EXTRA_OPEN_FOCUS_MODE = "com.guardianai.app.extra.OPEN_FOCUS_MODE"
+        const val EXTRA_OPEN_SOS_ALERT = "com.guardianai.app.extra.OPEN_SOS_ALERT"
     }
 }
 
@@ -62,6 +72,7 @@ class MainActivity : ComponentActivity() {
 private fun GuardianApp(
     viewModel: GuardianViewModel,
     openFocusNonce: Long = 0L,
+    openSosNonce: Long = 0L,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     GuardianTheme {
@@ -76,7 +87,7 @@ private fun GuardianApp(
                 session.role == UserRole.CHILD ->
                     ChildHomeScreen(state, viewModel, openFocusNonce = openFocusNonce)
                 session.role == UserRole.PARENT ->
-                    ParentHomeScreen(state, viewModel)
+                    ParentHomeScreen(state, viewModel, openSosNonce = openSosNonce)
                 else -> Box(modifier = Modifier.fillMaxSize())
             }
         }

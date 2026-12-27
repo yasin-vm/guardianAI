@@ -1,14 +1,17 @@
 package com.guardianai.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -41,7 +44,8 @@ import kotlinx.coroutines.delay
 import java.time.OffsetDateTime
 import java.util.Locale
 
-private val FOCUS_PRESET_MINUTES = listOf(15, 25, 45)
+private val FOCUS_PRESET_MINUTES = listOf(15, 25, 45, 60, 90)
+private const val CUSTOM_DURATION_SENTINEL = -1
 
 internal fun remainingFocusSeconds(
     startedAtIso: String,
@@ -57,6 +61,16 @@ internal fun remainingFocusSeconds(
     return ((endEpochMillis - nowEpochMillis) / 1000L).coerceAtLeast(0L)
 }
 
+internal fun isFocusSessionExpired(
+    status: String,
+    startedAtIso: String,
+    durationMins: Int,
+    nowEpochMillis: Long = System.currentTimeMillis(),
+): Boolean {
+    if (!status.equals("ACTIVE", ignoreCase = true)) return false
+    return remainingFocusSeconds(startedAtIso, durationMins, nowEpochMillis) == 0L
+}
+
 internal fun formatFocusCountdown(remainingSeconds: Long): String {
     val safeSeconds = remainingSeconds.coerceAtLeast(0L)
     val mins = safeSeconds / 60L
@@ -64,16 +78,18 @@ internal fun formatFocusCountdown(remainingSeconds: Long): String {
     return String.format(Locale.US, "%02d:%02d", mins, secs)
 }
 
-internal fun focusStatusLabel(status: String): String = when (status.uppercase(Locale.ROOT)) {
-    "COMPLETED" -> "Completed"
-    "CANCELLED" -> "Ended Early"
-    "ACTIVE" -> "Focusing Now"
-    else -> status
-}
+internal fun focusStatusLabel(status: String, expired: Boolean = false): String =
+    when (status.uppercase(Locale.ROOT)) {
+        "COMPLETED" -> "Completed"
+        "CANCELLED" -> "Ended Early"
+        "ACTIVE" -> if (expired) "Expired" else "Focusing Now"
+        else -> status
+    }
 
 internal fun formatElapsedFocusDuration(
     startedAtIso: String,
     endedAtIso: String?,
+    plannedDurationMins: Int? = null,
 ): String? {
     if (endedAtIso.isNullOrBlank()) return null
     val startMs = try {
@@ -86,7 +102,12 @@ internal fun formatElapsedFocusDuration(
     } catch (_: RuntimeException) {
         return null
     }
-    val totalSecs = ((endMs - startMs) / 1_000L).coerceAtLeast(0L)
+    val rawSecs = ((endMs - startMs) / 1_000L).coerceAtLeast(0L)
+    val totalSecs = if (plannedDurationMins != null && plannedDurationMins > 0) {
+        rawSecs.coerceAtMost(plannedDurationMins * 60L)
+    } else {
+        rawSecs
+    }
     val mins = totalSecs / 60L
     val secs = totalSecs % 60L
     return when {
@@ -104,6 +125,9 @@ fun ChildFocusModeAndRewardsCard(
     val summary = state.childFocusSummary
     val activeSession = summary?.active_session
     var selectedMinutes by rememberSaveable { mutableIntStateOf(25) }
+    var customMinutesText by rememberSaveable { mutableStateOf("30") }
+    var customError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showEndEarlyConfirm by rememberSaveable(activeSession?.id) { mutableStateOf(false) }
     var remainingSeconds by rememberSaveable(activeSession?.id) {
         mutableLongStateOf(
             activeSession?.let {
@@ -138,17 +162,10 @@ fun ChildFocusModeAndRewardsCard(
             ) {
                 Text("Focus Mode", style = MaterialTheme.typography.titleMedium)
                 StatusPill(
-                    label = "${summary?.available_points ?: 0} pts available",
-                    active = (summary?.available_points ?: 0) > 0,
+                    label = "${summary?.completed_sessions_count ?: 0} completed",
+                    active = activeSession != null,
                 )
             }
-            Text(
-                text = "Earned ${summary?.total_points ?: 0} pts total · " +
-                    "${summary?.completed_sessions_count ?: 0} completed session" +
-                    if ((summary?.completed_sessions_count ?: 0) == 1) "" else "s",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             if (activeSession != null) {
                 Surface(
@@ -177,13 +194,11 @@ fun ChildFocusModeAndRewardsCard(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "${activeSession.duration_mins} min goal · +${activeSession.duration_mins} pts when finished",
+                            text = "${activeSession.duration_mins} min focus session",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { viewModel.completeFocusSession(activeSession.id) },
                                 enabled = !state.busy,
@@ -191,25 +206,33 @@ fun ChildFocusModeAndRewardsCard(
                                 Text("Complete")
                             }
                             OutlinedButton(
-                                onClick = { viewModel.cancelFocusSession(activeSession.id) },
+                                onClick = { showEndEarlyConfirm = true },
                                 enabled = !state.busy,
                             ) {
-                                Text("Cancel")
+                                Text("End Focus Early")
                             }
                         }
                     }
                 }
             } else {
                 Text(
-                    "Pick a focus timer to earn 1 point per minute:",
+                    "Choose a distraction-free focus session:",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FOCUS_PRESET_MINUTES.forEach { mins ->
                         FilterChip(
                             selected = selectedMinutes == mins,
-                            onClick = { selectedMinutes = mins },
+                            onClick = {
+                                selectedMinutes = mins
+                                customError = null
+                            },
                             label = { Text("$mins min") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GuardianPalette.Teal.copy(alpha = 0.16f),
@@ -217,57 +240,91 @@ fun ChildFocusModeAndRewardsCard(
                             ),
                         )
                     }
+                    FilterChip(
+                        selected = selectedMinutes == CUSTOM_DURATION_SENTINEL,
+                        onClick = {
+                            selectedMinutes = CUSTOM_DURATION_SENTINEL
+                            customError = null
+                        },
+                        label = { Text("Custom") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = GuardianPalette.Teal.copy(alpha = 0.16f),
+                            selectedLabelColor = GuardianPalette.Teal,
+                        ),
+                    )
+                }
+                if (selectedMinutes == CUSTOM_DURATION_SENTINEL) {
+                    OutlinedTextField(
+                        value = customMinutesText,
+                        onValueChange = {
+                            customMinutesText = it.filter(Char::isDigit).take(3)
+                            customError = null
+                        },
+                        label = { Text("Custom duration (5–180 min)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    customError?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                val startMins = if (selectedMinutes == CUSTOM_DURATION_SENTINEL) {
+                    customMinutesText.toIntOrNull()
+                } else {
+                    selectedMinutes
                 }
                 Button(
-                    onClick = { viewModel.startFocusSession(selectedMinutes) },
+                    onClick = {
+                        if (startMins == null || startMins !in 5..180) {
+                            customError = "Enter a duration between 5 and 180 minutes."
+                        } else {
+                            customError = null
+                            viewModel.startFocusSession(startMins)
+                        }
+                    },
                     enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Start $selectedMinutes min Focus")
-                }
-            }
-
-            val rewards = summary?.rewards.orEmpty()
-            Text("Rewards", style = MaterialTheme.typography.titleSmall)
-            if (rewards.isEmpty()) {
-                Text(
-                    "No rewards yet. Complete focus sessions and check back with your parent.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                rewards.take(5).forEach { reward ->
-                    val approved = reward.status.equals("APPROVED", ignoreCase = true)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(reward.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "+${reward.bonus_mins} min · ${reward.points_cost} pts",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            StatusPill(
-                                label = if (approved) "Approved" else "Pending",
-                                active = approved,
-                            )
-                        }
-                    }
+                    Text(
+                        if (startMins != null && startMins in 5..180) {
+                            "Start $startMins min Focus"
+                        } else {
+                            "Start Focus"
+                        },
+                    )
                 }
             }
         }
+    }
+
+    if (showEndEarlyConfirm && activeSession != null) {
+        AlertDialog(
+            onDismissRequest = { showEndEarlyConfirm = false },
+            title = { Text("End Focus Early?") },
+            text = {
+                Text("If you leave now, this session will be marked as ended early for your parent.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEndEarlyConfirm = false
+                        viewModel.cancelFocusSession(activeSession.id)
+                    },
+                ) {
+                    Text("End Early")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndEarlyConfirm = false }) {
+                    Text("Keep Focusing")
+                }
+            },
+        )
     }
 }
 
@@ -278,11 +335,7 @@ fun ParentFocusRewardsCard(
 ) {
     val child = state.selectedChild ?: return
     val summary = state.parentFocusSummary
-    var showAddForm by rememberSaveable(child.id) { mutableStateOf(false) }
-    var title by rememberSaveable(child.id) { mutableStateOf("") }
-    var bonusMinsText by rememberSaveable(child.id) { mutableStateOf("15") }
-    var pointsCostText by rememberSaveable(child.id) { mutableStateOf("25") }
-    var formError by rememberSaveable(child.id) { mutableStateOf<String?>(null) }
+    val recentSessions = summary?.sessions.orEmpty().take(5)
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -294,44 +347,45 @@ fun ParentFocusRewardsCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Focus & Rewards", style = MaterialTheme.typography.titleMedium)
+                Text("Focus Sessions", style = MaterialTheme.typography.titleMedium)
                 StatusPill(
-                    label = "${summary?.available_points ?: 0} / ${summary?.total_points ?: 0} pts",
-                    active = (summary?.total_points ?: 0) > 0,
+                    label = "${summary?.completed_sessions_count ?: 0} completed",
+                    active = (summary?.completed_sessions_count ?: 0) > 0,
                 )
             }
-            Text(
-                text = "${child.name} completed ${summary?.completed_sessions_count ?: 0} focus session" +
-                    if ((summary?.completed_sessions_count ?: 0) == 1) "" else "s" + ".",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            val recentSessions = summary?.sessions.orEmpty().take(5)
-            if (recentSessions.isNotEmpty()) {
-                Text("Recent focus sessions", style = MaterialTheme.typography.labelLarge)
+            if (recentSessions.isEmpty()) {
+                Text(
+                    "No focus sessions recorded for ${child.name} yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
                 recentSessions.forEach { session ->
                     val statusUpper = session.status.uppercase(Locale.ROOT)
-                    val statusColor = when (statusUpper) {
-                        "COMPLETED" -> GuardianPalette.Teal
-                        "CANCELLED" -> Color(0xFFB45309)
-                        "ACTIVE" -> Color(0xFF2563EB)
+                    val expired = isFocusSessionExpired(
+                        status = session.status,
+                        startedAtIso = session.started_at,
+                        durationMins = session.duration_mins,
+                    )
+                    val statusColor = when {
+                        expired -> Color(0xFF6B7280)
+                        statusUpper == "COMPLETED" -> GuardianPalette.Teal
+                        statusUpper == "CANCELLED" -> Color(0xFFB45309)
+                        statusUpper == "ACTIVE" -> Color(0xFF2563EB)
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     val actualElapsed = formatElapsedFocusDuration(
-                        session.started_at,
-                        session.ended_at,
+                        startedAtIso = session.started_at,
+                        endedAtIso = session.ended_at,
+                        plannedDurationMins = session.duration_mins,
                     )
                     val timeDetail = buildString {
                         append("${session.duration_mins} min")
                         if (actualElapsed != null) {
-                            append(" · actual $actualElapsed")
+                            append(" · elapsed $actualElapsed")
+                        } else if (expired) {
+                            append(" · past end time")
                         }
-                    }
-                    val pointsText = if (statusUpper == "COMPLETED") {
-                        "+${session.points_earned} pts"
-                    } else {
-                        "0 pts"
                     }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -339,186 +393,32 @@ fun ParentFocusRewardsCard(
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            Surface(
+                                shape = CircleShape,
+                                color = statusColor.copy(alpha = 0.14f),
+                                contentColor = statusColor,
+                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.30f)),
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = statusColor.copy(alpha = 0.14f),
-                                        contentColor = statusColor,
-                                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.30f)),
-                                    ) {
-                                        Text(
-                                            text = focusStatusLabel(session.status),
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                        )
-                                    }
-                                    Text(
-                                        text = pointsText,
-                                        style = MaterialTheme.typography.labelMedium,
+                                Text(
+                                    text = focusStatusLabel(session.status, expired = expired),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (statusUpper == "COMPLETED") {
-                                            GuardianPalette.Teal
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                                Text(
-                                    text = "$timeDetail · ${formatLocalTimestamp(session.started_at)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
                                 )
                             }
+                            Text(
+                                text = "$timeDetail · ${formatLocalTimestamp(session.started_at)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                    }
-                }
-            }
-
-            val rewards = summary?.rewards.orEmpty().take(5)
-            if (rewards.isNotEmpty()) {
-                Text("Rewards", style = MaterialTheme.typography.labelLarge)
-                rewards.forEach { reward ->
-                    val approved = reward.status.equals("APPROVED", ignoreCase = true)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(reward.title, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "+${reward.bonus_mins} min · ${reward.points_cost} pts",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (approved) {
-                                StatusPill(label = "Approved", active = true)
-                            } else {
-                                TextButton(
-                                    onClick = { viewModel.approveReward(reward.id) },
-                                    enabled = !state.busy,
-                                ) {
-                                    Text("Approve")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!showAddForm) {
-                OutlinedButton(
-                    onClick = {
-                        formError = null
-                        showAddForm = true
-                    },
-                    enabled = !state.busy,
-                ) {
-                    Text("+ Add Reward")
-                }
-            } else {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = {
-                        title = it.take(120)
-                        formError = null
-                    },
-                    label = { Text("Reward title (e.g., Extra screen time)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = bonusMinsText,
-                        onValueChange = {
-                            bonusMinsText = it.filter(Char::isDigit).take(3)
-                            formError = null
-                        },
-                        label = { Text("Bonus min") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = pointsCostText,
-                        onValueChange = {
-                            pointsCostText = it.filter(Char::isDigit).take(4)
-                            formError = null
-                        },
-                        label = { Text("Points cost") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                formError?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val trimmedTitle = title.trim()
-                            val bonusMins = bonusMinsText.toIntOrNull()
-                            val pointsCost = pointsCostText.toIntOrNull()
-                            when {
-                                trimmedTitle.isEmpty() -> formError = "Enter a reward title."
-                                bonusMins == null || bonusMins !in 0..240 -> formError = "Bonus minutes must be 0–240."
-                                pointsCost == null || pointsCost !in 0..10_000 -> formError = "Points cost must be 0–10,000."
-                                else -> {
-                                    viewModel.createReward(
-                                        title = trimmedTitle,
-                                        bonusMins = bonusMins,
-                                        pointsCost = pointsCost,
-                                        autoApprove = true,
-                                    )
-                                    title = ""
-                                    bonusMinsText = "15"
-                                    pointsCostText = "25"
-                                    formError = null
-                                    showAddForm = false
-                                }
-                            }
-                        },
-                        enabled = !state.busy,
-                    ) {
-                        Text("Save Reward")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            formError = null
-                            showAddForm = false
-                        },
-                        enabled = !state.busy,
-                    ) {
-                        Text("Cancel")
                     }
                 }
             }

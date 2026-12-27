@@ -272,3 +272,201 @@ def test_cross_family_and_role_guards(client: TestClient):
         ).status_code
         == 422
     )
+
+
+def test_family_digital_contract_crud_ack_and_guards(client: TestClient):
+    fam_a = _create_family(client, "con_a")
+    fam_b = _create_family(client, "con_b")
+
+    # Parent creates a family-wide contract rule
+    created = client.post(
+        "/wellbeing/contract",
+        json={
+            "title": "No phones at dinner",
+            "category": "FAMILY",
+            "description": "Keep phones charging during dinner time.",
+        },
+        headers=fam_a["parent_headers"],
+    )
+    assert created.status_code == 201
+    rule = created.json()
+    rule_id = rule["id"]
+    assert rule["is_active"] is True
+    assert rule["agreed_by_child"] is False
+    assert rule["parent_approved_at"] is not None
+
+    # Child lists and acknowledges
+    my_rules = client.get("/wellbeing/contract/my", headers=fam_a["child_headers"])
+    assert my_rules.status_code == 200
+    assert len(my_rules.json()) == 1
+
+    ack = client.post(
+        f"/wellbeing/contract/{rule_id}/acknowledge",
+        json={"agreed": True},
+        headers=fam_a["child_headers"],
+    )
+    assert ack.status_code == 200
+    assert ack.json()["agreed_by_child"] is True
+    assert ack.json()["child_acknowledged_at"] is not None
+
+    # Child can un-agree
+    unack = client.post(
+        f"/wellbeing/contract/{rule_id}/acknowledge",
+        json={"agreed": False},
+        headers=fam_a["child_headers"],
+    )
+    assert unack.status_code == 200
+    assert unack.json()["agreed_by_child"] is False
+    assert unack.json()["child_acknowledged_at"] is None
+
+    # Cross-family guards (404)
+    assert (
+        client.patch(
+            f"/wellbeing/contract/{rule_id}",
+            json={"is_active": False},
+            headers=fam_b["parent_headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/wellbeing/contract/{rule_id}",
+            headers=fam_b["parent_headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/wellbeing/contract/{rule_id}/acknowledge",
+            json={"agreed": True},
+            headers=fam_b["child_headers"],
+        ).status_code
+        == 404
+    )
+
+    # Role checks (403)
+    assert (
+        client.post(
+            "/wellbeing/contract",
+            json={"title": "Child rule"},
+            headers=fam_a["child_headers"],
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/wellbeing/contract/{rule_id}/acknowledge",
+            json={"agreed": True},
+            headers=fam_a["parent_headers"],
+        ).status_code
+        == 403
+    )
+
+    # Parent disables rule -> hidden from child's /contract/my
+    toggled = client.patch(
+        f"/wellbeing/contract/{rule_id}",
+        json={"is_active": False},
+        headers=fam_a["parent_headers"],
+    )
+    assert toggled.status_code == 200
+    assert toggled.json()["is_active"] is False
+    assert client.get("/wellbeing/contract/my", headers=fam_a["child_headers"]).json() == []
+
+    # Parent deletes rule
+    deleted = client.delete(
+        f"/wellbeing/contract/{rule_id}", headers=fam_a["parent_headers"]
+    )
+    assert deleted.status_code == 204
+    assert client.get("/wellbeing/contract", headers=fam_a["parent_headers"]).json() == []
+
+
+def test_weekly_goals_crud_live_progress_and_guards(client: TestClient):
+    fam_a = _create_family(client, "goal_a")
+    fam_b = _create_family(client, "goal_b")
+    child_id = fam_a["child_id"]
+
+    # Create FOCUS_MINUTES goal (target 50) and COMPLETED_SESSIONS goal (target 2)
+    g1 = client.post(
+        f"/wellbeing/children/{child_id}/goals",
+        json={"goal_type": "FOCUS_MINUTES", "target_value": 50},
+        headers=fam_a["parent_headers"],
+    )
+    assert g1.status_code == 201
+    goal_id = g1.json()["id"]
+    assert g1.json()["current_value"] == 0
+    assert g1.json()["progress_percent"] == 0
+    assert g1.json()["completed"] is False
+
+    g2 = client.post(
+        f"/wellbeing/children/{child_id}/goals",
+        json={"goal_type": "COMPLETED_SESSIONS", "target_value": 2},
+        headers=fam_a["parent_headers"],
+    )
+    assert g2.status_code == 201
+
+    # Child completes one 25-min focus session
+    s = client.post(
+        "/wellbeing/focus/start",
+        json={"duration_mins": 25},
+        headers=fam_a["child_headers"],
+    ).json()
+    client.post(f"/wellbeing/focus/{s['id']}/complete", headers=fam_a["child_headers"])
+
+    my_goals = client.get("/wellbeing/goals/my", headers=fam_a["child_headers"])
+    assert my_goals.status_code == 200
+    by_type = {g["goal_type"]: g for g in my_goals.json()}
+    assert by_type["FOCUS_MINUTES"]["current_value"] == 25
+    assert by_type["FOCUS_MINUTES"]["progress_percent"] == 50
+    assert by_type["FOCUS_MINUTES"]["completed"] is False
+    assert by_type["COMPLETED_SESSIONS"]["current_value"] == 1
+    assert by_type["COMPLETED_SESSIONS"]["progress_percent"] == 50
+
+    # Parent updates target to 25 -> now completed (100%)
+    updated = client.patch(
+        f"/wellbeing/goals/{goal_id}",
+        json={"target_value": 25},
+        headers=fam_a["parent_headers"],
+    )
+    assert updated.status_code == 200
+    assert updated.json()["progress_percent"] == 100
+    assert updated.json()["completed"] is True
+
+    # Cross-family 404s and role 403s
+    assert (
+        client.get(
+            f"/wellbeing/children/{child_id}/goals",
+            headers=fam_b["parent_headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            f"/wellbeing/goals/{goal_id}",
+            json={"target_value": 10},
+            headers=fam_b["parent_headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/wellbeing/goals/{goal_id}",
+            headers=fam_b["parent_headers"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/wellbeing/children/{child_id}/goals",
+            json={"goal_type": "FOCUS_MINUTES", "target_value": 10},
+            headers=fam_a["child_headers"],
+        ).status_code
+        == 403
+    )
+
+    # Delete goal
+    assert (
+        client.delete(
+            f"/wellbeing/goals/{goal_id}", headers=fam_a["parent_headers"]
+        ).status_code
+        == 204
+    )

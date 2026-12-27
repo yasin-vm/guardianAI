@@ -66,6 +66,12 @@ import com.guardianai.app.data.FocusSessionDto
 import com.guardianai.app.data.FocusSessionStartRequest
 import com.guardianai.app.data.RewardCreateRequest
 import com.guardianai.app.data.RewardDto
+import com.guardianai.app.data.ContractRuleDto
+import com.guardianai.app.data.ContractRuleCreateRequest
+import com.guardianai.app.data.ContractRuleUpdateRequest
+import com.guardianai.app.data.ContractAcknowledgeRequest
+import com.guardianai.app.data.WeeklyGoalDto
+import com.guardianai.app.data.WeeklyGoalCreateRequest
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
 import okhttp3.HttpUrl
@@ -222,7 +228,7 @@ interface ApiService {
     @POST("location/sos/{sosId}/resolve")
     suspend fun resolveSos(
         @Path("sosId") sosId: Int,
-        @Body request: SosResolveRequest?,
+        @Body request: SosResolveRequest = SosResolveRequest(pin = null),
     ): SosEventDto
 
     @GET("location/sos/pin/status")
@@ -364,6 +370,49 @@ interface ApiService {
     suspend fun approveReward(
         @Path("rewardId") rewardId: Int,
     ): RewardDto
+
+    @GET("wellbeing/contract")
+    suspend fun getContractRules(): List<ContractRuleDto>
+
+    @POST("wellbeing/contract")
+    suspend fun createContractRule(
+        @Body request: ContractRuleCreateRequest,
+    ): ContractRuleDto
+
+    @PATCH("wellbeing/contract/{ruleId}")
+    suspend fun updateContractRule(
+        @Path("ruleId") ruleId: Int,
+        @Body request: ContractRuleUpdateRequest,
+    ): ContractRuleDto
+
+    @DELETE("wellbeing/contract/{ruleId}")
+    suspend fun deleteContractRule(@Path("ruleId") ruleId: Int)
+
+    @GET("wellbeing/contract/my")
+    suspend fun getMyContractRules(): List<ContractRuleDto>
+
+    @POST("wellbeing/contract/{ruleId}/acknowledge")
+    suspend fun acknowledgeContractRule(
+        @Path("ruleId") ruleId: Int,
+        @Body request: ContractAcknowledgeRequest,
+    ): ContractRuleDto
+
+    @GET("wellbeing/goals/my")
+    suspend fun getMyWeeklyGoals(): List<WeeklyGoalDto>
+
+    @GET("wellbeing/children/{childUserId}/goals")
+    suspend fun getChildWeeklyGoals(
+        @Path("childUserId") childUserId: Int,
+    ): List<WeeklyGoalDto>
+
+    @POST("wellbeing/children/{childUserId}/goals")
+    suspend fun saveChildWeeklyGoal(
+        @Path("childUserId") childUserId: Int,
+        @Body request: WeeklyGoalCreateRequest,
+    ): WeeklyGoalDto
+
+    @DELETE("wellbeing/goals/{goalId}")
+    suspend fun deleteWeeklyGoal(@Path("goalId") goalId: Int)
 }
 
 class ApiClient(tokenStore: TokenStore) {

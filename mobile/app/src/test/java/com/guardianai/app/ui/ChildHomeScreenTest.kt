@@ -115,6 +115,7 @@ class ChildHomeScreenTest {
         assertEquals("Completed", focusStatusLabel("COMPLETED"))
         assertEquals("Ended Early", focusStatusLabel("CANCELLED"))
         assertEquals("Focusing Now", focusStatusLabel("ACTIVE"))
+        assertEquals("Expired", focusStatusLabel("ACTIVE", expired = true))
 
         assertEquals(
             "3 min 12 sec",
@@ -124,6 +125,22 @@ class ChildHomeScreenTest {
             "25 min",
             formatElapsedFocusDuration("2026-12-27T08:00:00Z", "2026-12-27T08:25:00Z"),
         )
+        assertEquals(
+            "15 min",
+            formatElapsedFocusDuration(
+                startedAtIso = "2026-12-27T08:00:00Z",
+                endedAtIso = "2026-12-27T09:24:00Z",
+                plannedDurationMins = 15,
+            ),
+        )
+        assertTrue(
+            isFocusSessionExpired(
+                status = "ACTIVE",
+                startedAtIso = "2026-12-27T08:00:00Z",
+                durationMins = 15,
+                nowEpochMillis = java.time.Instant.parse("2026-12-27T08:20:00Z").toEpochMilli(),
+            ),
+        )
         assertNull(formatElapsedFocusDuration("2026-12-27T08:00:00Z", null))
 
         assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.guardianai.app"))
@@ -131,8 +148,81 @@ class ChildHomeScreenTest {
         assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.incallui"))
         assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.server.telecom"))
         assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.systemui"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.miui.securitycenter"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.miui.securityadd"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.settings"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.google.android.permissioncontroller"))
+        assertTrue(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.android.packageinstaller"))
+        assertTrue(
+            com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage(
+                packageName = "com.miui.home",
+                homePackageName = "com.miui.home",
+            ),
+        )
         assertFalse(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.instagram.android"))
         assertFalse(com.guardianai.app.data.FocusSessionStore.isFocusExemptPackage("com.google.android.youtube"))
+    }
+
+    @Test
+    fun weeklyGoalLabelsAndUnitsAreReadable() {
+        assertEquals("Focus minutes", weeklyGoalLabel("FOCUS_MINUTES"))
+        assertEquals("min", weeklyGoalUnit("FOCUS_MINUTES"))
+        assertEquals("Completed sessions", weeklyGoalLabel("COMPLETED_SESSIONS"))
+        assertEquals("sessions", weeklyGoalUnit("COMPLETED_SESSIONS"))
+    }
+
+    @Test
+    fun activeAppRecencyFormatsClearly() {
+        val now = java.time.Instant.parse("2026-12-27T10:00:00Z").toEpochMilli()
+        assertEquals("Active now", formatActiveAppRecency("2026-12-27T09:59:30Z", now))
+        assertEquals("Last seen 5 min ago", formatActiveAppRecency("2026-12-27T09:55:00Z", now))
+        assertEquals("Last seen 1 hr ago", formatActiveAppRecency("2026-12-27T09:00:00Z", now))
+        assertEquals("Last seen 3 hrs ago", formatActiveAppRecency("2026-12-27T07:00:00Z", now))
+    }
+
+    @Test
+    fun activeAppUsageDetailMatchesCaseInsensitivelyAndHandlesNullOpens() {
+        val entries = listOf(
+            com.guardianai.app.data.UsageEntryDto(
+                id = 1,
+                device_id = 1,
+                app_name = "YouTube",
+                package_name = "com.google.android.youtube",
+                category = "Video",
+                duration_mins = 42,
+                recorded_at = "2026-12-27T10:00:00Z",
+                launch_count = 6,
+            ),
+            com.guardianai.app.data.UsageEntryDto(
+                id = 2,
+                device_id = 1,
+                app_name = "Notes",
+                package_name = "com.example.notes",
+                category = "Productivity",
+                duration_mins = 10,
+                recorded_at = "2026-12-27T10:00:00Z",
+                launch_count = null,
+            ),
+        )
+        assertEquals(
+            "42m today · 6 opens",
+            formatActiveAppUsageDetail("COM.GOOGLE.ANDROID.YOUTUBE", entries),
+        )
+        assertEquals(
+            "10m today",
+            formatActiveAppUsageDetail("com.example.notes", entries),
+        )
+        assertEquals(
+            "Just opened",
+            formatActiveAppUsageDetail("com.example.newapp", entries),
+        )
+    }
+
+    @Test
+    fun feedbackAutoDismissDurationMatchesTone() {
+        assertEquals(2_800L, feedbackAutoDismissMillis(FeedbackTone.SUCCESS))
+        assertEquals(2_800L, feedbackAutoDismissMillis(FeedbackTone.INFO))
+        assertEquals(4_000L, feedbackAutoDismissMillis(FeedbackTone.ERROR))
     }
 
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(

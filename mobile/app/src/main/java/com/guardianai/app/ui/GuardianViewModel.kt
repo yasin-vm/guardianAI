@@ -83,6 +83,12 @@ import com.guardianai.app.data.FocusRewardsSummaryDto
 import com.guardianai.app.data.FocusSessionStartRequest
 import com.guardianai.app.data.FocusSessionStore
 import com.guardianai.app.data.RewardCreateRequest
+import com.guardianai.app.data.ContractRuleDto
+import com.guardianai.app.data.ContractRuleCreateRequest
+import com.guardianai.app.data.ContractRuleUpdateRequest
+import com.guardianai.app.data.ContractAcknowledgeRequest
+import com.guardianai.app.data.WeeklyGoalDto
+import com.guardianai.app.data.WeeklyGoalCreateRequest
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
@@ -90,6 +96,7 @@ import com.guardianai.app.sync.FcmRegistration
 import com.guardianai.app.sync.TelemetryWork
 import com.guardianai.app.sync.GuardianNotificationListenerService
 import com.guardianai.app.sync.GuardianMessagingService
+import com.guardianai.app.sync.SosAlarmPlayer
 import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
@@ -216,6 +223,9 @@ data class GuardianUiState(
     val sosLocationUnavailable: Boolean = false,
     val childFocusSummary: FocusRewardsSummaryDto? = null,
     val parentFocusSummary: FocusRewardsSummaryDto? = null,
+    val contractRules: List<ContractRuleDto> = emptyList(),
+    val weeklyGoals: List<WeeklyGoalDto> = emptyList(),
+    val instantSosAlertActive: Boolean = false,
 )
 
 class GuardianViewModel(application: Application) : AndroidViewModel(application) {
@@ -663,6 +673,97 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun createContractRule(
+        title: String,
+        category: String = "GENERAL",
+        description: String? = null,
+    ) = runAction {
+        val created = withContext(Dispatchers.IO) {
+            container.api.createContractRule(
+                ContractRuleCreateRequest(
+                    title = title.trim(),
+                    category = category,
+                    description = description?.trim()?.takeIf(String::isNotEmpty),
+                ),
+            )
+        }
+        _state.update {
+            it.copy(
+                contractRules = listOf(created) + it.contractRules,
+                message = "Contract rule added.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun toggleContractRuleActive(ruleId: Int, isActive: Boolean) = runAction {
+        val updated = withContext(Dispatchers.IO) {
+            container.api.updateContractRule(ruleId, ContractRuleUpdateRequest(is_active = isActive))
+        }
+        _state.update {
+            it.copy(
+                contractRules = it.contractRules.map { rule ->
+                    if (rule.id == ruleId) updated else rule
+                },
+            )
+        }
+    }
+
+    fun deleteContractRule(ruleId: Int) = runAction {
+        withContext(Dispatchers.IO) { container.api.deleteContractRule(ruleId) }
+        _state.update {
+            it.copy(
+                contractRules = it.contractRules.filterNot { rule -> rule.id == ruleId },
+                message = "Contract rule removed.",
+                messageTone = FeedbackTone.INFO,
+            )
+        }
+    }
+
+    fun acknowledgeContractRule(ruleId: Int, agreed: Boolean) = runAction {
+        val updated = withContext(Dispatchers.IO) {
+            container.api.acknowledgeContractRule(ruleId, ContractAcknowledgeRequest(agreed = agreed))
+        }
+        _state.update {
+            it.copy(
+                contractRules = it.contractRules.map { rule ->
+                    if (rule.id == ruleId) updated else rule
+                },
+                message = if (agreed) "Agreement recorded." else "Agreement withdrawn.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun saveWeeklyGoal(goalType: String, targetValue: Int) = runAction {
+        val child = _state.value.selectedChild ?: return@runAction
+        val saved = withContext(Dispatchers.IO) {
+            container.api.saveChildWeeklyGoal(
+                child.id,
+                WeeklyGoalCreateRequest(goal_type = goalType, target_value = targetValue),
+            )
+        }
+        _state.update {
+            val rest = it.weeklyGoals.filterNot { g -> g.id == saved.id || g.goal_type == saved.goal_type }
+            it.copy(
+                weeklyGoals = (rest + saved).sortedBy { g -> g.goal_type },
+                message = "Weekly goal saved for ${child.name}.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun deleteWeeklyGoal(goalId: Int) = runAction {
+        withContext(Dispatchers.IO) { container.api.deleteWeeklyGoal(goalId) }
+        _state.update {
+            it.copy(
+                weeklyGoals = it.weeklyGoals.filterNot { g -> g.id == goalId },
+                message = "Weekly goal removed.",
+                messageTone = FeedbackTone.INFO,
+            )
+        }
+    }
+
     fun selectChild(child: FamilyMemberDto) = runAction {
         appUsageHistoryJob?.cancel()
         appUsageHistoryJob = null
@@ -692,6 +793,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 flaggedNotificationsPausedByConsent = false,
                 selectedChildGeofences = emptyList(),
                 parentFocusSummary = null,
+                weeklyGoals = emptyList(),
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -1356,45 +1458,119 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun resolveSos(sosId: Int) = runAction {
-        val resolved = container.api.resolveSos(sosId, null)
-        GuardianMessagingService.cancelLocalSosNotification(getApplication(), sosId)
-        _state.update { current ->
-            current.copy(
-                selectedChildSosEvents = current.selectedChildSosEvents.map {
-                    if (it.id == sosId) resolved else it
-                },
-                message = "SOS acknowledged and resolved.",
-            )
+    fun triggerInstantSosAlert() {
+        _state.update { it.copy(instantSosAlertActive = true) }
+        if (_state.value.session?.role == UserRole.PARENT) {
+            refreshParentDashboard()
         }
     }
 
-    fun resolveSosWithPin(sosId: Int, pin: String?) = runAction {
+    fun clearInstantSosAlert() {
+        _state.update { it.copy(instantSosAlertActive = false) }
+    }
+
+    fun resolveSos(
+        sosId: Int,
+        onError: ((String) -> Unit)? = null,
+        onSuccess: (() -> Unit)? = null,
+    ) = viewModelScope.launch {
+        _state.update { it.copy(busy = true, message = null) }
         try {
-            val resolved = container.api.resolveSos(
-                sosId,
-                SosResolveRequest(pin = pin),
-            )
+            val resolved = withContext(Dispatchers.IO) {
+                container.api.resolveSos(sosId, SosResolveRequest(pin = null))
+            }
+            SosAlarmPlayer.stop()
             GuardianMessagingService.cancelLocalSosNotification(getApplication(), sosId)
             _state.update { current ->
                 current.copy(
+                    busy = false,
+                    instantSosAlertActive = false,
                     selectedChildSosEvents = current.selectedChildSosEvents.map {
                         if (it.id == sosId) resolved else it
                     },
                     message = "SOS acknowledged and resolved.",
+                    messageTone = FeedbackTone.SUCCESS,
                 )
             }
-            refreshSosPinStatus()
+            onSuccess?.invoke()
         } catch (error: HttpException) {
             val message = when (error.code()) {
-                403 -> "Wrong SOS PIN. Check remaining attempts."
+                403 -> "SOS PIN required to resolve this alert."
+                404 -> "SOS alert not found or already resolved."
                 429 -> "SOS PIN is locked. Try again after the lockout expires."
                 else -> "Could not resolve the SOS (HTTP ${error.code()})."
             }
             _state.update {
-                it.copy(message = message, messageTone = FeedbackTone.ERROR)
+                it.copy(busy = false, message = message, messageTone = FeedbackTone.ERROR)
             }
-            throw CancellationException(message)
+            onError?.invoke(message)
+        } catch (_: IOException) {
+            val message = "Network error. Check your connection and try again."
+            _state.update {
+                it.copy(busy = false, message = message, messageTone = FeedbackTone.ERROR)
+            }
+            onError?.invoke(message)
+        } catch (_: SerializationException) {
+            val message = "Unexpected server response while resolving SOS."
+            _state.update {
+                it.copy(busy = false, message = message, messageTone = FeedbackTone.ERROR)
+            }
+            onError?.invoke(message)
+        }
+    }
+
+    fun resolveSosWithPin(
+        sosId: Int,
+        pin: String?,
+        onError: ((String) -> Unit)? = null,
+        onSuccess: (() -> Unit)? = null,
+    ) = viewModelScope.launch {
+        _state.update { it.copy(busy = true, message = null) }
+        try {
+            val resolved = withContext(Dispatchers.IO) {
+                container.api.resolveSos(
+                    sosId,
+                    SosResolveRequest(pin = pin),
+                )
+            }
+            SosAlarmPlayer.stop()
+            GuardianMessagingService.cancelLocalSosNotification(getApplication(), sosId)
+            _state.update { current ->
+                current.copy(
+                    busy = false,
+                    instantSosAlertActive = false,
+                    selectedChildSosEvents = current.selectedChildSosEvents.map {
+                        if (it.id == sosId) resolved else it
+                    },
+                    message = "SOS acknowledged and resolved.",
+                    messageTone = FeedbackTone.SUCCESS,
+                )
+            }
+            refreshSosPinStatus()
+            onSuccess?.invoke()
+        } catch (error: HttpException) {
+            val message = when (error.code()) {
+                403 -> "Wrong SOS PIN. Check remaining attempts."
+                404 -> "SOS alert not found or already resolved."
+                429 -> "SOS PIN is locked. Try again after the lockout expires."
+                else -> "Could not resolve the SOS (HTTP ${error.code()})."
+            }
+            _state.update {
+                it.copy(busy = false, message = message, messageTone = FeedbackTone.ERROR)
+            }
+            onError?.invoke(message)
+        } catch (_: IOException) {
+            val message = "Network error. Check your connection and try again."
+            _state.update {
+                it.copy(busy = false, message = message, messageTone = FeedbackTone.ERROR)
+            }
+            onError?.invoke(message)
+        } catch (_: SerializationException) {
+            val message = "Unexpected server response while resolving SOS."
+            _state.update {
+                it.copy(busy = false, message = message, messageTone = FeedbackTone.ERROR)
+            }
+            onError?.invoke(message)
         }
     }
 
@@ -1740,6 +1916,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         studyChatJob?.cancel()
         studyChatJob = null
         container.tokenStore.clearSession()
+        FocusSessionStore.clear(getApplication())
+        SosAlarmPlayer.stop()
         NotificationConsentStore.cache(getApplication(), false)
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync")
@@ -2179,6 +2357,30 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             childFocusSummary = _state.value.childFocusSummary
         }
+        var childContractRules: List<ContractRuleDto> = _state.value.contractRules
+        try {
+            childContractRules = withContext(Dispatchers.IO) {
+                container.api.getMyContractRules()
+            }
+        } catch (_: HttpException) {
+            // Keep last known rules on transient failure.
+        } catch (_: IOException) {
+            // Keep last known rules when offline.
+        } catch (_: SerializationException) {
+            // Keep last known rules if response differs.
+        }
+        var childWeeklyGoals: List<WeeklyGoalDto> = _state.value.weeklyGoals
+        try {
+            childWeeklyGoals = withContext(Dispatchers.IO) {
+                container.api.getMyWeeklyGoals()
+            }
+        } catch (_: HttpException) {
+            // Keep last known goals on transient failure.
+        } catch (_: IOException) {
+            // Keep last known goals when offline.
+        } catch (_: SerializationException) {
+            // Keep last known goals if response differs.
+        }
         val policies = policyResponse.effectivePolicies
         val cachedRules = saveCachedPolicies(policyResponse)
         val familyRules = withContext(Dispatchers.IO) {
@@ -2201,6 +2403,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childGlassboxRequests = childGlassboxRequests,
                 childGlassboxMessage = childGlassboxMessage,
                 childFocusSummary = childFocusSummary,
+                contractRules = childContractRules,
+                weeklyGoals = childWeeklyGoals,
                 message = null,
             )
         }
@@ -2416,6 +2620,30 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known focus summary if response differs.
         }
+        var parentContractRules: List<ContractRuleDto> = currentState.contractRules
+        try {
+            parentContractRules = withContext(Dispatchers.IO) {
+                container.api.getContractRules()
+            }
+        } catch (_: HttpException) {
+            // Keep last known rules on transient failure.
+        } catch (_: IOException) {
+            // Keep last known rules when offline.
+        } catch (_: SerializationException) {
+            // Keep last known rules if response differs.
+        }
+        var parentWeeklyGoals: List<WeeklyGoalDto> = currentState.weeklyGoals
+        try {
+            parentWeeklyGoals = withContext(Dispatchers.IO) {
+                container.api.getChildWeeklyGoals(child.id)
+            }
+        } catch (_: HttpException) {
+            // Keep last known goals on transient failure.
+        } catch (_: IOException) {
+            // Keep last known goals when offline.
+        } catch (_: SerializationException) {
+            // Keep last known goals if response differs.
+        }
 
         if (fetchHabitInsight) {
             try {
@@ -2519,6 +2747,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 selectedChildGeofences = geofences,
                 selectedChildSosEvents = sosEvents,
                 parentFocusSummary = parentFocusSummary,
+                contractRules = parentContractRules,
+                weeklyGoals = parentWeeklyGoals,
                 message = if (preserveMessage) it.message else null,
             )
         }
