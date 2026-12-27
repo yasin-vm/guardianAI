@@ -97,6 +97,19 @@ class ChildHomeScreenTest {
         assertFalse(isXiaomiFamilyDevice(manufacturer = "samsung", brand = "samsung"))
     }
 
+    @Test
+    fun focusCountdownFormatsAndClampsCleanly() {
+        assertEquals("25:00", formatFocusCountdown(1_500L))
+        assertEquals("00:59", formatFocusCountdown(59L))
+        assertEquals("00:00", formatFocusCountdown(-10L))
+        val remaining = remainingFocusSeconds(
+            startedAtIso = "2026-12-27T08:00:00Z",
+            durationMins = 25,
+            nowEpochMillis = java.time.Instant.parse("2026-12-27T08:10:00Z").toEpochMilli(),
+        )
+        assertEquals(900L, remaining)
+    }
+
     private fun policy(isBlocked: Boolean, timeLimitMins: Int?) = AppPolicyDto(
         id = 1,
         family_id = 1,

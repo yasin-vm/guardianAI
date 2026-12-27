@@ -45,6 +45,8 @@ EXPECTED_TABLES = {
     "system_logs_and_config",
     "refresh_tokens",
     "audit_log",
+    "focus_sessions",
+    "rewards",
 }
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"

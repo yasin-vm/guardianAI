@@ -904,3 +904,56 @@ fun hasGrantedConsent(
 ): Boolean = consents.any {
     it.permission_type == permission && it.status == ConsentStatus.GRANTED
 }
+
+@Serializable
+data class FocusSessionStartRequest(
+    val duration_mins: Int,
+    val blocked_packages: List<String> = emptyList(),
+)
+
+@Serializable
+data class FocusSessionDto(
+    val id: Int,
+    val child_user_id: Int,
+    val duration_mins: Int,
+    val blocked_packages: List<String> = emptyList(),
+    val status: String,
+    val points_earned: Int = 0,
+    val started_at: String,
+    val ended_at: String? = null,
+    val completed: Boolean = false,
+)
+
+@Serializable
+data class RewardCreateRequest(
+    val title: String,
+    val reason: String? = null,
+    val bonus_mins: Int = 0,
+    val points_cost: Int = 0,
+    val auto_approve: Boolean = true,
+)
+
+@Serializable
+data class RewardDto(
+    val id: Int,
+    val child_user_id: Int,
+    val title: String,
+    val reason: String? = null,
+    val bonus_mins: Int = 0,
+    val points_cost: Int = 0,
+    val status: String,
+    val granted_by: Int? = null,
+    val created_at: String,
+    val approved_at: String? = null,
+)
+
+@Serializable
+data class FocusRewardsSummaryDto(
+    val child_user_id: Int,
+    val total_points: Int = 0,
+    val available_points: Int = 0,
+    val completed_sessions_count: Int = 0,
+    val active_session: FocusSessionDto? = null,
+    val sessions: List<FocusSessionDto> = emptyList(),
+    val rewards: List<RewardDto> = emptyList(),
+)

@@ -1397,6 +1397,7 @@ private fun ParentDashboard(
                 }
             }
             item { UsageDashboardCard(state, viewModel) }
+            item { ParentFocusRewardsCard(state, viewModel) }
             item { ParentAiInsightsCard(state) }
             item { ParentDigitalBiomarkersCard(state) }
             item { ParentAiRecommendationsCard(state, viewModel) }

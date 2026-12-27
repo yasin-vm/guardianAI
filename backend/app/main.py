@@ -21,6 +21,7 @@ from app.routers import (
     requests,
     schedules,
     usage,
+    wellbeing,
 )
 
 
@@ -64,3 +65,4 @@ app.include_router(requests.router)
 app.include_router(devices.router)
 app.include_router(alerts.router)
 app.include_router(ai.router)
+app.include_router(wellbeing.router)

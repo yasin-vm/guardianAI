@@ -90,6 +90,17 @@ class AgeGroup(str, Enum):
     TEEN_15_17 = "TEEN_15_17"
 
 
+class FocusSessionStatus(str, Enum):
+    ACTIVE = "ACTIVE"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
+class RewardStatus(str, Enum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+
+
 class ScheduleType(str, Enum):
     BEDTIME = "BEDTIME"
     SCHOOL = "SCHOOL"
@@ -640,3 +651,63 @@ class AuditLog(SQLModel, table=True):
     resource: str = Field(max_length=120)
     result: AuditResult = Field(sa_type=enum_type(AuditResult))
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# Milestone 9 Focus Mode & Rewards
+# --------------------------------------------------------------------------
+
+
+class FocusSession(SQLModel, table=True):
+    __tablename__ = "focus_sessions"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "duration_mins >= 5 AND duration_mins <= 180",
+            name="ck_focus_session_duration_mins",
+        ),
+        sa.CheckConstraint(
+            "points_earned >= 0",
+            name="ck_focus_session_points_earned",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    duration_mins: int
+    blocked_packages_json: str = Field(default="[]", sa_type=sa.Text)
+    status: FocusSessionStatus = Field(
+        default=FocusSessionStatus.ACTIVE, sa_type=enum_type(FocusSessionStatus)
+    )
+    points_earned: int = Field(default=0)
+    started_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+    ended_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
+    completed: bool = Field(default=False)
+
+
+class Reward(SQLModel, table=True):
+    __tablename__ = "rewards"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "bonus_mins >= 0 AND bonus_mins <= 240",
+            name="ck_reward_bonus_mins",
+        ),
+        sa.CheckConstraint(
+            "points_cost >= 0",
+            name="ck_reward_points_cost",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    title: str = Field(max_length=120)
+    reason: str | None = Field(default=None, max_length=240)
+    bonus_mins: int = Field(default=0)
+    points_cost: int = Field(default=0)
+    status: RewardStatus = Field(
+        default=RewardStatus.PENDING, sa_type=enum_type(RewardStatus)
+    )
+    granted_by: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)
+    approved_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)

@@ -61,6 +61,11 @@ import com.guardianai.app.data.NotificationScreenRequest
 import com.guardianai.app.data.NotificationScreenResponse
 import com.guardianai.app.data.FlaggedNotificationDto
 import com.guardianai.app.data.WatchdogReportRequest
+import com.guardianai.app.data.FocusRewardsSummaryDto
+import com.guardianai.app.data.FocusSessionDto
+import com.guardianai.app.data.FocusSessionStartRequest
+import com.guardianai.app.data.RewardCreateRequest
+import com.guardianai.app.data.RewardDto
 import kotlinx.serialization.json.Json
 import okhttp3.Authenticator
 import okhttp3.HttpUrl
@@ -325,6 +330,40 @@ interface ApiService {
 
     @POST("alerts/{alertId}/read")
     suspend fun markAlertRead(@Path("alertId") alertId: Int): AlertDto
+
+    @POST("wellbeing/focus/start")
+    suspend fun startFocusSession(
+        @Body request: FocusSessionStartRequest,
+    ): FocusSessionDto
+
+    @POST("wellbeing/focus/{sessionId}/complete")
+    suspend fun completeFocusSession(
+        @Path("sessionId") sessionId: Int,
+    ): FocusSessionDto
+
+    @POST("wellbeing/focus/{sessionId}/cancel")
+    suspend fun cancelFocusSession(
+        @Path("sessionId") sessionId: Int,
+    ): FocusSessionDto
+
+    @GET("wellbeing/focus/my")
+    suspend fun getMyFocusSummary(): FocusRewardsSummaryDto
+
+    @GET("wellbeing/children/{childUserId}")
+    suspend fun getChildFocusSummary(
+        @Path("childUserId") childUserId: Int,
+    ): FocusRewardsSummaryDto
+
+    @POST("wellbeing/children/{childUserId}/rewards")
+    suspend fun createChildReward(
+        @Path("childUserId") childUserId: Int,
+        @Body request: RewardCreateRequest,
+    ): RewardDto
+
+    @POST("wellbeing/rewards/{rewardId}/approve")
+    suspend fun approveReward(
+        @Path("rewardId") rewardId: Int,
+    ): RewardDto
 }
 
 class ApiClient(tokenStore: TokenStore) {

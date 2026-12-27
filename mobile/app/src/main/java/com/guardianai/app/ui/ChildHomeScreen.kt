@@ -799,6 +799,7 @@ private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel)
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { HabitCoachCard(state) }
+        item { ChildFocusModeAndRewardsCard(state, viewModel) }
         item { PrivateStudyPlanCard(state) }
         if (state.session?.role == UserRole.CHILD) {
             item { PrivateStudyBuddyCard(state, viewModel) }

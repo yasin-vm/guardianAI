@@ -79,6 +79,9 @@ import com.guardianai.app.data.SosPinSetRequest
 import com.guardianai.app.data.SosResolveRequest
 import com.guardianai.app.data.LocationHelper
 import com.guardianai.app.data.UserRole
+import com.guardianai.app.data.FocusRewardsSummaryDto
+import com.guardianai.app.data.FocusSessionStartRequest
+import com.guardianai.app.data.RewardCreateRequest
 import com.guardianai.app.data.UserSession
 import com.guardianai.app.data.hasGrantedConsent
 import com.guardianai.app.sync.DeviceWatchdog
@@ -210,6 +213,8 @@ data class GuardianUiState(
     val geofenceLocationError: String? = null,
     val sosTriggerState: SosTriggerState = SosTriggerState.READY,
     val sosLocationUnavailable: Boolean = false,
+    val childFocusSummary: FocusRewardsSummaryDto? = null,
+    val parentFocusSummary: FocusRewardsSummaryDto? = null,
 )
 
 class GuardianViewModel(application: Application) : AndroidViewModel(application) {
@@ -555,6 +560,98 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(pairingCode = pairingCode, message = null) }
     }
 
+    fun startFocusSession(durationMins: Int, blockedPackages: List<String> = emptyList()) = runAction {
+        withContext(Dispatchers.IO) {
+            container.api.startFocusSession(
+                FocusSessionStartRequest(
+                    duration_mins = durationMins,
+                    blocked_packages = blockedPackages,
+                ),
+            )
+        }
+        val summary = withContext(Dispatchers.IO) { container.api.getMyFocusSummary() }
+        _state.update {
+            it.copy(
+                childFocusSummary = summary,
+                message = "Focus session started ($durationMins min).",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun completeFocusSession(sessionId: Int) = runAction {
+        val completed = withContext(Dispatchers.IO) {
+            container.api.completeFocusSession(sessionId)
+        }
+        val summary = withContext(Dispatchers.IO) { container.api.getMyFocusSummary() }
+        _state.update {
+            it.copy(
+                childFocusSummary = summary,
+                message = "Great focus! Earned +${completed.points_earned} points.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun cancelFocusSession(sessionId: Int) = runAction {
+        withContext(Dispatchers.IO) {
+            container.api.cancelFocusSession(sessionId)
+        }
+        val summary = withContext(Dispatchers.IO) { container.api.getMyFocusSummary() }
+        _state.update {
+            it.copy(
+                childFocusSummary = summary,
+                message = "Focus session cancelled.",
+                messageTone = FeedbackTone.INFO,
+            )
+        }
+    }
+
+    fun createReward(
+        title: String,
+        bonusMins: Int,
+        pointsCost: Int,
+        autoApprove: Boolean = true,
+        reason: String? = null,
+    ) = runAction {
+        val child = _state.value.selectedChild ?: return@runAction
+        withContext(Dispatchers.IO) {
+            container.api.createChildReward(
+                child.id,
+                RewardCreateRequest(
+                    title = title.trim(),
+                    reason = reason?.trim()?.takeIf(String::isNotEmpty),
+                    bonus_mins = bonusMins.coerceIn(0, 240),
+                    points_cost = pointsCost.coerceIn(0, 10_000),
+                    auto_approve = autoApprove,
+                ),
+            )
+        }
+        val summary = withContext(Dispatchers.IO) { container.api.getChildFocusSummary(child.id) }
+        _state.update {
+            it.copy(
+                parentFocusSummary = summary,
+                message = "Reward saved for ${child.name}.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun approveReward(rewardId: Int) = runAction {
+        val child = _state.value.selectedChild ?: return@runAction
+        withContext(Dispatchers.IO) {
+            container.api.approveReward(rewardId)
+        }
+        val summary = withContext(Dispatchers.IO) { container.api.getChildFocusSummary(child.id) }
+        _state.update {
+            it.copy(
+                parentFocusSummary = summary,
+                message = "Reward approved.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
     fun selectChild(child: FamilyMemberDto) = runAction {
         appUsageHistoryJob?.cancel()
         appUsageHistoryJob = null
@@ -583,6 +680,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentHabitPausedByConsent = false,
                 flaggedNotificationsPausedByConsent = false,
                 selectedChildGeofences = emptyList(),
+                parentFocusSummary = null,
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -2045,6 +2143,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             childGlassboxMessage = "AI request history is unavailable right now."
         }
+        var childFocusSummary: FocusRewardsSummaryDto? = null
+        try {
+            childFocusSummary = withContext(Dispatchers.IO) {
+                container.api.getMyFocusSummary()
+            }
+        } catch (_: HttpException) {
+            childFocusSummary = _state.value.childFocusSummary
+        } catch (_: IOException) {
+            childFocusSummary = _state.value.childFocusSummary
+        } catch (_: SerializationException) {
+            childFocusSummary = _state.value.childFocusSummary
+        }
         val policies = policyResponse.effectivePolicies
         val cachedRules = saveCachedPolicies(policyResponse)
         val familyRules = withContext(Dispatchers.IO) {
@@ -2066,6 +2176,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 childStudyPlanMessage = childStudyPlanMessage,
                 childGlassboxRequests = childGlassboxRequests,
                 childGlassboxMessage = childGlassboxMessage,
+                childFocusSummary = childFocusSummary,
                 message = null,
             )
         }
@@ -2269,6 +2380,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             sosPinStatus = SosPinStatusDto()
         }
+        var parentFocusSummary: FocusRewardsSummaryDto? = currentState.parentFocusSummary
+        try {
+            parentFocusSummary = withContext(Dispatchers.IO) {
+                container.api.getChildFocusSummary(child.id)
+            }
+        } catch (_: HttpException) {
+            // Keep last known focus summary on transient failure.
+        } catch (_: IOException) {
+            // Keep last known focus summary when offline.
+        } catch (_: SerializationException) {
+            // Keep last known focus summary if response differs.
+        }
 
         if (fetchHabitInsight) {
             try {
@@ -2371,6 +2494,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 flaggedNotificationsPausedByConsent = flaggedNotificationsPausedByConsent,
                 selectedChildGeofences = geofences,
                 selectedChildSosEvents = sosEvents,
+                parentFocusSummary = parentFocusSummary,
                 message = if (preserveMessage) it.message else null,
             )
         }
