@@ -118,6 +118,11 @@ interface ApiService {
     @GET("consent")
     suspend fun getConsents(): List<ConsentPermissionDto>
 
+    @GET("consent/children/{childUserId}")
+    suspend fun getChildConsents(
+        @Path("childUserId") childUserId: Int,
+    ): List<ConsentPermissionDto>
+
     @PUT("consent/{permission}")
     suspend fun updateConsent(
         @Path("permission") permission: String,

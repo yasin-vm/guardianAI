@@ -2,20 +2,33 @@ package com.guardianai.app.ui
 
 import android.annotation.SuppressLint
 import android.view.MotionEvent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -24,7 +37,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.LocationDeviceDto
 import com.guardianai.app.data.LocationHistoryEntryDto
+import com.guardianai.app.data.PolygonGeofenceHelper
 import com.guardianai.app.ui.theme.GuardianCard
+import com.guardianai.app.ui.theme.GuardianPalette
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -57,6 +72,17 @@ internal fun geofenceCirclePoints(center: GeoPoint, radiusMeters: Double): List<
     }
 }
 
+private fun zoneTargetPoint(zone: GeofenceDto): GeoPoint {
+    val pts = zone.polygon_points
+    if (pts != null && pts.size >= 3) {
+        val center = PolygonGeofenceHelper.centroid(pts)
+        if (center != null) {
+            return GeoPoint(center.first, center.second)
+        }
+    }
+    return GeoPoint(zone.latitude, zone.longitude)
+}
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 fun GuardianMapCard(
@@ -68,6 +94,12 @@ fun GuardianMapCard(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var initializedCenter by remember { mutableStateOf(false) }
+    var activeZoneIndex by remember(geofences.size) { mutableIntStateOf(0) }
+    val livePoint = liveDevices.firstNotNullOfOrNull { device ->
+        val lat = device.latest_lat
+        val lng = device.latest_lng
+        if (lat != null && lng != null) GeoPoint(lat, lng) else null
+    }
 
     val mapView = remember(context) {
         Configuration.getInstance().apply {
@@ -114,23 +146,19 @@ fun GuardianMapCard(
                 update = { view ->
                     view.overlays.clear()
 
-                    val livePoint = liveDevices.firstNotNullOfOrNull { device ->
-                        val lat = device.latest_lat
-                        val lng = device.latest_lng
-                        if (lat != null && lng != null) GeoPoint(lat, lng) else null
-                    }
                     livePoint?.let { point ->
                         view.overlays.add(
                             Marker(view).apply {
                                 position = point
-                                title = "Latest child location"
+                                title = "Child"
+                                snippet = "Live child location"
                             },
                         )
                     }
 
                     if (!initializedCenter) {
                         val initialPoint = livePoint
-                            ?: geofences.firstOrNull()?.let { GeoPoint(it.latitude, it.longitude) }
+                            ?: geofences.firstOrNull()?.let(::zoneTargetPoint)
                         if (initialPoint != null) {
                             view.controller.setCenter(initialPoint)
                             initializedCenter = true
@@ -193,6 +221,69 @@ fun GuardianMapCard(
                     view.invalidate()
                 },
             )
+            if (geofences.isNotEmpty()) {
+                val safeIndex = activeZoneIndex.coerceIn(0, geofences.lastIndex)
+                val currentZone = geofences[safeIndex]
+                val isRestricted = currentZone.zone_type.equals("RESTRICTED", ignoreCase = true)
+                val zoneColor = if (isRestricted) GuardianPalette.Error else Color(0xFF059669)
+                val zoneTypeLabel = if (isRestricted) "Restricted" else "Safe"
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    IconButton(
+                        onClick = {
+                            val nextIndex = if (safeIndex == 0) geofences.lastIndex else safeIndex - 1
+                            activeZoneIndex = nextIndex
+                            val target = zoneTargetPoint(geofences[nextIndex])
+                            mapView.controller.setZoom(16.0)
+                            mapView.controller.animateTo(target)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous zone",
+                        )
+                    }
+                    Text(
+                        text = "${currentZone.name} · $zoneTypeLabel",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = zoneColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(
+                        onClick = {
+                            val nextIndex = (safeIndex + 1) % geofences.size
+                            activeZoneIndex = nextIndex
+                            val target = zoneTargetPoint(geofences[nextIndex])
+                            mapView.controller.setZoom(16.0)
+                            mapView.controller.animateTo(target)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next zone",
+                        )
+                    }
+                    if (livePoint != null) {
+                        TextButton(
+                            onClick = {
+                                mapView.controller.setZoom(16.0)
+                                mapView.controller.animateTo(livePoint)
+                            },
+                        ) {
+                            Text("Child")
+                        }
+                    }
+                }
+            }
             if (historyPaused) {
                 Text(
                     "24h history paused by child",

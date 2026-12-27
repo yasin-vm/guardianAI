@@ -13,7 +13,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.guardianai.app.data.ConsentStatus
+import com.guardianai.app.data.ConsentType
 import com.guardianai.app.ui.theme.GuardianCard
+
+private fun friendlyConsentLabel(type: ConsentType): String = when (type) {
+    ConsentType.USAGE_SUMMARY -> "Usage summary"
+    ConsentType.FLAGGED_SEARCHES -> "Flagged searches"
+    ConsentType.LIVE_LOCATION -> "Live location"
+    ConsentType.LOCATION_HISTORY -> "Location history"
+    ConsentType.NOTIFICATIONS -> "Notifications"
+    ConsentType.NOTIFICATION_CONTENT -> "Notification content"
+}
 
 @Composable
 fun GuidedSetupLockCard(
@@ -26,12 +37,9 @@ fun GuidedSetupLockCard(
             it.alert_type == "PERMISSION_TAMPER" &&
             !it.is_read
     }
-    val pausedConsents = buildList {
-        if (state.usagePausedByConsent) add("Usage sharing")
-        if (state.locationPausedByConsent) add("Live location")
-        if (state.locationHistoryPausedByConsent) add("Location history")
-        if (state.flaggedNotificationsPausedByConsent) add("Flagged notifications")
-    }
+    val revokedConsents = state.parentChildConsents
+        .filter { it.status == ConsentStatus.REVOKED }
+        .map { friendlyConsentLabel(it.permission_type) }
 
     GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
         Column(
@@ -65,7 +73,7 @@ fun GuidedSetupLockCard(
                 )
             }
 
-            if (tamperAlert != null || pausedConsents.isNotEmpty()) {
+            if (tamperAlert != null || revokedConsents.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Currently OFF",
@@ -80,9 +88,9 @@ fun GuidedSetupLockCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    pausedConsents.forEach { consentLabel ->
+                    revokedConsents.forEach { label ->
                         Text(
-                            text = "$consentLabel · Paused by child (cannot be forced)",
+                            text = "$label · Paused by child · cannot be forced",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

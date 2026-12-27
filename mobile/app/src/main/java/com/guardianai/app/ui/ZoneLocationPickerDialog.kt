@@ -177,6 +177,22 @@ fun ZoneLocationPickerDialog(
         }
     }
 
+    LaunchedEffect(Unit) {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (fineGranted || coarseGranted) {
+            viewModel.captureParentLocation { location ->
+                parentGpsLocation = location
+            }
+        }
+    }
+
     LaunchedEffect(selectedLocation.latitude, selectedLocation.longitude) {
         delay(500)
         val address = withContext(Dispatchers.IO) {

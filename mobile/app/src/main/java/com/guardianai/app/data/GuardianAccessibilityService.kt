@@ -2,12 +2,18 @@ package com.guardianai.app.data
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.ui.BlockedAppActivity
@@ -97,7 +103,6 @@ class GuardianAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         val childUserId = (application as GuardianApplication).container.tokenStore.currentSession()
             ?.takeIf { it.role == UserRole.CHILD }?.userId
-        val rootPackage = rootInActiveWindow?.packageName?.toString()?.takeIf(String::isNotBlank)
         if (childUserId != null &&
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             isScreenInteractiveAndUnlocked() &&
@@ -153,13 +158,23 @@ class GuardianAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                startActivity(
-                    Intent(this, GuidedSetupLockActivity::class.java).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-                    ),
+                Log.d(
+                    BLOCK_LOG_TAG,
+                    "GuidedSetupLock triggering pkg=$rawPackage missing=$missing",
                 )
+                val setupIntent = Intent(this, GuidedSetupLockActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                )
+                runCatching { startActivity(setupIntent) }
+                    .onFailure { error ->
+                        Log.w(
+                            BLOCK_LOG_TAG,
+                            "GuidedSetupLock startActivity failed: ${error.javaClass.simpleName}",
+                        )
+                    }
+                postSetupLockFallbackNotification(missing, setupIntent)
                 return
             }
         }
@@ -300,6 +315,49 @@ class GuardianAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun postSetupLockFallbackNotification(missing: List<String>, setupIntent: Intent) {
+        val enabled = try {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        } catch (_: SecurityException) {
+            false
+        }
+        if (!enabled) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+            val channel = NotificationChannel(
+                SETUP_LOCK_CHANNEL_ID,
+                "Safety Setup Alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Prompts to re-enable missing OS safety permissions."
+            }
+            manager?.createNotificationChannel(channel)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            SETUP_LOCK_NOTIFICATION_ID,
+            setupIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val summary = GuidedSetupLockStore.formatMissingSummary(missing)
+        val notification = NotificationCompat.Builder(this, SETUP_LOCK_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("Safety Setup Needed")
+            .setContentText("Please turn on: $summary")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Please turn on: $summary"))
+            .setColor(0xFFDC2626.toInt())
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        try {
+            NotificationManagerCompat.from(this).notify(SETUP_LOCK_NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            Log.d(BLOCK_LOG_TAG, "GuidedSetupLock fallback notification blocked by permission.")
+        }
+    }
+
     private fun isScreenInteractiveAndUnlocked(): Boolean {
         val powerManager = getSystemService(POWER_SERVICE) as? PowerManager
         val keyguardManager = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
@@ -342,6 +400,8 @@ class GuardianAccessibilityService : AccessibilityService() {
         private const val FOCUS_REDIRECT_DEBOUNCE_MS = 1_000L
         private const val SETUP_LOCK_DEBOUNCE_MS = 1_500L
         private const val ACTIVE_APP_DEBOUNCE_MS = 3_000L
+        private const val SETUP_LOCK_CHANNEL_ID = "guardian_setup_lock_alerts"
+        private const val SETUP_LOCK_NOTIFICATION_ID = 9401
 
         @Volatile
         private var lastSetupLockPromptAt: Long = 0L

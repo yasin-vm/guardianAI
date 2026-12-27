@@ -166,3 +166,47 @@ def test_tamper_alert_validation_and_deduplication(client: TestClient):
     assert second.json()["created"] is False
     assert second.json()["deduplicated"] is True
     assert second.json()["alert_id"] == alert_id
+
+
+def test_parent_reads_child_consents_and_cross_family_404(client: TestClient):
+    fam_a = _create_family(client, "cons_a")
+    fam_b = _create_family(client, "cons_b")
+    child_a = fam_a["child_id"]
+
+    # Default returns all 6 consent rows, all REVOKED
+    res = client.get(
+        f"/consent/children/{child_a}", headers=fam_a["parent_headers"]
+    )
+    assert res.status_code == 200
+    rows = res.json()
+    assert len(rows) == 6
+    assert all(row["status"] == "REVOKED" for row in rows)
+
+    # Child grants one -> parent sees the updated status
+    client.put(
+        "/consent/usage_summary",
+        json={"status": "GRANTED"},
+        headers=fam_a["child_headers"],
+    )
+    updated = {
+        row["permission_type"]: row["status"]
+        for row in client.get(
+            f"/consent/children/{child_a}", headers=fam_a["parent_headers"]
+        ).json()
+    }
+    assert updated["usage_summary"] == "GRANTED"
+    assert updated["live_location"] == "REVOKED"
+
+    # Cross-family parent gets 404; child gets 403
+    assert (
+        client.get(
+            f"/consent/children/{child_a}", headers=fam_b["parent_headers"]
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/consent/children/{child_a}", headers=fam_a["child_headers"]
+        ).status_code
+        == 403
+    )

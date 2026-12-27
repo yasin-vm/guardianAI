@@ -234,6 +234,7 @@ data class GuardianUiState(
     val parentAutonomyScore: AutonomyScoreDto? = null,
     val parentAutonomyPausedByConsent: Boolean = false,
     val setupLockEnabled: Boolean = false,
+    val parentChildConsents: List<ConsentPermissionDto> = emptyList(),
     val instantSosAlertActive: Boolean = false,
 )
 
@@ -856,6 +857,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentAutonomyScore = null,
                 parentAutonomyPausedByConsent = false,
                 setupLockEnabled = false,
+                parentChildConsents = emptyList(),
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -2778,6 +2780,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known flag if response differs.
         }
+        var parentChildConsents = currentState.parentChildConsents
+        try {
+            parentChildConsents = withContext(Dispatchers.IO) {
+                container.api.getChildConsents(child.id)
+            }
+        } catch (_: HttpException) {
+            // Keep last known consents on transient failure.
+        } catch (_: IOException) {
+            // Keep last known consents when offline.
+        } catch (_: SerializationException) {
+            // Keep last known consents if response differs.
+        }
 
         if (fetchHabitInsight) {
             try {
@@ -2886,6 +2900,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentAutonomyScore = parentAutonomyScore,
                 parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
                 setupLockEnabled = parentSetupLockEnabled,
+                parentChildConsents = parentChildConsents,
                 message = if (preserveMessage) it.message else null,
             )
         }

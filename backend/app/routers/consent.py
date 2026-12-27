@@ -107,6 +107,42 @@ def list_consents(
     ]
 
 
+@router.get("/children/{child_user_id}", response_model=list[ConsentPermissionRead])
+def list_child_consents_for_parent(
+    child_user_id: int,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> list[ConsentPermissionRead]:
+    child = session.get(User, child_user_id)
+    if (
+        child is None
+        or child.role != UserRole.CHILD
+        or current_user.family_id is None
+        or child.family_id != current_user.family_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Child not found",
+        )
+    assert child.id is not None
+    ensure_default_child_consents(session, child.id)
+    session.commit()
+
+    perms = session.exec(
+        select(ConsentPermission)
+        .where(ConsentPermission.child_user_id == child.id)
+        .order_by(ConsentPermission.permission_type)
+    ).all()
+    return [
+        ConsentPermissionRead(
+            permission_type=p.permission_type,
+            status=p.status,
+            updated_at=p.updated_at,
+        )
+        for p in perms
+    ]
+
+
 @router.put("/{permission_type}", response_model=ConsentPermissionRead)
 def update_consent(
     permission_type: PermissionType,
