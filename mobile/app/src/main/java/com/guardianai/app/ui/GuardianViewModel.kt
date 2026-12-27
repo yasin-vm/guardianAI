@@ -1041,7 +1041,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun searchGeofencePlaces(query: String) {
+    fun searchGeofencePlaces(
+        query: String,
+        onResults: ((List<GeofenceLocation>) -> Unit)? = null,
+    ) {
         val search = query.trim()
         if (search.isEmpty()) {
             _state.update {
@@ -1088,6 +1091,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                         },
                     )
                 }
+                onResults?.invoke(results)
             } catch (error: IOException) {
                 _state.update {
                     it.copy(
@@ -1122,7 +1126,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(geofenceLocationError = message) }
     }
 
-    fun captureParentLocation() {
+    fun captureParentLocation(onLocationFound: ((GeofenceLocation) -> Unit)? = null) {
         viewModelScope.launch {
             val context = getApplication<Application>()
             if (!hasLocationPermission(context)) {
@@ -1156,9 +1160,16 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                         it.copy(geofenceLocationError = "Could not get a location fix. Try again outdoors.")
                     }
                 } else {
-                    selectGeofenceLocation(
-                        GeofenceLocation("Your current location", location.latitude, location.longitude),
+                    val selected = GeofenceLocation(
+                        "Your current location",
+                        location.latitude,
+                        location.longitude,
                     )
+                    if (onLocationFound == null) {
+                        selectGeofenceLocation(selected)
+                    } else {
+                        onLocationFound(selected)
+                    }
                 }
             } catch (error: SecurityException) {
                 _state.update {

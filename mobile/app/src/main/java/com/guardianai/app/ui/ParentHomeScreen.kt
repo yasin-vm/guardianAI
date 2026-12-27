@@ -1,9 +1,5 @@
 package com.guardianai.app.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
@@ -43,6 +39,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -110,11 +107,9 @@ import com.guardianai.app.data.geofenceDiameterDraftError
 import com.guardianai.app.data.isValidGeofence
 import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.isValidSosPin
-import com.guardianai.app.data.selectGeocoderResult
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -146,6 +141,7 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
         }
     }
     val activeSosEvents = state.selectedChildSosEvents.filterNot { it.resolved }
+    val children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -231,22 +227,26 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                     }
                 }
             }
-            Crossfade(targetState = selectedTabIndex, label = "parent_tab_content") { tab ->
-                when (tab) {
-                    0 -> ParentDashboard(
-                        state = state,
-                        viewModel = viewModel,
-                        onViewAlerts = { selectedTab = 3 },
-                    )
-                    1 -> ParentSafetyTab(state, viewModel)
-                    2 -> ParentRulesScreen(
-                        state = state,
-                        viewModel = viewModel,
-                        initialEditorApp = pendingRuleEditorApp,
-                        onInitialEditorConsumed = { pendingRuleEditorApp = null },
-                    )
-                    3 -> ParentAlertsScreen(state, viewModel)
-                    else -> ParentFamilyScreen(state, viewModel)
+            if (children.isEmpty() && state.busy) {
+                ParentFamilySyncingCard(modifier = Modifier.weight(1f))
+            } else {
+                Crossfade(targetState = selectedTabIndex, label = "parent_tab_content") { tab ->
+                    when (tab) {
+                        0 -> ParentDashboard(
+                            state = state,
+                            viewModel = viewModel,
+                            onViewAlerts = { selectedTab = 3 },
+                        )
+                        1 -> ParentSafetyTab(state, viewModel)
+                        2 -> ParentRulesScreen(
+                            state = state,
+                            viewModel = viewModel,
+                            initialEditorApp = pendingRuleEditorApp,
+                            onInitialEditorConsumed = { pendingRuleEditorApp = null },
+                        )
+                        3 -> ParentAlertsScreen(state, viewModel)
+                        else -> ParentFamilyScreen(state, viewModel)
+                    }
                 }
             }
         }
@@ -308,6 +308,29 @@ fun ParentHomeScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
                 TextButton(onClick = { sosResolvePinEventId = null }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@Composable
+private fun ParentFamilySyncingCard(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        GuardianCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator()
+                Text("Syncing family data...", style = MaterialTheme.typography.titleMedium)
+            }
+        }
     }
 }
 
@@ -1199,7 +1222,6 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
     var addingZone by rememberSaveable(selectedChildId) { mutableStateOf(false) }
     var zoneType by rememberSaveable(selectedChildId) { mutableStateOf("SAFE") }
     var diameterText by rememberSaveable(selectedChildId) { mutableStateOf("400") }
-    var panTarget by remember(selectedChildId) { mutableStateOf<GeofenceLocation?>(null) }
     var validationError by rememberSaveable(selectedChildId) { mutableStateOf<String?>(null) }
     var sosResolvePinEventId by remember { mutableStateOf<Int?>(null) }
     var resolveSosPinText by rememberSaveable { mutableStateOf("") }
@@ -1263,23 +1285,7 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
                 }
             }
             item {
-                LocationDashboardCard(
-                    state = state,
-                    pickSpotMode = addingZone && state.selectedChild != null,
-                    draftRadiusMeters = if (addingZone) previewRadiusMeters else null,
-                    draftZoneType = zoneType,
-                    panTarget = if (addingZone) panTarget else null,
-                    onMapTap = if (addingZone && state.selectedChild != null) {
-                        { lat, lng ->
-                            viewModel.selectGeofenceLocation(
-                                GeofenceLocation("Pinned spot", lat, lng),
-                            )
-                            validationError = null
-                        }
-                    } else {
-                        null
-                    },
-                )
+                LocationDashboardCard(state = state)
             }
             item {
                 SafetyNetDashboardCard(
@@ -1292,7 +1298,6 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
                     diameterText = diameterText,
                     onDiameterTextChange = { diameterText = it },
                     previewRadiusMeters = previewRadiusMeters,
-                    onPanTargetChange = { panTarget = it },
                     validationError = validationError,
                     onValidationErrorChange = { validationError = it },
                 )
@@ -1969,26 +1974,18 @@ private fun SafetyNetDashboardCard(
     diameterText: String,
     onDiameterTextChange: (String) -> Unit,
     previewRadiusMeters: Int?,
-    onPanTargetChange: (GeofenceLocation?) -> Unit,
     validationError: String?,
     onValidationErrorChange: (String?) -> Unit,
 ) {
     var name by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var latitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var longitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
-    var placeQuery by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var advancedCoordinates by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
-    val context = LocalContext.current
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { permissions ->
-        if (permissions.values.any { it }) {
-            viewModel.captureParentLocation()
-        } else {
-            viewModel.setGeofenceLocationError("Location permission is needed to use your current location.")
-        }
-    }
-    val childLastLocation = state.childLocation?.devices
+    var showZoneMapPicker by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
+    val childLastLocation = if (state.locationPausedByConsent) {
+        null
+    } else {
+        state.childLocation?.devices
         ?.firstNotNullOfOrNull { device ->
             val lat = device.latest_lat
             val lng = device.latest_lng
@@ -2000,24 +1997,20 @@ private fun SafetyNetDashboardCard(
                 null
             }
         }
+    }
     LaunchedEffect(state.selectedGeofenceLocation) {
         state.selectedGeofenceLocation?.let { location ->
             latitude = String.format(Locale.US, "%.6f", location.latitude)
             longitude = String.format(Locale.US, "%.6f", location.longitude)
-            if (location.label != "Pinned spot" && location.label != "Coordinates") {
-                onPanTargetChange(location)
-            }
         }
     }
     val resetDraftAndClose = {
         name = ""
         latitude = ""
         longitude = ""
-        placeQuery = ""
         advancedCoordinates = false
         onZoneTypeChange("SAFE")
         onDiameterTextChange("400")
-        onPanTargetChange(null)
         onValidationErrorChange(null)
         viewModel.clearGeofenceLocation()
         onAddingZoneChange(false)
@@ -2034,7 +2027,7 @@ private fun SafetyNetDashboardCard(
             } else {
                 if (state.locationPausedByConsent) {
                     Text(
-                        "Child live location sharing is paused; you can still pin zones on the map above.",
+                        "Child live location sharing is paused; choose a zone location on the map.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
@@ -2139,7 +2132,7 @@ private fun SafetyNetDashboardCard(
                 } else {
                     Text("New Safe / Restricted Zone", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Tap the map above to drop or move the pin, or search a place below.",
+                        "Choose a spot on the map, then review it before saving the zone.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2163,6 +2156,37 @@ private fun SafetyNetDashboardCard(
                             ),
                         )
                     }
+                    Button(
+                        onClick = {
+                            onValidationErrorChange(null)
+                            showZoneMapPicker = true
+                        },
+                        enabled = !state.busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.LocationOn, contentDescription = null)
+                        Text("Choose on Map")
+                    }
+                    val selectedLocation = state.selectedGeofenceLocation
+                    Text(
+                        selectedLocation?.let {
+                            String.format(
+                                Locale.US,
+                                "%s · %.6f, %.6f",
+                                it.label,
+                                it.latitude,
+                                it.longitude,
+                            )
+                        } ?: "No location selected yet",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selectedLocation == null) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else if (zoneType == "RESTRICTED") {
+                            GuardianPalette.Error
+                        } else {
+                            GuardianPalette.Teal
+                        },
+                    )
                     OutlinedTextField(
                         value = name,
                         onValueChange = {
@@ -2173,97 +2197,6 @@ private fun SafetyNetDashboardCard(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        value = placeQuery,
-                        onValueChange = {
-                            placeQuery = it
-                            onValidationErrorChange(null)
-                        },
-                        label = { Text("Search place or address (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedButton(
-                        onClick = { viewModel.searchGeofencePlaces(placeQuery) },
-                        enabled = !state.geofenceSearchLoading && placeQuery.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = null)
-                        Text(if (state.geofenceSearchLoading) "Searching…" else "Search place")
-                    }
-                    state.geofencePlaceResults.forEachIndexed { index, _ ->
-                        val result = selectGeocoderResult(state.geofencePlaceResults, index)
-                        if (result != null) {
-                            TextButton(
-                                onClick = {
-                                    onPanTargetChange(result)
-                                    viewModel.selectGeofenceLocation(result)
-                                    onValidationErrorChange(null)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(result.label)
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                val fineGranted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                val coarseGranted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (fineGranted || coarseGranted) {
-                                    viewModel.captureParentLocation()
-                                } else {
-                                    locationPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                                        ),
-                                    )
-                                }
-                                onValidationErrorChange(null)
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !state.busy,
-                        ) { Text("My Location") }
-                        OutlinedButton(
-                            onClick = {
-                                childLastLocation?.let { loc ->
-                                    onPanTargetChange(loc)
-                                    viewModel.selectGeofenceLocation(loc)
-                                }
-                                onValidationErrorChange(null)
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = childLastLocation != null,
-                        ) { Text("Child Location") }
-                    }
-                    state.selectedGeofenceLocation?.let { location ->
-                        Text(
-                            String.format(
-                                Locale.US,
-                                "Selected: %s (%.4f, %.4f)",
-                                location.label,
-                                location.latitude,
-                                location.longitude,
-                            ),
-                            color = if (zoneType == "RESTRICTED") {
-                                GuardianPalette.Error
-                            } else {
-                                GuardianPalette.Teal
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
                     state.geofenceLocationError?.let { error ->
                         Text(error, color = MaterialTheme.colorScheme.error)
                     }
@@ -2389,6 +2322,23 @@ private fun SafetyNetDashboardCard(
                         Text(error, color = MaterialTheme.colorScheme.error)
                     }
                 }
+            }
+            if (showZoneMapPicker && state.selectedChild != null) {
+                ZoneLocationPickerDialog(
+                    initialLocation = state.selectedGeofenceLocation,
+                    childLastKnownLocation = childLastLocation,
+                    zoneType = zoneType,
+                    diameterMeters = (diameterText.toIntOrNull() ?: 400)
+                        .coerceIn(MIN_ZONE_DIAMETER_METERS, MAX_ZONE_DIAMETER_METERS),
+                    state = state,
+                    viewModel = viewModel,
+                    onDismiss = { showZoneMapPicker = false },
+                    onConfirm = { location ->
+                        viewModel.selectGeofenceLocation(location)
+                        onValidationErrorChange(null)
+                        showZoneMapPicker = false
+                    },
+                )
             }
         }
     }
@@ -2523,11 +2473,6 @@ private fun UsageDashboardCard(
 @Composable
 private fun LocationDashboardCard(
     state: GuardianUiState,
-    pickSpotMode: Boolean = false,
-    draftRadiusMeters: Int? = null,
-    draftZoneType: String = "SAFE",
-    panTarget: GeofenceLocation? = null,
-    onMapTap: ((latitude: Double, longitude: Double) -> Unit)? = null,
 ) {
     var showHistory by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val devices = if (state.locationPausedByConsent) {
@@ -2574,17 +2519,6 @@ private fun LocationDashboardCard(
                     )
                 }
             }
-            if (pickSpotMode) {
-                Text(
-                    "Pick-a-spot mode: tap anywhere on the map to drop or move the zone pin.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (draftZoneType.uppercase() == "RESTRICTED") {
-                        GuardianPalette.Error
-                    } else {
-                        GuardianPalette.Teal
-                    },
-                )
-            }
             GuardianMapCard(
                 liveDevices = devices,
                 geofences = state.selectedChildGeofences,
@@ -2594,11 +2528,6 @@ private fun LocationDashboardCard(
                     emptyList()
                 },
                 historyPaused = !state.locationPausedByConsent && state.locationHistoryPausedByConsent,
-                draftLocation = if (pickSpotMode) state.selectedGeofenceLocation else null,
-                draftRadiusMeters = if (pickSpotMode) draftRadiusMeters else null,
-                draftZoneType = draftZoneType,
-                panTarget = if (pickSpotMode) panTarget else null,
-                onMapTap = onMapTap,
             )
             if (!state.locationPausedByConsent) {
                 if (!state.locationHistoryPausedByConsent) {

@@ -13,7 +13,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -23,7 +22,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.guardianai.app.data.GeofenceDto
-import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.LocationDeviceDto
 import com.guardianai.app.data.LocationHistoryEntryDto
 import com.guardianai.app.ui.theme.GuardianCard
@@ -32,13 +30,12 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import kotlin.math.cos
 import kotlin.math.sin
 
-private fun geofenceCirclePoints(center: GeoPoint, radiusMeters: Double): List<GeoPoint> {
+internal fun geofenceCirclePoints(center: GeoPoint, radiusMeters: Double): List<GeoPoint> {
     val earthRadiusMeters = 6_371_000.0
     val angularDistance = radiusMeters / earthRadiusMeters
     val lat1 = Math.toRadians(center.latitude)
@@ -67,16 +64,9 @@ fun GuardianMapCard(
     geofences: List<GeofenceDto>,
     historyEntries: List<LocationHistoryEntryDto>,
     historyPaused: Boolean,
-    draftLocation: GeofenceLocation? = null,
-    draftRadiusMeters: Int? = null,
-    draftZoneType: String = "SAFE",
-    panTarget: GeofenceLocation? = null,
-    onMapTap: ((latitude: Double, longitude: Double) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentOnMapTap by rememberUpdatedState(onMapTap)
-    var lastPanKey by remember { mutableStateOf<String?>(null) }
     var initializedCenter by remember { mutableStateOf(false) }
 
     val mapView = remember(context) {
@@ -138,17 +128,8 @@ fun GuardianMapCard(
                         )
                     }
 
-                    val panKey = panTarget?.let { "${it.latitude},${it.longitude},${it.label}" }
-                    if (panTarget == null) {
-                        lastPanKey = null
-                    } else if (panKey != lastPanKey) {
-                        view.controller.animateTo(GeoPoint(panTarget.latitude, panTarget.longitude))
-                        lastPanKey = panKey
-                        initializedCenter = true
-                    }
                     if (!initializedCenter) {
-                        val initialPoint = draftLocation?.let { GeoPoint(it.latitude, it.longitude) }
-                            ?: livePoint
+                        val initialPoint = livePoint
                             ?: geofences.firstOrNull()?.let { GeoPoint(it.latitude, it.longitude) }
                         if (initialPoint != null) {
                             view.controller.setCenter(initialPoint)
@@ -174,36 +155,6 @@ fun GuardianMapCard(
                         )
                     }
 
-                    if (draftLocation != null &&
-                        draftLocation.latitude.isFinite() &&
-                        draftLocation.longitude.isFinite()
-                    ) {
-                        val draftPoint = GeoPoint(draftLocation.latitude, draftLocation.longitude)
-                        if (draftRadiusMeters != null && draftRadiusMeters > 0) {
-                            val restrictedDraft = draftZoneType.uppercase() == "RESTRICTED"
-                            val fillColor = if (restrictedDraft) 0x26DC2626 else 0x260D9488
-                            val strokeColor = if (restrictedDraft) 0xFFDC2626 else 0xFF0D9488
-                            view.overlays.add(
-                                Polygon(view).apply {
-                                    points = geofenceCirclePoints(
-                                        draftPoint,
-                                        draftRadiusMeters.toDouble(),
-                                    )
-                                    fillPaint.color = fillColor.toInt()
-                                    outlinePaint.color = strokeColor.toInt()
-                                    outlinePaint.strokeWidth = 4f
-                                    title = "New zone preview"
-                                },
-                            )
-                        }
-                        view.overlays.add(
-                            Marker(view).apply {
-                                position = draftPoint
-                                title = draftLocation.label
-                            },
-                        )
-                    }
-
                     if (historyEntries.isNotEmpty()) {
                         val ordered = historyEntries.sortedBy { it.recorded_at }
                         val route = Polyline(view).apply {
@@ -225,21 +176,6 @@ fun GuardianMapCard(
                         }
                     }
 
-                    if (currentOnMapTap != null) {
-                        view.overlays.add(
-                            object : Overlay() {
-                                override fun onSingleTapConfirmed(
-                                    e: MotionEvent,
-                                    mapView: MapView,
-                                ): Boolean {
-                                    val geoPoint =
-                                        mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as GeoPoint
-                                    currentOnMapTap?.invoke(geoPoint.latitude, geoPoint.longitude)
-                                    return true
-                                }
-                            },
-                        )
-                    }
                     view.invalidate()
                 },
             )
