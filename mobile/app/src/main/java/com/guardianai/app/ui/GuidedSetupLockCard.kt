@@ -34,7 +34,7 @@ fun GuidedSetupLockCard(
             ) {
                 Text("Guided Setup Lock", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Prompts ${child.name} to re-enable missing OS permissions before using other apps. Never forces privacy consent ON.",
+                    text = "Prompts ${child.name} to turn missing OS permissions back on.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

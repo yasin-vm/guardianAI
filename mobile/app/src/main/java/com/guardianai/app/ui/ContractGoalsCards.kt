@@ -317,7 +317,7 @@ fun ParentContractAndGoalsCard(
             Text("Family Digital Contract", style = MaterialTheme.typography.titleMedium)
             if (state.contractRules.isEmpty()) {
                 Text(
-                    "Create shared family expectations that your child can read and agree to.",
+                    "Shared family rules your child can read and agree to.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

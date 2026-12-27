@@ -36,12 +36,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -790,18 +794,123 @@ private fun MyUsageScreen(
 
 @Composable
 private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+    var activeSection by rememberSaveable { mutableStateOf(StudyHubSection.MENU) }
+    val activeFocus = state.childFocusSummary?.active_session
+    val goalsCount = state.weeklyGoals.size
+    val rulesCount = state.contractRules.size
+    val trustScore = state.childAutonomyScore
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { HabitCoachCard(state) }
-        item { AutonomyTrustScoreCard(score = state.childAutonomyScore, title = "My Trust Score") }
-        item { ChildFocusModeAndRewardsCard(state, viewModel) }
-        item { ChildContractAndGoalsCard(state, viewModel) }
-        item { PrivateStudyPlanCard(state) }
-        if (state.session?.role == UserRole.CHILD) {
-            item { PrivateStudyBuddyCard(state, viewModel) }
+        when (activeSection) {
+            StudyHubSection.MENU -> {
+                item {
+                    Text(
+                        "Study Hub",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (state.session?.role == UserRole.CHILD) {
+                    item {
+                        StudyHubRowCard(
+                            icon = Icons.Default.ChatBubbleOutline,
+                            title = "AI Study Buddy",
+                            subtitle = "Private hints & step-by-step homework help",
+                            highlighted = true,
+                            onClick = { activeSection = StudyHubSection.STUDY_BUDDY },
+                        )
+                    }
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.Timer,
+                        title = "Focus Mode",
+                        subtitle = if (activeFocus != null) {
+                            "${activeFocus.duration_mins} min session in progress"
+                        } else {
+                            "${state.childFocusSummary?.completed_sessions_count ?: 0} completed sessions"
+                        },
+                        onClick = { activeSection = StudyHubSection.FOCUS_MODE },
+                    )
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                        title = "Study Plan",
+                        subtitle = state.childStudyPlan?.let { "Daily blocks ready" }
+                            ?: "Personalized daily study schedule",
+                        onClick = { activeSection = StudyHubSection.STUDY_PLAN },
+                    )
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.CheckCircleOutline,
+                        title = "Weekly Goals & Family Rules",
+                        subtitle = "$goalsCount goal${if (goalsCount == 1) "" else "s"} · $rulesCount rule${if (rulesCount == 1) "" else "s"}",
+                        onClick = { activeSection = StudyHubSection.CONTRACT_AND_GOALS },
+                    )
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.VerifiedUser,
+                        title = "Trust & Autonomy",
+                        subtitle = trustScore?.let {
+                            "${it.score}/100 · ${autonomyTierLabel(it.tier)}"
+                        } ?: "Steady habits unlock more flexibility",
+                        onClick = { activeSection = StudyHubSection.TRUST_AND_AUTONOMY },
+                    )
+                }
+            }
+            StudyHubSection.STUDY_BUDDY -> {
+                item {
+                    StudyHubBackHeader("AI Study Buddy") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                item { PrivateStudyBuddyCard(state, viewModel) }
+            }
+            StudyHubSection.FOCUS_MODE -> {
+                item {
+                    StudyHubBackHeader("Focus Mode") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                item { ChildFocusModeAndRewardsCard(state, viewModel) }
+            }
+            StudyHubSection.STUDY_PLAN -> {
+                item {
+                    StudyHubBackHeader("Study Plan") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                item { PrivateStudyPlanCard(state) }
+                item { HabitCoachCard(state) }
+            }
+            StudyHubSection.CONTRACT_AND_GOALS -> {
+                item {
+                    StudyHubBackHeader("Goals & Family Rules") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                item { ChildContractAndGoalsCard(state, viewModel) }
+            }
+            StudyHubSection.TRUST_AND_AUTONOMY -> {
+                item {
+                    StudyHubBackHeader("Trust & Autonomy") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                item {
+                    AutonomyTrustScoreCard(
+                        score = state.childAutonomyScore,
+                        title = "Trust & Autonomy",
+                    )
+                }
+            }
         }
     }
 }

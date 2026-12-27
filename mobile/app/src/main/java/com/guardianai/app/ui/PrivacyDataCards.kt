@@ -1,5 +1,8 @@
 package com.guardianai.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -7,10 +10,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.AutonomyScoreDto
@@ -36,10 +42,39 @@ import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 
+private const val MAX_INTENT_TEXT_CHARS = 120_000
+
 internal fun autonomyTierLabel(tier: String): String = when (tier.uppercase()) {
     "TRUSTED" -> "Trusted"
     "STEADY" -> "Steady"
     else -> "Building"
+}
+
+private fun copyJsonToClipboard(context: Context, json: String): Boolean = try {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cm?.setPrimaryClip(ClipData.newPlainText("GuardianAI Data Export", json))
+    cm != null
+} catch (_: Exception) {
+    false
+}
+
+private fun shareJsonSafely(context: Context, json: String): Boolean = try {
+    val safePayload = if (json.length > MAX_INTENT_TEXT_CHARS) {
+        json.take(MAX_INTENT_TEXT_CHARS) + "\n... (truncated for sharing; use Copy for full JSON)"
+    } else {
+        json
+    }
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "GuardianAI My Data Export")
+        putExtra(Intent.EXTRA_TEXT, safePayload)
+    }
+    val chooser = Intent.createChooser(shareIntent, "Share my GuardianAI data")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(chooser)
+    true
+} catch (_: Exception) {
+    false
 }
 
 @Composable
@@ -49,6 +84,7 @@ fun ChildMyDataPrivacyCard(
 ) {
     val context = LocalContext.current
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    var exportedJson by rememberSaveable { mutableStateOf<String?>(null) }
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -57,21 +93,14 @@ fun ChildMyDataPrivacyCard(
         ) {
             Text("My Data & Privacy", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "You can export a copy of your own GuardianAI data or delete your usage, location, and alert history anytime.",
+                text = "Export a copy or clear your history anytime.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
                 onClick = {
                     viewModel.exportMyData { jsonPayload ->
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"
-                            putExtra(Intent.EXTRA_SUBJECT, "GuardianAI My Data Export")
-                            putExtra(Intent.EXTRA_TEXT, jsonPayload)
-                        }
-                        context.startActivity(
-                            Intent.createChooser(shareIntent, "Share my GuardianAI data"),
-                        )
+                        exportedJson = jsonPayload
                     }
                 },
                 enabled = !state.busy,
@@ -91,13 +120,78 @@ fun ChildMyDataPrivacyCard(
         }
     }
 
+    exportedJson?.let { json ->
+        AlertDialog(
+            onDismissRequest = { exportedJson = null },
+            title = { Text("Your Data Export") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${json.length} characters ready. Copy full JSON or share below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp),
+                    ) {
+                        Text(
+                            text = json.take(2_500),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val shared = shareJsonSafely(context, json)
+                        if (!shared) {
+                            val copied = copyJsonToClipboard(context, json)
+                            viewModel.showMessage(
+                                if (copied) "Copied export JSON to clipboard." else "Could not open share sheet.",
+                            )
+                        }
+                        exportedJson = null
+                    },
+                ) {
+                    Text("Share")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val copied = copyJsonToClipboard(context, json)
+                            viewModel.showMessage(
+                                if (copied) "Export JSON copied to clipboard." else "Could not copy export.",
+                            )
+                        },
+                    ) {
+                        Text("Copy JSON")
+                    }
+                    TextButton(onClick = { exportedJson = null }) {
+                        Text("Close")
+                    }
+                }
+            },
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { if (!state.busy) showDeleteConfirm = false },
             title = { Text("Delete your history?") },
             text = {
                 Text(
-                    "This removes your usage logs, daily unlock stats, location history, and flagged notifications. Your account, family rules, SOS safety records, and audit log stay intact.",
+                    "Removes usage logs, stats, location history, and flagged alerts. Account, rules, SOS, and audit log stay intact.",
                 )
             },
             confirmButton = {
@@ -157,7 +251,7 @@ fun AutonomyTrustScoreCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 score == null -> Text(
-                    "Complete focus sessions and family goals to build your trust score.",
+                    "Steady focus and rules build trust over time.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
