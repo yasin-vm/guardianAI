@@ -47,6 +47,8 @@ import com.guardianai.app.data.PaymentRuleUpdateRequest
 import com.guardianai.app.data.PaymentSpendRequest
 import com.guardianai.app.data.PaymentSpendResponseDto
 import com.guardianai.app.data.PaymentSummaryDto
+import com.guardianai.app.data.SearchScreenRequest
+import com.guardianai.app.data.SearchScreenResponse
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
@@ -499,6 +501,11 @@ interface ApiService {
         @Path("eventId") eventId: Int,
         @Body request: PaymentDecisionRequest,
     ): PaymentEventDto
+
+    @POST("ai/searches/screen")
+    suspend fun screenSearchQuery(
+        @Body request: SearchScreenRequest,
+    ): SearchScreenResponse
 }
 
 class ApiClient(tokenStore: TokenStore) {

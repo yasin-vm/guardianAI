@@ -1148,3 +1148,17 @@ data class PaymentSpendResponseDto(
 data class PaymentDecisionRequest(
     val decision: String,
 )
+
+@Serializable
+data class SearchScreenRequest(
+    val source_app: String,
+    val raw_query: String,
+)
+
+@Serializable
+data class SearchScreenResponse(
+    val flagged: Boolean = false,
+    val risk_label: String? = null,
+    val severity: NotificationSeverityDto? = null,
+    val screening_layer: String = "keyword_rules",
+)

@@ -39,6 +39,7 @@ import com.guardianai.app.data.GlassboxRequestDto
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.GeofenceWrite
+import com.guardianai.app.data.FlaggedSearchesConsentStore
 import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.PaymentDecisionRequest
 import com.guardianai.app.data.PaymentGuardStore
@@ -331,6 +332,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
         if (permission == ConsentType.NOTIFICATION_CONTENT) {
             NotificationConsentStore.cache(getApplication(), granted)
+        } else if (permission == ConsentType.FLAGGED_SEARCHES) {
+            FlaggedSearchesConsentStore.cache(getApplication(), granted)
         } else if (permission == ConsentType.LIVE_LOCATION) {
             LocationHelper.cacheLiveLocationConsent(getApplication(), granted)
         }
@@ -369,6 +372,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                         val revertGranted = previousStatus == ConsentStatus.GRANTED
                         if (permission == ConsentType.NOTIFICATION_CONTENT) {
                             NotificationConsentStore.cache(getApplication(), revertGranted)
+                        } else if (permission == ConsentType.FLAGGED_SEARCHES) {
+                            FlaggedSearchesConsentStore.cache(getApplication(), revertGranted)
                         } else if (permission == ConsentType.LIVE_LOCATION) {
                             LocationHelper.cacheLiveLocationConsent(getApplication(), revertGranted)
                         }
@@ -459,6 +464,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         NotificationConsentStore.cache(
             getApplication(),
             hasGrantedConsent(consents, ConsentType.NOTIFICATION_CONTENT),
+        )
+        FlaggedSearchesConsentStore.cache(
+            getApplication(),
+            hasGrantedConsent(consents, ConsentType.FLAGGED_SEARCHES),
         )
 
         val tzOffsetMins = currentUtcOffsetMinutes()
@@ -2071,6 +2080,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         PaymentGuardStore.clear(getApplication())
         SosAlarmPlayer.stop()
         NotificationConsentStore.cache(getApplication(), false)
+        FlaggedSearchesConsentStore.clear(getApplication())
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync")
         getApplication<Application>().stopService(
@@ -2434,6 +2444,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         NotificationConsentStore.cache(
             getApplication(),
             hasGrantedConsent(consents, ConsentType.NOTIFICATION_CONTENT),
+        )
+        FlaggedSearchesConsentStore.cache(
+            getApplication(),
+            hasGrantedConsent(consents, ConsentType.FLAGGED_SEARCHES),
         )
         val auditEntries = container.api.getAuditLog()
         val policyResponse = withContext(Dispatchers.IO) {

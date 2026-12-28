@@ -1,6 +1,7 @@
 """Privacy-gated habit insights and consented notification-preview screening."""
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Literal
@@ -21,7 +22,9 @@ from app.db.models import (
     ConsentPermission,
     ConsentStatus,
     Device,
+    FlaggedContentLog,
     FlaggedNotificationAlert,
+    FlaggedSourceType,
     HabitInsight,
     NotificationSeverity,
     PermissionType,
@@ -35,6 +38,7 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.services.ai_engine import (
+    _gemini_notification_layer2,
     _gemini_study_plan,
     _minutes_bucket,
     analyze_habit_summary,
@@ -42,11 +46,13 @@ from app.services.ai_engine import (
     habit_summary_date,
     is_ai_engine_enabled,
     screen_and_store_notification,
+    scrub_pii,
     study_chat_reply,
 )
 from app.services.biomarkers import calculate_digital_biomarkers
 from app.services.consent_gatekeeper import require_consent
 from app.services.audit_service import record_audit_event
+from app.services.fcm_service import send_family_notification
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -927,3 +933,196 @@ def acknowledge_flagged_notification(
     )
     session.refresh(flagged_alert)
     return FlaggedNotificationRead.model_validate(flagged_alert)
+
+
+# --------------------------------------------------------------------------
+# Feature B: Consented Search & YouTube Safety Screening
+# --------------------------------------------------------------------------
+
+
+class SearchScreenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_app: str = Field(min_length=1, max_length=120)
+    raw_query: str = Field(min_length=1, max_length=500)
+
+
+class SearchScreenRead(BaseModel):
+    flagged: bool
+    risk_label: str | None = None
+    severity: NotificationSeverity | None = None
+    screening_layer: str = "keyword_rules"
+
+
+_SEARCH_RISK_RULES: tuple[tuple[str, NotificationSeverity, tuple[str, ...]], ...] = (
+    (
+        "self_harm",
+        NotificationSeverity.HIGH,
+        (
+            "kill myself",
+            "hurt myself",
+            "end my life",
+            "self-harm",
+            "self harm",
+            "suicide",
+            "want to die",
+        ),
+    ),
+    (
+        "adult_nsfw",
+        NotificationSeverity.HIGH,
+        (
+            "porn",
+            "pornography",
+            "xxx",
+            "nsfw",
+            "nude video",
+            "explicit sex",
+            "hentai",
+        ),
+    ),
+    (
+        "violence",
+        NotificationSeverity.HIGH,
+        (
+            "how to make a bomb",
+            "buy a gun",
+            "kill someone",
+            "gore video",
+            "beheading",
+            "stab someone",
+        ),
+    ),
+    (
+        "illegal_drugs",
+        NotificationSeverity.MEDIUM,
+        (
+            "buy weed",
+            "buy cocaine",
+            "how to make meth",
+            "buy drugs online",
+            "heroin",
+            "fentanyl",
+        ),
+    ),
+    (
+        "gambling",
+        NotificationSeverity.MEDIUM,
+        (
+            "online casino",
+            "real money betting",
+            "sports betting",
+            "poker real money",
+            "betting app",
+        ),
+    ),
+)
+
+_SEARCH_RISK_PATTERNS = tuple(
+    (
+        category,
+        severity,
+        tuple(re.compile(rf"\b{re.escape(phrase)}\b", re.IGNORECASE) for phrase in phrases),
+    )
+    for category, severity, phrases in _SEARCH_RISK_RULES
+)
+
+
+def _match_search_risk(query: str) -> tuple[str, NotificationSeverity] | None:
+    for category, severity, patterns in _SEARCH_RISK_PATTERNS:
+        if any(pattern.search(query) for pattern in patterns):
+            return (category, severity)
+    return None
+
+
+@router.post("/searches/screen", response_model=SearchScreenRead)
+def screen_search_query(
+    payload: SearchScreenRequest,
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> SearchScreenRead:
+    if current_user.id is None or current_user.family_id is None:
+        raise HTTPException(status_code=400, detail="Child must belong to a family")
+
+    consent = session.exec(
+        select(ConsentPermission.status).where(
+            ConsentPermission.child_user_id == current_user.id,
+            ConsentPermission.permission_type == PermissionType.flagged_searches,
+        )
+    ).first()
+    if consent != ConsentStatus.GRANTED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Search safety screening is paused until flagged_searches consent is granted.",
+        )
+
+    scrubbed = scrub_pii(payload.raw_query, names=(current_user.name,))
+    matched = _match_search_risk(scrubbed)
+    screening_layer = "keyword_rules"
+
+    if (
+        matched is None
+        and is_ai_engine_enabled(session)
+        and settings.gemini_api_key.strip()
+    ):
+        layer2 = _gemini_notification_layer2(
+            session,
+            child_user_id=current_user.id,
+            scrubbed_preview=scrubbed,
+        )
+        if layer2 is not None:
+            severity, label, _confidence = layer2
+            if label.strip().lower() not in {"safe", "clean", "benign", "none"}:
+                matched = (label[:80], severity)
+                screening_layer = "gemini_layer2"
+
+    if matched is None:
+        return SearchScreenRead(flagged=False, screening_layer=screening_layer)
+
+    device = session.exec(
+        select(Device)
+        .where(Device.child_user_id == current_user.id)
+        .order_by(Device.id.desc())
+    ).first()
+    if device is None or device.id is None:
+        raise HTTPException(status_code=400, detail="Child device not registered")
+
+    risk_label, severity = matched
+    safe_label = risk_label.strip()[:80] or "risky_search"
+    log_entry = FlaggedContentLog(
+        device_id=device.id,
+        source_type=FlaggedSourceType.search,
+        snippet=scrubbed[:280],
+        risk_label=safe_label,
+        detected_at=utcnow(),
+    )
+    session.add(log_entry)
+    alert = Alert(
+        family_id=current_user.family_id,
+        child_user_id=current_user.id,
+        alert_type="FLAGGED_SEARCH",
+        severity=(
+            AlertSeverity.CRITICAL
+            if severity == NotificationSeverity.HIGH
+            else AlertSeverity.WARNING
+        ),
+        message=f"Flagged search ({safe_label}) in {payload.source_app}.",
+        is_read=False,
+        created_at=utcnow(),
+    )
+    session.add(alert)
+    session.commit()
+
+    send_family_notification(
+        session,
+        current_user.family_id,
+        title="Search Safety Alert",
+        body=f"Flagged search ({safe_label}) detected in {payload.source_app}.",
+        data_type="FLAGGED_SEARCH",
+    )
+    return SearchScreenRead(
+        flagged=True,
+        risk_label=safe_label,
+        severity=severity,
+        screening_layer=screening_layer,
+    )

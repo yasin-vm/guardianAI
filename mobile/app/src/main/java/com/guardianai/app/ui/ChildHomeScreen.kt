@@ -1684,6 +1684,7 @@ private fun PrivacyConsentScreen(
                 }
             }
         }
+        item { WebFilterCard() }
         item { ChildPaymentAllowanceCard(state, viewModel) }
         item { ChildMyDataPrivacyCard(state, viewModel) }
         item { GlassboxCard(state) }

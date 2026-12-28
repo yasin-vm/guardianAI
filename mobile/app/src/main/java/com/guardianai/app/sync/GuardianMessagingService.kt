@@ -66,6 +66,11 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 body = message.notification?.body ?: "A notification was flagged for review.",
                 urgent = true,
             )
+            "FLAGGED_SEARCH" -> showNotification(
+                title = message.notification?.title ?: "Search Safety Alert",
+                body = message.notification?.body ?: "A risky search was detected.",
+                urgent = true,
+            )
             "PERMISSION_TAMPER" -> showNotification(
                 title = message.notification?.title ?: "Safety Permission Off",
                 body = message.notification?.body ?: "A required safety permission was turned off.",

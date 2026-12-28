@@ -89,6 +89,7 @@ ROUTE_ALLOWLIST = {
     ("POST", "/ai/notifications/screen"): "Screens a child notification preview only after its specific consent is granted.",
     ("GET", "/ai/flagged/{child_user_id}"): "Returns consent-gated scrubbed notification alerts with an audit event.",
     ("POST", "/ai/flagged/{alert_id}/ack"): "Acknowledges a same-family flagged notification only with child consent.",
+    ("POST", "/ai/searches/screen"): "Screens a child search query only after flagged_searches consent is granted.",
     ("POST", "/wellbeing/focus/start"): "Lets the authenticated child start their own Focus Mode session.",
     ("POST", "/wellbeing/focus/{session_id}/complete"): "Lets the authenticated child complete their own Focus Mode session.",
     ("POST", "/wellbeing/focus/{session_id}/cancel"): "Lets the authenticated child cancel their own Focus Mode session.",

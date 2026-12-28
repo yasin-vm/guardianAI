@@ -64,6 +64,21 @@ class GuardianAccessibilityService : AccessibilityService() {
             }
         }
         if (eventPkg != null &&
+            SearchSafetyScanner.isAllowlistedSearchApp(eventPkg) &&
+            (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        ) {
+            runCatching {
+                SearchSafetyScanner.onAccessibilityEvent(
+                    this,
+                    { rootInActiveWindow },
+                    eventPkg,
+                    event.eventType,
+                    serviceScope,
+                )
+            }
+        }
+        if (eventPkg != null &&
             PaymentGuard.isAllowlistedPaymentApp(eventPkg) &&
             (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
