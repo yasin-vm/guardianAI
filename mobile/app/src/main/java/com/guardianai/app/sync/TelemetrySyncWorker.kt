@@ -8,6 +8,7 @@ import com.guardianai.app.data.FamilyRuleCache
 import com.guardianai.app.data.GuidedSetupLockStore
 import com.guardianai.app.data.InstalledAppCatalog
 import com.guardianai.app.data.InstalledAppsSyncRequest
+import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.data.TamperAlertRequest
 import com.guardianai.app.data.UserRole
 import retrofit2.HttpException
@@ -52,6 +53,10 @@ class TelemetrySyncWorker(
                         GuidedSetupLockStore.markTamperAlertSent(applicationContext, missing)
                     }
                 }
+            }
+            runCatching {
+                val paymentSummary = container.api.getMyPaymentLimits()
+                PaymentGuardStore.saveSummary(applicationContext, paymentSummary)
             }
             UsageSyncRepository.collectAndSync(applicationContext)
             Result.success()

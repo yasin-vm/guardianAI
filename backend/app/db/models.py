@@ -117,6 +117,25 @@ class TimeExtensionStatus(str, Enum):
     DENIED = "DENIED"
 
 
+class PaymentMode(str, Enum):
+    BLOCKED = "BLOCKED"
+    APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
+    ALLOWANCE_LIMITED = "ALLOWANCE_LIMITED"
+
+
+class PaymentEventType(str, Enum):
+    PURCHASE_ATTEMPT = "PURCHASE_ATTEMPT"
+    SPEND_LOGGED = "SPEND_LOGGED"
+    LIMIT_REACHED = "LIMIT_REACHED"
+
+
+class PaymentEventStatus(str, Enum):
+    ALERTED = "ALERTED"
+    APPROVED = "APPROVED"
+    DENIED = "DENIED"
+    LOGGED = "LOGGED"
+
+
 # --------------------------------------------------------------------------
 # 1. families
 # --------------------------------------------------------------------------
@@ -763,3 +782,59 @@ class WeeklyGoal(SQLModel, table=True):
     created_by: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
     updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+# --------------------------------------------------------------------------
+# Feature A: Age-Tiered Payment & Game-Pack Limits
+# --------------------------------------------------------------------------
+
+
+class PaymentLimitRule(SQLModel, table=True):
+    __tablename__ = "payment_limit_rules"
+    __table_args__ = (
+        sa.UniqueConstraint("child_user_id", name="uq_payment_limit_rule_child"),
+        sa.CheckConstraint(
+            "daily_limit_inr >= 0 AND daily_limit_inr <= 100000",
+            name="ck_payment_daily_limit",
+        ),
+        sa.CheckConstraint(
+            "monthly_limit_inr >= 0 AND monthly_limit_inr <= 500000",
+            name="ck_payment_monthly_limit",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    mode: PaymentMode = Field(
+        default=PaymentMode.BLOCKED,
+        sa_type=enum_type(PaymentMode),
+    )
+    daily_limit_inr: int = Field(default=0)
+    monthly_limit_inr: int = Field(default=0)
+    currency: str = Field(default="INR", max_length=8)
+    block_game_packs: bool = Field(default=True)
+    updated_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
+
+
+class PaymentEvent(SQLModel, table=True):
+    __tablename__ = "payment_events"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "amount_inr IS NULL OR (amount_inr >= 1 AND amount_inr <= 100000)",
+            name="ck_payment_event_amount",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    family_id: int = Field(foreign_key="families.id", index=True)
+    child_user_id: int = Field(foreign_key="users.id", index=True)
+    source_app: str = Field(max_length=80)
+    event_type: PaymentEventType = Field(sa_type=enum_type(PaymentEventType))
+    amount_inr: int | None = Field(default=None)
+    note: str | None = Field(default=None, max_length=160)
+    status: PaymentEventStatus = Field(
+        default=PaymentEventStatus.ALERTED,
+        sa_type=enum_type(PaymentEventStatus),
+    )
+    created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ, index=True)

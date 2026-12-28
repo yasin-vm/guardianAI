@@ -71,6 +71,16 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 body = message.notification?.body ?: "A required safety permission was turned off.",
                 urgent = true,
             )
+            "PURCHASE_ATTEMPT" -> showNotification(
+                title = message.notification?.title ?: "Purchase Attempt",
+                body = message.notification?.body ?: "A purchase screen was opened on the child device.",
+                urgent = true,
+            )
+            "PAYMENT_LIMIT_REACHED" -> showNotification(
+                title = message.notification?.title ?: "Allowance Limit Reached",
+                body = message.notification?.body ?: "The child reached their agreed spending limit.",
+                urgent = true,
+            )
             else -> when {
                 type.contains("APPROVED") || type.contains("DENIED") -> showNotification(
                     title = "Request update",

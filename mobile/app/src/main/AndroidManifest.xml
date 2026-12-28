@@ -50,6 +50,11 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop" />
+        <activity
+            android:name=".ui.PaymentGuardActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop" />
 
         <receiver
             android:name=".sync.BootCompletedReceiver"

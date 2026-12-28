@@ -40,6 +40,11 @@ import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.NotificationConsentStore
+import com.guardianai.app.data.PaymentDecisionRequest
+import com.guardianai.app.data.PaymentGuardStore
+import com.guardianai.app.data.PaymentRuleUpdateRequest
+import com.guardianai.app.data.PaymentSpendRequest
+import com.guardianai.app.data.PaymentSummaryDto
 import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.SosTriggerState
@@ -235,6 +240,8 @@ data class GuardianUiState(
     val parentAutonomyPausedByConsent: Boolean = false,
     val setupLockEnabled: Boolean = false,
     val parentChildConsents: List<ConsentPermissionDto> = emptyList(),
+    val childPaymentSummary: PaymentSummaryDto? = null,
+    val parentPaymentSummary: PaymentSummaryDto? = null,
     val instantSosAlertActive: Boolean = false,
 )
 
@@ -786,6 +793,84 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         onReady(payload)
     }
 
+    fun updateChildPaymentLimits(
+        childUserId: Int,
+        mode: String,
+        dailyLimitInr: Int,
+        monthlyLimitInr: Int,
+        blockGamePacks: Boolean,
+    ) = runAction {
+        if (dailyLimitInr > 0 && monthlyLimitInr > 0 && dailyLimitInr > monthlyLimitInr) {
+            throw IllegalArgumentException("Daily limit cannot exceed monthly limit.")
+        }
+        val updated = withContext(Dispatchers.IO) {
+            container.api.updateChildPaymentLimits(
+                childUserId,
+                PaymentRuleUpdateRequest(
+                    mode = mode,
+                    daily_limit_inr = dailyLimitInr,
+                    monthly_limit_inr = monthlyLimitInr,
+                    block_game_packs = blockGamePacks,
+                ),
+            )
+        }
+        _state.update {
+            it.copy(
+                parentPaymentSummary = updated,
+                message = "Payment limits saved.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun decidePaymentEvent(eventId: Int, decision: String) = runAction {
+        val child = _state.value.selectedChild ?: return@runAction
+        withContext(Dispatchers.IO) {
+            container.api.decidePaymentEvent(eventId, PaymentDecisionRequest(decision))
+        }
+        val refreshed = withContext(Dispatchers.IO) {
+            container.api.getChildPaymentLimits(child.id)
+        }
+        _state.update {
+            it.copy(
+                parentPaymentSummary = refreshed,
+                message = "Purchase ${decision.lowercase()}.",
+                messageTone = FeedbackTone.SUCCESS,
+            )
+        }
+    }
+
+    fun logChildSpend(amountInr: Int, note: String?) = runAction {
+        withContext(Dispatchers.IO) {
+            container.api.logPaymentSpend(
+                PaymentSpendRequest(
+                    amount_inr = amountInr,
+                    source_app = "manual",
+                    note = note,
+                ),
+            )
+        }
+        val refreshed = withContext(Dispatchers.IO) {
+            container.api.getMyPaymentLimits()
+        }
+        PaymentGuardStore.saveSummary(getApplication(), refreshed)
+        _state.update {
+            it.copy(
+                childPaymentSummary = refreshed,
+                message = if (refreshed.limit_reached) {
+                    "Spend logged. Allowance limit reached."
+                } else {
+                    "Spend logged."
+                },
+                messageTone = if (refreshed.limit_reached) {
+                    FeedbackTone.INFO
+                } else {
+                    FeedbackTone.SUCCESS
+                },
+            )
+        }
+    }
+
     fun setSetupLockEnabled(enabled: Boolean) = runAction {
         val child = _state.value.selectedChild ?: return@runAction
         val updated = withContext(Dispatchers.IO) {
@@ -858,6 +943,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentAutonomyPausedByConsent = false,
                 setupLockEnabled = false,
                 parentChildConsents = emptyList(),
+                parentPaymentSummary = null,
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -1982,6 +2068,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         container.tokenStore.clearSession()
         FocusSessionStore.clear(getApplication())
         GuidedSetupLockStore.clear(getApplication())
+        PaymentGuardStore.clear(getApplication())
         SosAlarmPlayer.stop()
         NotificationConsentStore.cache(getApplication(), false)
         WorkManager.getInstance(getApplication()).cancelUniqueWork("guardian-usage-sync-now")
@@ -2458,6 +2545,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known score if response differs.
         }
+        var childPaymentSummary = _state.value.childPaymentSummary
+        try {
+            val summary = withContext(Dispatchers.IO) { container.api.getMyPaymentLimits() }
+            childPaymentSummary = summary
+            PaymentGuardStore.saveSummary(getApplication(), summary)
+        } catch (_: Exception) {
+            // Keep last cached summary on transient failure.
+        }
         var childSetupLockEnabled = _state.value.setupLockEnabled
         try {
             val lockDto = withContext(Dispatchers.IO) { container.api.getMySetupLock() }
@@ -2512,6 +2607,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 contractRules = childContractRules,
                 weeklyGoals = childWeeklyGoals,
                 childAutonomyScore = childAutonomyScore,
+                childPaymentSummary = childPaymentSummary,
                 setupLockEnabled = childSetupLockEnabled,
                 message = null,
             )
@@ -2768,6 +2864,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known score if response differs.
         }
+        var parentPaymentSummary = currentState.parentPaymentSummary
+        try {
+            parentPaymentSummary = withContext(Dispatchers.IO) {
+                container.api.getChildPaymentLimits(child.id)
+            }
+        } catch (_: HttpException) {
+            // Keep last known summary on transient failure.
+        } catch (_: IOException) {
+            // Keep last known summary when offline.
+        } catch (_: SerializationException) {
+            // Keep last known summary if response differs.
+        }
         var parentSetupLockEnabled = currentState.setupLockEnabled
         try {
             parentSetupLockEnabled = withContext(Dispatchers.IO) {
@@ -2899,6 +3007,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 weeklyGoals = parentWeeklyGoals,
                 parentAutonomyScore = parentAutonomyScore,
                 parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
+                parentPaymentSummary = parentPaymentSummary,
                 setupLockEnabled = parentSetupLockEnabled,
                 parentChildConsents = parentChildConsents,
                 message = if (preserveMessage) it.message else null,

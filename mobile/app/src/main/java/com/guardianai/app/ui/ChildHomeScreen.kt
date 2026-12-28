@@ -1573,7 +1573,7 @@ private fun PrivacyConsentScreen(
     val descriptions = mapOf(
         ConsentType.USAGE_SUMMARY to "Let your parent see app names and time spent.",
         ConsentType.FLAGGED_SEARCHES to "Let your parent see content you choose to share for safety.",
-        ConsentType.LIVE_LOCATION to "Share your device's latest available location.",
+        ConsentType.LIVE_LOCATION to "Shows your pin on the parent safety map.",
         ConsentType.LOCATION_HISTORY to "Share saved location history when available.",
         ConsentType.NOTIFICATIONS to "Share general notification information when supported.",
         ConsentType.NOTIFICATION_CONTENT to
@@ -1684,6 +1684,7 @@ private fun PrivacyConsentScreen(
                 }
             }
         }
+        item { ChildPaymentAllowanceCard(state, viewModel) }
         item { ChildMyDataPrivacyCard(state, viewModel) }
         item { GlassboxCard(state) }
     }
@@ -1847,6 +1848,18 @@ private fun PermissionsOnboardingScreen(
                     ) {
                         Text("Open Accessibility settings")
                     }
+                    if (isXiaomiFamilyDevice()) {
+                        OutlinedButton(
+                            onClick = { openXiaomiBackgroundPopupSettings(context) },
+                        ) {
+                            Text("Allow Background Pop-ups (Xiaomi/POCO)")
+                        }
+                        Text(
+                            "Tap Other permissions \u2192 Display pop-up windows in background \u2192 Allow.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -1894,6 +1907,7 @@ private fun PermissionsOnboardingScreen(
             }
         }
         if (state.ageGroup == "KIDS_6_10") {
+            item { ChildPaymentAllowanceCard(state, viewModel) }
             item { ChildMyDataPrivacyCard(state, viewModel) }
             item { GlassboxCard(state) }
         }
@@ -1910,6 +1924,26 @@ internal fun isXiaomiFamilyDevice(
     return listOf(manufacturer, brand).any { field ->
         val normalized = field.trim().lowercase(Locale.ROOT)
         normalized.contains("xiaomi") || normalized.contains("redmi") || normalized.contains("poco")
+    }
+}
+
+private fun openXiaomiBackgroundPopupSettings(context: Context) {
+    val launched = runCatching {
+        context.startActivity(
+            Intent("miui.intent.action.APP_PERM_EDITOR")
+                .putExtra("extra_pkgname", context.packageName),
+        )
+    }.isSuccess
+    if (launched) return
+    val detailsLaunched = runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.fromParts("package", context.packageName, null)),
+        )
+    }.isSuccess
+    if (detailsLaunched) return
+    runCatching {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS))
     }
 }
 

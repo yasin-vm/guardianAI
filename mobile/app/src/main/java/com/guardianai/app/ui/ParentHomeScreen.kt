@@ -903,6 +903,7 @@ private fun ParentRulesScreen(
             }
         }
         item { ScheduleManagerCard(state, viewModel) }
+        item { ParentPaymentLimitsCard(state, viewModel) }
         item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(

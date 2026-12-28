@@ -114,6 +114,12 @@ ROUTE_ALLOWLIST = {
     ("GET", "/setup-lock/{child_user_id}"): "Returns a same-family child's Guided Setup Lock flag (enforcement, not telemetry).",
     ("PUT", "/setup-lock/{child_user_id}"): "Sets a same-family child's Guided Setup Lock flag with audit logging.",
     ("POST", "/setup-lock/tamper-alert"): "Reports missing OS permissions as a Safety Net alert independent of consent.",
+    ("GET", "/payments/my"): "Returns the child's own payment limit rule and spend summary.",
+    ("GET", "/payments/children/{child_user_id}"): "Returns a same-family child's payment limit rule and events with parent scoping.",
+    ("PUT", "/payments/children/{child_user_id}"): "Sets a same-family child's payment limit rule with audit logging.",
+    ("POST", "/payments/attempt"): "Reports a child purchase attempt alert independent of sharing consent.",
+    ("POST", "/payments/spend"): "Logs an agreed/self-reported spend for the child or same-family child.",
+    ("POST", "/payments/events/{event_id}/decision"): "Lets a same-family parent approve or deny a purchase attempt event.",
 }
 
 

@@ -1070,3 +1070,81 @@ data class TamperAlertResponseDto(
     val deduplicated: Boolean = false,
     val alert_id: Int? = null,
 )
+
+@Serializable
+data class PaymentRuleDto(
+    val child_user_id: Int,
+    val mode: String = "APPROVAL_REQUIRED",
+    val daily_limit_inr: Int = 0,
+    val monthly_limit_inr: Int = 0,
+    val currency: String = "INR",
+    val block_game_packs: Boolean = true,
+    val updated_at: String = "",
+)
+
+@Serializable
+data class PaymentEventDto(
+    val id: Int,
+    val child_user_id: Int,
+    val source_app: String,
+    val event_type: String,
+    val amount_inr: Int? = null,
+    val note: String? = null,
+    val status: String,
+    val created_at: String,
+)
+
+@Serializable
+data class PaymentSummaryDto(
+    val rule: PaymentRuleDto,
+    val spent_today_inr: Int = 0,
+    val spent_month_inr: Int = 0,
+    val remaining_today_inr: Int = 0,
+    val remaining_month_inr: Int = 0,
+    val limit_reached: Boolean = false,
+    val events: List<PaymentEventDto> = emptyList(),
+)
+
+@Serializable
+data class PaymentRuleUpdateRequest(
+    val mode: String,
+    val daily_limit_inr: Int,
+    val monthly_limit_inr: Int,
+    val block_game_packs: Boolean,
+)
+
+@Serializable
+data class PaymentAttemptRequest(
+    val source_app: String,
+    val amount_inr: Int? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class PaymentAttemptResponseDto(
+    val created: Boolean = false,
+    val deduplicated: Boolean = false,
+    val event: PaymentEventDto? = null,
+)
+
+@Serializable
+data class PaymentSpendRequest(
+    val child_user_id: Int? = null,
+    val amount_inr: Int,
+    val source_app: String = "manual",
+    val note: String? = null,
+)
+
+@Serializable
+data class PaymentSpendResponseDto(
+    val event: PaymentEventDto,
+    val spent_today_inr: Int = 0,
+    val spent_month_inr: Int = 0,
+    val limit_reached: Boolean = false,
+    val limit_alert_created: Boolean = false,
+)
+
+@Serializable
+data class PaymentDecisionRequest(
+    val decision: String,
+)

@@ -63,6 +63,21 @@ class GuardianAccessibilityService : AccessibilityService() {
                 )
             }
         }
+        if (eventPkg != null &&
+            PaymentGuard.isAllowlistedPaymentApp(eventPkg) &&
+            (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        ) {
+            runCatching {
+                PaymentGuard.onAccessibilityEvent(
+                    this,
+                    { rootInActiveWindow },
+                    eventPkg,
+                    event.eventType,
+                    serviceScope,
+                )
+            }
+        }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {

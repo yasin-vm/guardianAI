@@ -39,6 +39,14 @@ import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairDeviceResponse
 import com.guardianai.app.data.PairingCodeDto
 import com.guardianai.app.data.PoliciesMyResponse
+import com.guardianai.app.data.PaymentAttemptRequest
+import com.guardianai.app.data.PaymentAttemptResponseDto
+import com.guardianai.app.data.PaymentDecisionRequest
+import com.guardianai.app.data.PaymentEventDto
+import com.guardianai.app.data.PaymentRuleUpdateRequest
+import com.guardianai.app.data.PaymentSpendRequest
+import com.guardianai.app.data.PaymentSpendResponseDto
+import com.guardianai.app.data.PaymentSummaryDto
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
@@ -461,6 +469,36 @@ interface ApiService {
     suspend fun reportTamperAlert(
         @Body request: TamperAlertRequest,
     ): TamperAlertResponseDto
+
+    @GET("payments/my")
+    suspend fun getMyPaymentLimits(): PaymentSummaryDto
+
+    @GET("payments/children/{childUserId}")
+    suspend fun getChildPaymentLimits(
+        @Path("childUserId") childUserId: Int,
+    ): PaymentSummaryDto
+
+    @PUT("payments/children/{childUserId}")
+    suspend fun updateChildPaymentLimits(
+        @Path("childUserId") childUserId: Int,
+        @Body request: PaymentRuleUpdateRequest,
+    ): PaymentSummaryDto
+
+    @POST("payments/attempt")
+    suspend fun reportPaymentAttempt(
+        @Body request: PaymentAttemptRequest,
+    ): PaymentAttemptResponseDto
+
+    @POST("payments/spend")
+    suspend fun logPaymentSpend(
+        @Body request: PaymentSpendRequest,
+    ): PaymentSpendResponseDto
+
+    @POST("payments/events/{eventId}/decision")
+    suspend fun decidePaymentEvent(
+        @Path("eventId") eventId: Int,
+        @Body request: PaymentDecisionRequest,
+    ): PaymentEventDto
 }
 
 class ApiClient(tokenStore: TokenStore) {

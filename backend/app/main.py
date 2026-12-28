@@ -17,6 +17,7 @@ from app.routers import (
     family,
     health,
     location,
+    payments,
     policies,
     requests,
     schedules,
@@ -68,3 +69,4 @@ app.include_router(alerts.router)
 app.include_router(ai.router)
 app.include_router(wellbeing.router)
 app.include_router(setup_lock.router)
+app.include_router(payments.router)
