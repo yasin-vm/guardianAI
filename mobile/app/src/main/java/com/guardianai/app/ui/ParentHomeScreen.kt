@@ -1881,6 +1881,100 @@ private fun ParentDashboard(
         }
     }
 
+    var selectedAiTab by rememberSaveable(state.selectedChild?.id) { mutableStateOf("ASK") }
+    var parentAiDraft by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+
+    if (activeSection == ParentHomeSection.AI_INSIGHTS && selectedAiTab == "ASK") {
+        val selectedChild = state.selectedChild
+        val chatMessages = if (selectedChild != null) {
+            state.parentAiHistory
+                .filter { it.childUserId == selectedChild.id }
+                .reversed()
+                .flatMapIndexed { index, item ->
+                    listOf(
+                        ChatUiMessage(
+                            id = "p-u-$index-${item.generatedAt}",
+                            isUser = true,
+                            text = item.question,
+                        ),
+                        ChatUiMessage(
+                            id = "p-a-$index-${item.generatedAt}",
+                            isUser = false,
+                            text = item.answer.replace("**", ""),
+                            badge = if (item.source == "gemini") "Gemini AI" else "Fallback",
+                        ),
+                    )
+                }
+        } else {
+            emptyList()
+        }
+        val quickPrompts = if (selectedChild != null) {
+            listOf(
+                "AI Habit Insight" to {
+                    viewModel.askParentAi(selectedChild.id, "", "HABIT_INSIGHT")
+                },
+                "Digital Biomarkers" to {
+                    viewModel.askParentAi(selectedChild.id, "", "BIOMARKERS")
+                },
+                "Suggestions" to {
+                    viewModel.askParentAi(selectedChild.id, "", "SUGGESTIONS")
+                },
+            )
+        } else {
+            emptyList()
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StudyHubBackHeader("AI Habits & Insights") {
+                    activeSection = ParentHomeSection.OVERVIEW
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "ASK" to "Ask AI",
+                        "FORECAST" to "7-Day Forecast",
+                        "REPORT" to "Weekly Report",
+                    ).forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedAiTab == key,
+                            onClick = { selectedAiTab = key },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+            GuardianChatView(
+                messages = chatMessages,
+                draft = parentAiDraft,
+                onDraftChange = { parentAiDraft = it.take(400) },
+                onSend = {
+                    val trimmed = parentAiDraft.trim()
+                    if (selectedChild != null && trimmed.isNotEmpty()) {
+                        viewModel.askParentAi(selectedChild.id, trimmed, "CUSTOM")
+                        parentAiDraft = ""
+                    }
+                },
+                loading = state.parentAiLoading,
+                placeholder = "Ask about habits, sleep, or focus...",
+                emptyTitle = "Ask GuardianAI",
+                emptySubtitle = if (selectedChild != null) {
+                    "Consent-aware coaching tips for ${selectedChild.name}."
+                } else {
+                    "Select a child to ask about wellbeing insights."
+                },
+                quickPrompts = quickPrompts,
+                errorText = state.parentAiError,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
+
     PullToRefreshBox(
         isRefreshing = pullRefreshing && state.busy,
         onRefresh = {
@@ -1977,7 +2071,14 @@ private fun ParentDashboard(
                             activeSection = ParentHomeSection.OVERVIEW
                         }
                     }
-                    item { ParentAiInsightsTabs(state, viewModel) }
+                    item {
+                        ParentAiInsightsTabs(
+                            state = state,
+                            viewModel = viewModel,
+                            selectedAiTab = selectedAiTab,
+                            onSelectTab = { selectedAiTab = it },
+                        )
+                    }
                 }
                 ParentHomeSection.FOCUS_SESSIONS -> {
                     item {
@@ -2236,8 +2337,9 @@ private fun PendingRequestsSummaryCard(
 private fun ParentAiInsightsTabs(
     state: GuardianUiState,
     viewModel: GuardianViewModel,
+    selectedAiTab: String,
+    onSelectTab: (String) -> Unit,
 ) {
-    var selectedAiTab by rememberSaveable(state.selectedChild?.id) { mutableStateOf("ASK") }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -2250,7 +2352,7 @@ private fun ParentAiInsightsTabs(
             ).forEach { (key, label) ->
                 FilterChip(
                     selected = selectedAiTab == key,
-                    onClick = { selectedAiTab = key },
+                    onClick = { onSelectTab(key) },
                     label = { Text(label) },
                 )
             }

@@ -800,6 +800,78 @@ private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel)
     val rulesCount = state.contractRules.size
     val trustScore = state.childAutonomyScore
 
+    if (activeSection == StudyHubSection.STUDY_BUDDY) {
+        var studyDraft by rememberSaveable { mutableStateOf("") }
+        val chatMessages = state.studyChatMessages.map { msg ->
+            ChatUiMessage(
+                id = "s-${msg.id}",
+                isUser = msg.role.equals("user", ignoreCase = true),
+                text = msg.text.replace("**", ""),
+                badge = if (msg.role.equals("assistant", ignoreCase = true)) {
+                    if (msg.aiSource == "gemini") "Gemini AI" else "Study Buddy"
+                } else {
+                    null
+                },
+            )
+        }
+        val quickPrompts = listOf(
+            "Explain a concept" to {
+                viewModel.sendStudyChatMessage("Can you explain a concept step by step?")
+            },
+            "Give me a hint" to {
+                viewModel.sendStudyChatMessage("Give me a hint for my homework.")
+            },
+            "Quiz me" to {
+                viewModel.sendStudyChatMessage("Quiz me with a quick practice question.")
+            },
+        )
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    StudyHubBackHeader("AI Study Buddy") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                if (state.studyChatMessages.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            viewModel.clearStudyChat()
+                            studyDraft = ""
+                        },
+                    ) {
+                        Text("New topic")
+                    }
+                }
+            }
+            GuardianChatView(
+                messages = chatMessages,
+                draft = studyDraft,
+                onDraftChange = { studyDraft = it.take(500) },
+                onSend = {
+                    val trimmed = studyDraft.trim()
+                    if (trimmed.isNotEmpty()) {
+                        viewModel.sendStudyChatMessage(trimmed)
+                        studyDraft = ""
+                    }
+                },
+                loading = state.studyChatLoading,
+                placeholder = "Ask a question or write your try...",
+                emptyTitle = "Private Study Buddy",
+                emptySubtitle = "Private hints & step-by-step help. Never shown to parents.",
+                quickPrompts = quickPrompts,
+                errorText = state.studyChatError,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
