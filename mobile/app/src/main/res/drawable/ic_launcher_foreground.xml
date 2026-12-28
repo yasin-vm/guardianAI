@@ -3,16 +3,30 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Crisp geometric shield centered inside 66dp adaptive safe zone -->
     <path
-        android:fillColor="#0014B8A6"
-        android:pathData="M54,23 L78,31 V49 C78,65 68,78 54,85 C40,78 30,65 30,49 V31 Z"
-        android:strokeColor="#F8FAFC"
+        android:fillColor="#0B2226"
+        android:pathData="M54,25 L77,33.5 V50.5 C77,65.5 67.5,77.5 54,83 C40.5,77.5 31,65.5 31,50.5 V33.5 Z"
+        android:strokeColor="#10B981"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.5" />
+    <!-- Subtle inner teal wave accent -->
+    <path
+        android:fillColor="#262DD4BF"
+        android:pathData="M34.5,56 C41,50 48,61 55,55 C62,49 69,56 73.5,52.5 C72,64.5 64,74.2 54,79 C44,74.2 36,65.5 34.5,56 Z" />
+    <!-- Minimalist curved wave -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39,58 C44,52.5 49,62.5 54,58 C59,53.5 64,57.5 69,54"
+        android:strokeColor="#2DD4BF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.6" />
+    <!-- Clean check mark -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M44,49.5 L50.5,56 L64,42.5"
+        android:strokeColor="#10B981"
+        android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="4" />
-    <path
-        android:fillColor="#14B8A6"
-        android:pathData="M54,37 L59,49 L71,54 L59,59 L54,71 L49,59 L37,54 L49,49 Z" />
-    <path
-        android:fillColor="#F8FAFC"
-        android:pathData="M54,51 m-2.5,0 a2.5,2.5 0,1 0,5 0 a2.5,2.5 0,1 0,-5 0" />
 </vector>

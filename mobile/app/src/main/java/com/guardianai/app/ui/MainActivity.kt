@@ -14,6 +14,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -75,20 +78,26 @@ private fun GuardianApp(
     openSosNonce: Long = 0L,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     GuardianTheme {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            val session = state.session
-            when {
-                session == null -> AuthScreen(state, viewModel)
-                session.role == UserRole.CHILD && session.deviceId == null ->
-                    PairingScreen(state, viewModel)
-                session.role == UserRole.CHILD ->
-                    ChildHomeScreen(state, viewModel, openFocusNonce = openFocusNonce)
-                session.role == UserRole.PARENT ->
-                    ParentHomeScreen(state, viewModel, openSosNonce = openSosNonce)
-                else -> Box(modifier = Modifier.fillMaxSize())
+        Box(modifier = Modifier.fillMaxSize()) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val session = state.session
+                when {
+                    session == null -> AuthScreen(state, viewModel)
+                    session.role == UserRole.CHILD && session.deviceId == null ->
+                        PairingScreen(state, viewModel)
+                    session.role == UserRole.CHILD ->
+                        ChildHomeScreen(state, viewModel, openFocusNonce = openFocusNonce)
+                    session.role == UserRole.PARENT ->
+                        ParentHomeScreen(state, viewModel, openSosNonce = openSosNonce)
+                    else -> Box(modifier = Modifier.fillMaxSize())
+                }
+            }
+            if (showSplash) {
+                GuardianSplashOverlay(onFinished = { showSplash = false })
             }
         }
     }

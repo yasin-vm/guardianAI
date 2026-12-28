@@ -2,9 +2,10 @@
     <item>
         <shape android:shape="rectangle">
             <gradient
-                android:angle="270"
-                android:endColor="#163052"
-                android:startColor="#0B1628"
+                android:angle="315"
+                android:centerColor="#0C292C"
+                android:endColor="#0A1D24"
+                android:startColor="#071117"
                 android:type="linear" />
         </shape>
     </item>
@@ -12,10 +13,10 @@
         <shape android:shape="rectangle">
             <gradient
                 android:centerX="0.5"
-                android:centerY="0.22"
-                android:endColor="#0014B8A6"
-                android:gradientRadius="180dp"
-                android:startColor="#3314B8A6"
+                android:centerY="0.24"
+                android:endColor="#0010B981"
+                android:gradientRadius="160dp"
+                android:startColor="#2E10B981"
                 android:type="radial" />
         </shape>
     </item>
