@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +40,6 @@ import kotlin.math.sin
 
 private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
 private val EaseOutQuint = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private val SubtitleTint = Color(0xFFB8C7D9)
 
 @Composable
 fun GuardianSplashOverlay(
@@ -54,27 +52,25 @@ fun GuardianSplashOverlay(
         playQuietSanctuaryChime(context)
         timeline.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1_800, easing = LinearEasing),
+            animationSpec = tween(durationMillis = 2_000, easing = LinearEasing),
         )
         onFinished()
     }
 
     val t = timeline.value
-    val glowAlpha = EaseOutCubic.transform(segment(t, 0.00f, 0.24f))
-    val arcProgress = EaseOutQuint.transform(segment(t, 0.16f, 0.58f))
-    val coreAlpha = EaseOutCubic.transform(segment(t, 0.44f, 0.66f))
-    val pulseProgress = EaseOutCubic.transform(segment(t, 0.48f, 0.84f))
-    val sheenProgress = segment(t, 0.56f, 0.82f)
-    val settleProgress = EaseOutCubic.transform(segment(t, 0.54f, 0.80f))
-    val markScale = 0.94f + 0.06f * settleProgress
-    val textAlpha = EaseOutCubic.transform(segment(t, 0.56f, 0.80f))
-    val overlayAlpha = 1f - EaseOutCubic.transform(segment(t, 0.84f, 1.00f))
+
+    val sparkAlpha = EaseOutCubic.transform(segment(t, 0.00f, 0.20f)) * (1f - segment(t, 0.60f, 0.80f))
+    val ringProgress = EaseOutQuint.transform(segment(t, 0.20f, 0.55f))
+    val shieldProgress = EaseOutQuint.transform(segment(t, 0.40f, 0.70f))
+    val innerProgress = EaseOutCubic.transform(segment(t, 0.60f, 0.85f))
+    val textAlpha = EaseOutCubic.transform(segment(t, 0.75f, 0.95f))
+    val overlayAlpha = 1f - EaseOutCubic.transform(segment(t, 0.92f, 1.00f))
 
     val measure = remember { PathMeasure() }
     val dst = remember { Path() }
 
     GuardianAuroraBackdrop(
-        glowAlpha = glowAlpha,
+        glowAlpha = 1f,
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = overlayAlpha },
@@ -86,68 +82,55 @@ fun GuardianSplashOverlay(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(168.dp),
+                modifier = Modifier.size(170.dp),
             ) {
-                if (pulseProgress in 0.01f..0.99f) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val baseRadius = size.minDimension * 0.28f
-                        val radius = baseRadius + (size.minDimension * 0.22f * pulseProgress)
-                        val ringAlpha = (1f - pulseProgress) * 0.34f
+                if (sparkAlpha > 0f) {
+                    Canvas(modifier = Modifier.size(24.dp)) {
                         drawCircle(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    PetalEmeraldEnd.copy(alpha = ringAlpha),
-                                    PetalGoldEnd.copy(alpha = ringAlpha * 0.85f),
-                                    PetalEmeraldEnd.copy(alpha = ringAlpha),
-                                ),
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White, CyberCyan, Color.Transparent),
                                 center = Offset(size.width / 2f, size.height / 2f),
+                                radius = size.width / 2f,
                             ),
-                            radius = radius,
-                            style = Stroke(width = 2.dp.toPx()),
+                            alpha = sparkAlpha,
                         )
                     }
                 }
 
-                Canvas(
-                    modifier = Modifier
-                        .size(120.dp)
-                        .graphicsLayer {
-                            scaleX = markScale
-                            scaleY = markScale
-                        },
-                ) {
-                    drawGuardianShield(
-                        arcProgress = arcProgress,
-                        coreAlpha = coreAlpha,
-                        sheenProgress = sheenProgress,
+                Canvas(modifier = Modifier.size(124.dp)) {
+                    drawCyberShield(
+                        shieldProgress = shieldProgress,
+                        innerProgress = innerProgress,
+                        ringProgress = ringProgress,
                         measure = measure,
                         dst = dst,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
                     alpha = textAlpha
-                    translationY = (1f - textAlpha) * 10f * density
+                    translationY = (1f - textAlpha) * 12f * density
                 },
             ) {
                 Text(
-                    text = "GuardianAI",
+                    text = "Guardian AI",
                     style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp,
                     color = Color.White,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Calm, Privacy-First Family Wellbeing",
+                    text = "INTELLIGENCE THAT PROTECTS",
                     style = MaterialTheme.typography.bodySmall,
-                    letterSpacing = 0.35.sp,
-                    color = SubtitleTint,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 2.4.sp,
+                    color = Color(0xFF90E0EF),
                 )
             }
         }
@@ -168,7 +151,7 @@ private fun playQuietSanctuaryChime(context: Context) {
             val durationSec = 0.55
             val numSamples = (sampleRate * durationSec).toInt()
             val samples = ShortArray(numSamples)
-            val freqs = doubleArrayOf(523.25, 659.25, 783.99) // C5, E5, G5
+            val freqs = doubleArrayOf(523.25, 659.25, 783.99)
             val offsets = doubleArrayOf(0.0, 0.08, 0.16)
 
             for (i in 0 until numSamples) {
@@ -211,7 +194,7 @@ private fun playQuietSanctuaryChime(context: Context) {
             audioTrack.play()
             Thread.sleep(620)
         } catch (_: Throwable) {
-            // Best-effort decorative chime; never block or crash app launch.
+            // Best-effort chime
         } finally {
             runCatching {
                 audioTrack?.stop()

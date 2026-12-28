@@ -5,97 +5,98 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
     <group
         android:pivotX="54"
         android:pivotY="54"
-        android:scaleX="0.62"
-        android:scaleY="0.62">
-
-        <!-- Left emerald glass petal fill -->
+        android:scaleX="0.65"
+        android:scaleY="0.65">
+        <!-- Inner glow/fill for shield -->
         <path
-            android:fillAlpha="0.24"
-            android:pathData="M54,15.1 C25.9,19.4 15.1,36.7 17.3,58.3 C19.4,79.9 34.6,94.0 54,99.4 C38.9,82.1 34.6,54.0 54,15.1 Z">
+            android:fillAlpha="0.12"
+            android:pathData="M54,16 L84,24 C84,54 74,78 54,92 C34,78 24,54 24,24 Z">
             <aapt:attr name="android:fillColor">
                 <gradient
                     android:endX="54"
-                    android:endY="97.2"
-                    android:startX="21.6"
-                    android:startY="17.3"
-                    android:type="linear">
-                    <item android:color="#2DD4BF" android:offset="0.0" />
-                    <item android:color="#10B981" android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
-
-        <!-- Right warm-gold glass petal fill -->
-        <path
-            android:fillAlpha="0.22"
-            android:pathData="M54,15.1 C82.1,19.4 92.9,36.7 90.7,58.3 C88.6,79.9 73.4,94.0 54,99.4 C69.1,82.1 73.4,54.0 54,15.1 Z">
-            <aapt:attr name="android:fillColor">
-                <gradient
-                    android:endX="54"
-                    android:endY="97.2"
-                    android:startX="86.4"
-                    android:startY="17.3"
-                    android:type="linear">
-                    <item android:color="#FBBF24" android:offset="0.0" />
-                    <item android:color="#F59E0B" android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
-
-        <!-- Left emerald outer arc -->
-        <path
-            android:pathData="M54,15.1 C25.9,19.4 15.1,36.7 17.3,58.3 C19.4,79.9 34.6,94.0 54,99.4"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:strokeWidth="6.7">
-            <aapt:attr name="android:strokeColor">
-                <gradient
-                    android:endX="54"
-                    android:endY="97.2"
-                    android:startX="21.6"
-                    android:startY="17.3"
-                    android:type="linear">
-                    <item android:color="#2DD4BF" android:offset="0.0" />
-                    <item android:color="#10B981" android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
-
-        <!-- Right warm-gold outer arc -->
-        <path
-            android:pathData="M54,15.1 C82.1,19.4 92.9,36.7 90.7,58.3 C88.6,79.9 73.4,94.0 54,99.4"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:strokeWidth="6.7">
-            <aapt:attr name="android:strokeColor">
-                <gradient
-                    android:endX="54"
-                    android:endY="97.2"
-                    android:startX="86.4"
-                    android:startY="17.3"
-                    android:type="linear">
-                    <item android:color="#FBBF24" android:offset="0.0" />
-                    <item android:color="#F59E0B" android:offset="1.0" />
-                </gradient>
-            </aapt:attr>
-        </path>
-
-        <!-- Center luminous leaf/beacon core -->
-        <path android:pathData="M54,41.0 C64.8,51.8 64.8,64.8 54,73.4 C43.2,64.8 43.2,51.8 54,41.0 Z">
-            <aapt:attr name="android:fillColor">
-                <gradient
-                    android:endX="54"
-                    android:endY="73.4"
+                    android:endY="92"
                     android:startX="54"
-                    android:startY="41.0"
+                    android:startY="16"
                     android:type="linear">
-                    <item android:color="#E6FFFA" android:offset="0.0" />
-                    <item android:color="#2DD4BF" android:offset="0.45" />
-                    <item android:color="#10B981" android:offset="1.0" />
+                    <item android:color="#00B4D8" android:offset="0.0" />
+                    <item android:color="#03045E" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Outer Glowing Shield Border -->
+        <path
+            android:pathData="M54,16 L84,24 C84,54 74,78 54,92 C34,78 24,54 24,24 Z"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="92"
+                    android:startX="54"
+                    android:startY="16"
+                    android:type="linear">
+                    <item android:color="#90E0EF" android:offset="0.0" />
+                    <item android:color="#00B4D8" android:offset="0.4" />
+                    <item android:color="#0077B6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Inner Chevron / Arrow -->
+        <path
+            android:pathData="M54,34 L72,52 L62,56 L54,48 L46,56 L36,52 Z"
+            android:strokeWidth="1.5"
+            android:strokeColor="#90E0EF">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="56"
+                    android:startX="54"
+                    android:startY="34"
+                    android:type="linear">
+                    <item android:color="#00F5FF" android:offset="0.0" />
+                    <item android:color="#00B4D8" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M54,54 L64,64 L54,59 L44,64 Z"
+            android:strokeWidth="1.2"
+            android:strokeColor="#90E0EF">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="64"
+                    android:startX="54"
+                    android:startY="54"
+                    android:type="linear">
+                    <item android:color="#00F5FF" android:offset="0.0" />
+                    <item android:color="#0077B6" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Small Star/Diamond bottom sparkle -->
+        <path
+            android:fillColor="#00F5FF"
+            android:pathData="M54,69 L56.5,73 L54,77 L51.5,73 Z" />
+        <!-- Orbiting Light Ring (Cyan streak) -->
+        <path
+            android:pathData="M18,62 C16,42 34,22 64,28 C86,32 94,54 84,68 C74,82 34,88 20,72"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="84"
+                    android:endY="68"
+                    android:startX="18"
+                    android:startY="62"
+                    android:type="linear">
+                    <item android:color="#00F5FF" android:offset="0.0" />
+                    <item android:color="#0077B6" android:offset="0.7" />
+                    <item android:color="#00000000" android:offset="1.0" />
                 </gradient>
             </aapt:attr>
         </path>
