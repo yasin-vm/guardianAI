@@ -103,6 +103,9 @@ object InScreenMlGuard {
         val texts = extractVisibleTextSafely(rootNodeProvider())
         if (texts.isEmpty()) return
 
+        var bestCleaned: String? = null
+        var bestResult: MlClassification? = null
+        var bestRank = -1
         for (raw in texts) {
             val cleaned = raw.trim()
             if (cleaned.length < 4) continue
@@ -112,26 +115,41 @@ object InScreenMlGuard {
             val key = sha256("${pkg.lowercase(Locale.ROOT)}|${cleaned.lowercase(Locale.ROOT)}")
             val lastSent = recentHashes[key]
             if (lastSent != null && now - lastSent < DEDUPE_WINDOW_MS) continue
-            recentHashes[key] = now
-            if (recentHashes.size > 100) {
-                recentHashes.entries.removeIf { (_, ts) -> now - ts >= DEDUPE_WINDOW_MS }
-            }
 
-            val scrubbed = scrubPii(cleaned)
-            Log.d(TAG, "Escalating on-device ML hit pkg=$pkg label=${result.label} conf=${result.confidence}")
-            scope.launch(Dispatchers.IO) {
-                runCatching {
-                    app.container.api.screenNotification(
-                        NotificationScreenRequest(
-                            source_app = pkg,
-                            raw_text = scrubbed,
-                        ),
-                    )
-                }.onFailure {
-                    Log.w(TAG, "ML escalation failed: ${it.javaClass.simpleName}")
-                }
+            val rank = when (result.label) {
+                "self_harm", "violence_threat" -> 3
+                "grooming_pressure" -> 2
+                "harassment" -> 1
+                else -> 0
             }
-            return
+            if (rank > bestRank || (rank == bestRank && result.confidence > (bestResult?.confidence ?: 0f))) {
+                bestRank = rank
+                bestCleaned = cleaned
+                bestResult = result
+            }
+        }
+
+        val chosenText = bestCleaned ?: return
+        val chosenResult = bestResult ?: return
+        val chosenKey = sha256("${pkg.lowercase(Locale.ROOT)}|${chosenText.lowercase(Locale.ROOT)}")
+        recentHashes[chosenKey] = now
+        if (recentHashes.size > 100) {
+            recentHashes.entries.removeIf { (_, ts) -> now - ts >= DEDUPE_WINDOW_MS }
+        }
+
+        val scrubbed = scrubPii(chosenText)
+        Log.d(TAG, "Escalating on-device ML hit pkg=$pkg label=${chosenResult.label} conf=${chosenResult.confidence}")
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                app.container.api.screenNotification(
+                    NotificationScreenRequest(
+                        source_app = pkg,
+                        raw_text = scrubbed,
+                    ),
+                )
+            }.onFailure {
+                Log.w(TAG, "ML escalation failed: ${it.javaClass.simpleName}")
+            }
         }
     }
 

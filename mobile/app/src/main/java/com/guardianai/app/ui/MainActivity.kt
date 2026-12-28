@@ -1,23 +1,28 @@
 package com.guardianai.app.ui
 
+import android.app.Activity
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.guardianai.app.data.UserRole
@@ -79,6 +84,21 @@ private fun GuardianApp(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showSplash by rememberSaveable { mutableStateOf(true) }
+    val view = LocalView.current
+    val useDarkSystemBars = showSplash || state.session == null
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val barColor = if (useDarkSystemBars) 0xFF0B1628.toInt() else 0xFFF4F6F9.toInt()
+            @Suppress("DEPRECATION")
+            window.statusBarColor = barColor
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = barColor
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !useDarkSystemBars
+            controller.isAppearanceLightNavigationBars = !useDarkSystemBars
+        }
+    }
     GuardianTheme {
         Box(modifier = Modifier.fillMaxSize()) {
             Surface(

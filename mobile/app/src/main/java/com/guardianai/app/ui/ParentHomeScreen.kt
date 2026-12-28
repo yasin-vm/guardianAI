@@ -1496,7 +1496,18 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 }
             }
             if (selectedAlertFilter != "Requests") {
+                val detailedFlaggedEpochs = if (showFlaggedNotifications) {
+                    state.flaggedNotifications.map { parseEpoch(it.created_at) }
+                } else {
+                    emptyList()
+                }
                 state.alerts.filter { alert ->
+                    val isDuplicateGenericFlagged =
+                        alert.alert_type == "FLAGGED_NOTIFICATION" &&
+                            detailedFlaggedEpochs.any { flaggedTs ->
+                                kotlin.math.abs(parseEpoch(alert.created_at) - flaggedTs) <= 90_000L
+                            }
+                    if (isDuplicateGenericFlagged) return@filter false
                     when (selectedAlertFilter) {
                         "Safety" -> alert.alert_type in safetyTypes
                         "Payments" -> alert.alert_type in paymentTypes

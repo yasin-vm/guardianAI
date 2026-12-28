@@ -56,4 +56,15 @@ class InChatSafetyScannerTest {
             InChatSafetyScanner.shouldSendAlert("com.instagram.android", "shut up", t0 + 1_000L, cache),
         )
     }
+
+    @Test
+    fun higherSeverityThreatBeatsEarlierLowSeverityMatch() {
+        val matched = InChatSafetyScanner.matchRiskSnippet(
+            listOf(
+                "Hey loser, email me later",
+                "i will kill you tomorrow",
+            ),
+        )
+        assertEquals("i will kill you tomorrow", matched)
+    }
 }

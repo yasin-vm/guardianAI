@@ -73,8 +73,41 @@ object InChatSafetyScanner {
         "made fun of you",
     )
 
-    private val KEYWORD_PATTERNS: List<Regex> = RISK_KEYWORDS.map { keyword ->
-        Regex("\\b${Regex.escape(keyword)}\\b", RegexOption.IGNORE_CASE)
+    private val KEYWORD_SEVERITY: List<Pair<Regex, Int>> = RISK_KEYWORDS.map { keyword ->
+        val severityRank = when (keyword) {
+            "kill yourself",
+            "kill myself",
+            "end your life",
+            "hurt yourself",
+            "hurt myself",
+            "self-harm",
+            "suicide",
+            "want to die",
+            "send nudes",
+            "send nude",
+            "naked picture",
+            "naked pictures",
+            "explicit photo",
+            "explicit photos",
+            "send explicit",
+            "kill you",
+            "i will kill you",
+            "going to kill you",
+            "gonna kill you",
+            "stab you",
+            "shoot you",
+            "murder you",
+            -> 3
+            "i will hurt you",
+            "i will find you",
+            "threaten you",
+            "beat you up",
+            "nobody likes you",
+            "you are worthless",
+            -> 2
+            else -> 1
+        }
+        Regex("\\b${Regex.escape(keyword)}\\b", RegexOption.IGNORE_CASE) to severityRank
     }
 
     private val lastScanByPackage = ConcurrentHashMap<String, Long>()
@@ -84,18 +117,29 @@ object InChatSafetyScanner {
         packageName in MESSAGING_APPS
 
     /**
-     * Whole-word on-device keyword check. Returns the first matching visible text
-     * snippet (trimmed, max 280 chars) or null when nothing matches.
+     * Whole-word on-device keyword check. Scans ALL visible texts and returns the
+     * highest-severity matching snippet (max 280 chars) so a HIGH threat like
+     * "i will kill you" is never suppressed by an earlier LOW match like "loser".
      */
     fun matchRiskSnippet(texts: List<String>): String? {
+        var bestSnippet: String? = null
+        var bestRank = 0
         for (raw in texts) {
             val cleaned = raw.trim()
             if (cleaned.length < 3) continue
-            if (KEYWORD_PATTERNS.any { pattern -> pattern.containsMatchIn(cleaned) }) {
-                return cleaned.take(280)
+            var lineRank = 0
+            for ((pattern, rank) in KEYWORD_SEVERITY) {
+                if (rank > lineRank && pattern.containsMatchIn(cleaned)) {
+                    lineRank = rank
+                }
+            }
+            if (lineRank > bestRank) {
+                bestRank = lineRank
+                bestSnippet = cleaned.take(280)
+                if (bestRank == 3) break
             }
         }
-        return null
+        return bestSnippet
     }
 
     internal fun sha256Key(packageName: String, snippet: String): String {
