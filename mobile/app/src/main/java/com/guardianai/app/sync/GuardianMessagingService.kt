@@ -13,6 +13,8 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.guardianai.app.ui.MainActivity
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 class GuardianMessagingService : FirebaseMessagingService() {
     override fun onCreate() {
@@ -114,6 +116,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
             ensureSosAlarmChannel(this)
         } else if (urgent) {
             ensureEmergencyChannel(this)
+            _liveAlertBannerFlow.tryEmit(title to body)
         }
         val channelId = when {
             sosAlarm -> SOS_ALARM_CHANNEL_ID
@@ -176,6 +179,8 @@ class GuardianMessagingService : FirebaseMessagingService() {
         private const val SOS_ALARM_CHANNEL_ID = "guardian_sos_alarm_v2"
         private const val FAMILY_NOTIFICATION_ID = 5102
         private const val SOS_NOTIFICATION_ID_BASE = 0x53000000
+        private val _liveAlertBannerFlow = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 4)
+        val liveAlertBannerFlow = _liveAlertBannerFlow.asSharedFlow()
 
         fun showLocalSosNotification(context: Context, sosId: Int): Boolean {
             val appContext = context.applicationContext

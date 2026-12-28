@@ -138,6 +138,12 @@ fun ParentHomeScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showAlertsOverlay by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        GuardianMessagingService.liveAlertBannerFlow.collect { (title, body) ->
+            viewModel.showMessage("$title: $body")
+            viewModel.refreshParentDashboard()
+        }
+    }
     LaunchedEffect(openSosNonce) {
         if (openSosNonce > 0L) {
             viewModel.triggerInstantSosAlert()
@@ -1387,6 +1393,7 @@ private fun ParentRulesScreen(
 @Composable
 private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var reviewedExpanded by rememberSaveable { mutableStateOf(false) }
+    var selectedAlertFilter by rememberSaveable { mutableStateOf("All") }
     val unreviewedNotifications = state.flaggedNotifications.filterNot { it.parent_ack }
     val reviewedNotifications = state.flaggedNotifications.filter { it.parent_ack }
     LazyColumn(
@@ -1418,14 +1425,51 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         val pendingRequests = state.childRequests.filter {
             it.status.equals("PENDING", ignoreCase = true)
         }
-        if (pendingRequests.isNotEmpty()) item {
-            Text("Extra-time requests", style = MaterialTheme.typography.titleMedium)
+        item {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("All", "Safety", "Payments", "Zones", "Requests").forEach { filter ->
+                    FilterChip(
+                        selected = selectedAlertFilter == filter,
+                        onClick = { selectedAlertFilter = filter },
+                        label = { Text(filter) },
+                    )
+                }
+            }
         }
-        items(pendingRequests, key = { "request-${it.id}" }) { request ->
-            ExtraTimeRequestCard(request, state.busy, viewModel::resolveChildRequest)
+        if ((selectedAlertFilter == "All" || selectedAlertFilter == "Requests") &&
+            pendingRequests.isNotEmpty()
+        ) {
+            item {
+                Text("Extra-time requests", style = MaterialTheme.typography.titleMedium)
+            }
+            items(pendingRequests, key = { "request-${it.id}" }) { request ->
+                ExtraTimeRequestCard(request, state.busy, viewModel::resolveChildRequest)
+            }
+        }
+        if (selectedAlertFilter == "Requests" && pendingRequests.isEmpty()) {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "No pending requests right now",
+                        modifier = Modifier.padding(18.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         val showFlaggedNotifications =
             !state.flaggedNotificationsPausedByConsent && state.selectedChild != null
+        val safetyTypes = setOf(
+            "FLAGGED_SEARCH",
+            "FLAGGED_NOTIFICATION",
+            "PERMISSION_TAMPER",
+            "MOCK_GPS_DETECTED",
+        )
+        val paymentTypes = setOf("PURCHASE_ATTEMPT", "PAYMENT_LIMIT_REACHED")
+        val zoneTypes = setOf("GEOFENCE_ENTRY", "GEOFENCE_EXIT", "RESTRICTED_ZONE_ENTRY")
         val unifiedAlerts = buildList<Pair<Long, @Composable () -> Unit>> {
             val parseEpoch: (String) -> Long = { ts ->
                 runCatching { java.time.Instant.parse(ts).toEpochMilli() }
@@ -1434,7 +1478,9 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                             .getOrDefault(0L)
                     }
             }
-            if (showFlaggedNotifications) {
+            if (showFlaggedNotifications &&
+                (selectedAlertFilter == "All" || selectedAlertFilter == "Safety")
+            ) {
                 unreviewedNotifications.forEach { flagged ->
                     add(
                         parseEpoch(flagged.created_at) to {
@@ -1447,7 +1493,15 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                     )
                 }
             }
-            state.alerts.forEach { alert ->
+            if (selectedAlertFilter != "Requests") {
+                state.alerts.filter { alert ->
+                    when (selectedAlertFilter) {
+                        "Safety" -> alert.alert_type in safetyTypes
+                        "Payments" -> alert.alert_type in paymentTypes
+                        "Zones" -> alert.alert_type in zoneTypes
+                        else -> true
+                    }
+                }.forEach { alert ->
                 add(
                     parseEpoch(alert.created_at) to {
                         val urgentTypes = setOf(
@@ -1504,6 +1558,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                     },
                 )
             }
+            }
         }.sortedByDescending { it.first }
 
         if (state.flaggedNotificationsPausedByConsent) {
@@ -1518,7 +1573,10 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 }
             }
         }
-        if (unifiedAlerts.isEmpty() && (!showFlaggedNotifications || reviewedNotifications.isEmpty())) {
+        if (selectedAlertFilter != "Requests" &&
+            unifiedAlerts.isEmpty() &&
+            (!showFlaggedNotifications || reviewedNotifications.isEmpty())
+        ) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -1528,10 +1586,15 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 }
             }
         }
-        items(unifiedAlerts.size, key = { index -> "unified-alert-$index" }) { index ->
-            unifiedAlerts[index].second()
+        if (selectedAlertFilter != "Requests") {
+            items(unifiedAlerts.size, key = { index -> "unified-alert-$selectedAlertFilter-$index" }) { index ->
+                unifiedAlerts[index].second()
+            }
         }
-        if (showFlaggedNotifications && reviewedNotifications.isNotEmpty()) {
+        if ((selectedAlertFilter == "All" || selectedAlertFilter == "Safety") &&
+            showFlaggedNotifications &&
+            reviewedNotifications.isNotEmpty()
+        ) {
             item {
                 TextButton(onClick = { reviewedExpanded = !reviewedExpanded }) {
                     Text(
