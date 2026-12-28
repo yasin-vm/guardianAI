@@ -12,9 +12,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.guardianai.app.GuardianApplication
+import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 
 class GuardianMessagingService : FirebaseMessagingService() {
     override fun onCreate() {
@@ -32,6 +37,23 @@ class GuardianMessagingService : FirebaseMessagingService() {
             type.contains("DENIED")
         ) {
             TelemetryWork.syncNow(applicationContext)
+        }
+        if (type == "SYNC_POLICIES") {
+            val container = (applicationContext as? GuardianApplication)?.container
+            val session = container?.tokenStore?.currentSession()
+            if (container != null && session?.role == UserRole.CHILD) {
+                val dao = container.database.telemetryDao()
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        syncChildPoliciesToCache(
+                            container.api,
+                            dao,
+                            session.userId,
+                            minIntervalMs = 0L,
+                        )
+                    }
+                }
+            }
         }
         when (type) {
             "SOS_EMERGENCY" -> {
