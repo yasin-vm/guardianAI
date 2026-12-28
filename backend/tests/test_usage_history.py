@@ -333,7 +333,18 @@ def test_parent_app_history_has_local_monday_sunday_weeks_and_nullable_opens(
     assert body["today_launch_count"] == 4
     assert body["avg_session_mins"] == 10.0
     assert body["total_mins"] == 70
-    assert body["avg_daily_mins_14d"] == 82 / 14
+    baseline_start = today - timedelta(days=13)
+    reader_rows = [
+        (null_day, 10),
+        (zero_day, 20),
+        (today, 40),
+        (week_start - timedelta(days=1), 7),
+        (week_start - timedelta(days=8), 5),
+    ]
+    expected_baseline_mins = sum(
+        mins for usage_day, mins in reader_rows if baseline_start <= usage_day <= today
+    )
+    assert body["avg_daily_mins_14d"] == expected_baseline_mins / 14
     assert body["peak_day_date"] == today.isoformat()
     assert body["peak_day_mins"] == 40
     assert body["has_older_data"] is True

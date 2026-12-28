@@ -124,6 +124,7 @@ def test_parent_geofence_crud_is_family_scoped_and_child_filterable(
         "notify_on_exit",
         "is_active",
         "zone_type",
+        "polygon_points",
         "created_at",
     }
     assert geofence["child_user_id"] == family["child_id"]
