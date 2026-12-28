@@ -32,9 +32,12 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
@@ -776,6 +779,14 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
     }
 }
 
+private enum class ParentRulesSection {
+    MENU,
+    PAYMENTS,
+    SCHEDULES,
+    APPS,
+    AGE_TIER,
+}
+
 @Composable
 private fun ParentRulesScreen(
     state: GuardianUiState,
@@ -785,8 +796,12 @@ private fun ParentRulesScreen(
 ) {
     val children = state.family?.members.orEmpty().filter { it.role == UserRole.CHILD }
     val selectedChild = state.selectedChild
+    var activeSection by rememberSaveable(selectedChild?.id) {
+        mutableStateOf(ParentRulesSection.MENU)
+    }
     var searchText by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf("All") }
+    var showAllApps by rememberSaveable(selectedChild?.id) { mutableStateOf(false) }
     var editorApp by remember { mutableStateOf<ParentInstalledAppDto?>(null) }
     var editorChoice by rememberSaveable { mutableStateOf(RuleEditorChoice.ALLOWED) }
     var timeLimitText by rememberSaveable { mutableStateOf("") }
@@ -799,6 +814,7 @@ private fun ParentRulesScreen(
             val app = state.childApps.firstOrNull {
                 it.package_name == requestedApp.package_name
             } ?: requestedApp
+            activeSection = ParentRulesSection.APPS
             editorChoice = when {
                 app.is_blocked -> RuleEditorChoice.BLOCKED
                 app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
@@ -822,257 +838,371 @@ private fun ParentRulesScreen(
         }
         matchesSearch && matchesFilter
     }
+    val visibleApps = if (showAllApps || searchText.isNotBlank() || selectedFilter != "All") {
+        filteredApps
+    } else {
+        filteredApps.take(8)
+    }
+    val paymentSummarySubtitle = when (state.parentPaymentSummary?.rule?.mode) {
+        "BLOCKED" -> "Payments paused"
+        "ALLOWANCE_LIMITED" -> "Allowance limit active"
+        "APPROVAL_REQUIRED" -> "Ask parent before purchases"
+        else -> "Manage UPI & Play Store limits"
+    }
+    val activeScheduleCount = state.childSchedules.count { it.enabled }
+    val scheduleSubtitle = if (activeScheduleCount == 0) {
+        "No active schedules"
+    } else {
+        "$activeScheduleCount active schedule${if (activeScheduleCount == 1) "" else "s"}"
+    }
+    val appsWithRulesCount = state.childApps.count { it.is_blocked || it.time_limit_mins != null }
+    val appsSubtitle = if (state.childApps.isEmpty()) {
+        "Sync child device to view apps"
+    } else {
+        "${state.childApps.size} apps · $appsWithRulesCount with rules"
+    }
+    val ageTierSubtitle = when (state.selectedChildAgeGroup) {
+        "KIDS_6_10" -> "Kids (6–10)"
+        "PRETEEN_11_14" -> "Preteen (11–14)"
+        "TEEN_15_17" -> "Teen (15–17)"
+        else -> "Set age-appropriate defaults"
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("App rules", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Set clear limits for ${selectedChild?.name ?: "your child"}’s apps.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        when (activeSection) {
+            ParentRulesSection.MENU -> {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Rules", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Set clear limits for ${selectedChild?.name ?: "your child"}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { confirmClearAll = true },
+                                enabled = selectedChild != null && !state.busy,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                            ) {
+                                Text("Clear all")
+                            }
+                            IconButton(
+                                onClick = viewModel::refreshSelectedChildApps,
+                                enabled = selectedChild != null && !state.busy,
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh installed apps")
+                            }
+                        }
+                    }
+                }
+                item {
+                    ChildSelector(
+                        children = children,
+                        selectedChild = selectedChild,
+                        onSelect = viewModel::selectChild,
                     )
                 }
-                TextButton(
-                    onClick = { confirmClearAll = true },
-                    enabled = selectedChild != null && !state.busy,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) {
-                    Text("Clear all")
+                item {
+                    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("Instant Lock", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    if (state.selectedChildInstantLocked) {
+                                        "On · restricted apps paused"
+                                    } else {
+                                        "Off · family rules apply"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.selectedChildInstantLocked,
+                                onCheckedChange = { locked ->
+                                    selectedChild?.let {
+                                        viewModel.setChildInstantLock(it.id, locked)
+                                    }
+                                },
+                                enabled = selectedChild != null && !state.busy,
+                            )
+                        }
+                    }
                 }
-                IconButton(
-                    onClick = viewModel::refreshSelectedChildApps,
-                    enabled = selectedChild != null && !state.busy,
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh installed apps")
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.Lock,
+                        title = "Payment & Purchase Limits",
+                        subtitle = paymentSummarySubtitle,
+                        onClick = { activeSection = ParentRulesSection.PAYMENTS },
+                    )
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.Schedule,
+                        title = "Schedules & Bedtime",
+                        subtitle = scheduleSubtitle,
+                        onClick = { activeSection = ParentRulesSection.SCHEDULES },
+                    )
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.Apps,
+                        title = "App Limits & Installed Apps",
+                        subtitle = appsSubtitle,
+                        onClick = { activeSection = ParentRulesSection.APPS },
+                    )
+                }
+                item {
+                    StudyHubRowCard(
+                        icon = Icons.Default.Tune,
+                        title = "Child Age Tier",
+                        subtitle = ageTierSubtitle,
+                        onClick = { activeSection = ParentRulesSection.AGE_TIER },
+                    )
                 }
             }
-        }
-        item {
-            ChildSelector(
-                children = children,
-                selectedChild = selectedChild,
-                onSelect = viewModel::selectChild,
-            )
-        }
-        item {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text("Instant Lock", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            if (state.selectedChildInstantLocked) {
-                                "On · restricted apps paused"
-                            } else {
-                                "Off · family rules apply"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+
+            ParentRulesSection.PAYMENTS -> {
+                item {
+                    StudyHubBackHeader("Payment & Purchase Limits") {
+                        activeSection = ParentRulesSection.MENU
                     }
-                    Switch(
-                        checked = state.selectedChildInstantLocked,
-                        onCheckedChange = { locked ->
-                            selectedChild?.let {
-                                viewModel.setChildInstantLock(it.id, locked)
+                }
+                item { ParentPaymentLimitsCard(state, viewModel) }
+            }
+
+            ParentRulesSection.SCHEDULES -> {
+                item {
+                    StudyHubBackHeader("Schedules & Bedtime") {
+                        activeSection = ParentRulesSection.MENU
+                    }
+                }
+                item { ScheduleManagerCard(state, viewModel) }
+            }
+
+            ParentRulesSection.AGE_TIER -> {
+                item {
+                    StudyHubBackHeader("Child Age Tier") {
+                        activeSection = ParentRulesSection.MENU
+                    }
+                }
+                item {
+                    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("Child experience", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Changing the age tier applies its app-limit and schedule defaults. Existing schedules are replaced; privacy sharing choices stay unchanged.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                    "KIDS_6_10" to "6–10",
+                                    "PRETEEN_11_14" to "11–14",
+                                    "TEEN_15_17" to "15–17",
+                                ).forEach { (tier, label) ->
+                                    FilterChip(
+                                        selected = state.selectedChildAgeGroup == tier,
+                                        onClick = {
+                                            selectedChild?.let { viewModel.setChildAgeGroup(it.id, tier) }
+                                        },
+                                        enabled = selectedChild != null && !state.busy,
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ParentRulesSection.APPS -> {
+                item {
+                    StudyHubBackHeader("App Limits & Installed Apps") {
+                        activeSection = ParentRulesSection.MENU
+                    }
+                }
+                item {
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Search apps or categories") },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchText.isNotEmpty()) {
+                                IconButton(onClick = { searchText = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                }
                             }
                         },
-                        enabled = selectedChild != null && !state.busy,
                     )
                 }
-            }
-        }
-        item { ScheduleManagerCard(state, viewModel) }
-        item { ParentPaymentLimitsCard(state, viewModel) }
-        item {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("Child experience", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Changing the age tier applies its app-limit and schedule defaults. Existing schedules are replaced; privacy sharing choices stay unchanged.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                item {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(
-                            "KIDS_6_10" to "6–10",
-                            "PRETEEN_11_14" to "11–14",
-                            "TEEN_15_17" to "15–17",
-                        ).forEach { (tier, label) ->
+                        listOf("All", "With rules", "Games", "Social", "Entertainment").forEach { filter ->
                             FilterChip(
-                                selected = state.selectedChildAgeGroup == tier,
-                                onClick = {
-                                    selectedChild?.let { viewModel.setChildAgeGroup(it.id, tier) }
-                                },
-                                enabled = selectedChild != null && !state.busy,
-                                label = { Text(label) },
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                                label = { Text(filter) },
                             )
                         }
                     }
                 }
-            }
-        }
-        item {
-            OutlinedTextField(
-                value = searchText,
-                onValueChange = { searchText = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search apps or categories") },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchText.isNotEmpty()) {
-                        IconButton(onClick = { searchText = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+
+                if (selectedChild == null) {
+                    item {
+                        GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "Pair a child device to manage installed apps.",
+                                modifier = Modifier.padding(18.dp),
+                            )
                         }
                     }
-                },
-            )
-        }
-        item {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf("All", "With rules", "Games", "Social", "Entertainment").forEach { filter ->
-                    FilterChip(
-                        selected = selectedFilter == filter,
-                        onClick = { selectedFilter = filter },
-                        label = { Text(filter) },
-                    )
-                }
-            }
-        }
-
-        if (selectedChild == null) {
-            item {
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "Pair a child device to manage installed apps.",
-                        modifier = Modifier.padding(18.dp),
-                    )
-                }
-            }
-        } else if (state.childApps.isEmpty()) {
-            item {
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("No installed apps synced yet.")
+                } else if (state.childApps.isEmpty()) {
+                    item {
+                        GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("No installed apps synced yet.")
+                                Text(
+                                    "Refresh after the child’s device has connected to GuardianAI.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    item {
                         Text(
-                            "Refresh after the child’s device has connected to GuardianAI.",
+                            "${filteredApps.size} apps",
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-            }
-        } else {
-            item {
-                Text(
-                    "${filteredApps.size} apps",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            items(filteredApps, key = ParentInstalledAppDto::package_name) { app ->
-                val openEditor: () -> Unit = {
-                    editorChoice = when {
-                        app.is_blocked -> RuleEditorChoice.BLOCKED
-                        app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
-                        else -> RuleEditorChoice.ALLOWED
-                    }
-                    timeLimitText = app.time_limit_mins?.toString().orEmpty()
-                    editorApp = app
-                }
-                val status = when {
-                    app.is_blocked -> "Blocked"
-                    app.time_limit_mins != null -> "${app.time_limit_mins} min/day"
-                    else -> "Allowed"
-                }
-                GuardianCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = openEditor),
-                    tonal = false,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                    items(visibleApps, key = ParentInstalledAppDto::package_name) { app ->
+                        val openEditor: () -> Unit = {
+                            editorChoice = when {
+                                app.is_blocked -> RuleEditorChoice.BLOCKED
+                                app.time_limit_mins != null -> RuleEditorChoice.DAILY_LIMIT
+                                else -> RuleEditorChoice.ALLOWED
+                            }
+                            timeLimitText = app.time_limit_mins?.toString().orEmpty()
+                            editorApp = app
+                        }
+                        val status = when {
+                            app.is_blocked -> "Blocked"
+                            app.time_limit_mins != null -> "${app.time_limit_mins} min/day"
+                            else -> "Allowed"
+                        }
+                        GuardianCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = openEditor),
+                            tonal = false,
                         ) {
-                            Text(
-                                app.app_name,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "${app.category.replaceFirstChar(Char::uppercase)} · $status",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        app.app_name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${app.category.replaceFirstChar(Char::uppercase)} · $status",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(onClick = openEditor) {
+                                    Icon(
+                                        Icons.Default.Tune,
+                                        contentDescription = "Edit ${app.app_name} rule",
+                                    )
+                                }
+                            }
                         }
-                        IconButton(onClick = openEditor) {
-                            Icon(
-                                Icons.Default.Tune,
-                                contentDescription = "Edit ${app.app_name} rule",
+                    }
+                    if (searchText.isBlank() && selectedFilter == "All" && filteredApps.size > 8) {
+                        item {
+                            TextButton(
+                                onClick = { showAllApps = !showAllApps },
+                            ) {
+                                Text(
+                                    if (showAllApps) {
+                                        "Show less"
+                                    } else {
+                                        "Show all (${filteredApps.size})"
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (filteredApps.isEmpty()) {
+                        item {
+                            Text(
+                                "No apps match this search or filter.",
+                                modifier = Modifier.padding(vertical = 12.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
-            }
-            if (filteredApps.isEmpty()) {
                 item {
-                    Text(
-                        "No apps match this search or filter.",
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    TextButton(
+                        onClick = { showManualEntry = true },
+                        enabled = selectedChild != null,
+                    ) {
+                        Text("App not listed? Add package manually")
+                    }
                 }
-            }
-        }
-        item {
-            TextButton(
-                onClick = { showManualEntry = true },
-                enabled = selectedChild != null,
-            ) {
-                Text("App not listed? Add package manually")
             }
         }
     }
@@ -1294,48 +1424,114 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         items(pendingRequests, key = { "request-${it.id}" }) { request ->
             ExtraTimeRequestCard(request, state.busy, viewModel::resolveChildRequest)
         }
-        item { Text("Flagged safety alerts", style = MaterialTheme.typography.titleMedium) }
+        val showFlaggedNotifications =
+            !state.flaggedNotificationsPausedByConsent && state.selectedChild != null
+        val unifiedAlerts = buildList<Pair<Long, @Composable () -> Unit>> {
+            val parseEpoch: (String) -> Long = { ts ->
+                runCatching { java.time.Instant.parse(ts).toEpochMilli() }
+                    .getOrElse {
+                        runCatching { java.time.OffsetDateTime.parse(ts).toInstant().toEpochMilli() }
+                            .getOrDefault(0L)
+                    }
+            }
+            if (showFlaggedNotifications) {
+                unreviewedNotifications.forEach { flagged ->
+                    add(
+                        parseEpoch(flagged.created_at) to {
+                            FlaggedNotificationCard(
+                                alert = flagged,
+                                busy = state.busy,
+                                onAcknowledge = viewModel::acknowledgeFlaggedNotification,
+                            )
+                        },
+                    )
+                }
+            }
+            state.alerts.forEach { alert ->
+                add(
+                    parseEpoch(alert.created_at) to {
+                        val urgentTypes = setOf(
+                            "PURCHASE_ATTEMPT",
+                            "PAYMENT_LIMIT_REACHED",
+                            "FLAGGED_SEARCH",
+                            "PERMISSION_TAMPER",
+                        )
+                        val isUrgentType = alert.alert_type in urgentTypes
+                        val alertTitle = when (alert.alert_type) {
+                            "PURCHASE_ATTEMPT" -> "Purchase Attempt"
+                            "PAYMENT_LIMIT_REACHED" -> "Allowance Limit Reached"
+                            "FLAGGED_SEARCH" -> "Search Safety Alert"
+                            "PERMISSION_TAMPER" -> "Safety Permission Off"
+                            else -> alert.alert_type.replace('_', ' ')
+                        }
+                        GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        alertTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (isUrgentType && !alert.is_read) {
+                                            Color(0xFFDC2626)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                    StatusPill(
+                                        label = if (alert.is_read) "Read" else "New",
+                                        active = alert.is_read,
+                                    )
+                                }
+                                Text(alert.message)
+                                Text(
+                                    formatLocalTimestamp(alert.created_at),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!alert.is_read) {
+                                    OutlinedButton(onClick = { viewModel.markAlertRead(alert.id) }) {
+                                        Text("Mark read")
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }.sortedByDescending { it.first }
+
         if (state.flaggedNotificationsPausedByConsent) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Hidden by child's privacy setting",
-                        modifier = Modifier.padding(18.dp),
+                        "Notification content alerts hidden by child's privacy setting.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        } else if (state.selectedChild == null) {
+        }
+        if (unifiedAlerts.isEmpty() && (!showFlaggedNotifications || reviewedNotifications.isEmpty())) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Select a child to view flagged safety alerts.",
+                        "No alerts right now",
                         modifier = Modifier.padding(18.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        } else if (unreviewedNotifications.isEmpty()) {
-            item {
-                Text(
-                    "No unreviewed flagged alerts.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
-        if (!state.flaggedNotificationsPausedByConsent && state.selectedChild != null) {
-            items(unreviewedNotifications, key = { "flagged-unreviewed-${it.id}" }) { alert ->
-                FlaggedNotificationCard(
-                    alert = alert,
-                    busy = state.busy,
-                    onAcknowledge = viewModel::acknowledgeFlaggedNotification,
-                )
-            }
+        items(unifiedAlerts.size, key = { index -> "unified-alert-$index" }) { index ->
+            unifiedAlerts[index].second()
         }
-        if (!state.flaggedNotificationsPausedByConsent &&
-            state.selectedChild != null &&
-            reviewedNotifications.isNotEmpty()
-        ) {
+        if (showFlaggedNotifications && reviewedNotifications.isNotEmpty()) {
             item {
                 TextButton(onClick = { reviewedExpanded = !reviewedExpanded }) {
                     Text(
@@ -1350,47 +1546,6 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
             if (reviewedExpanded) {
                 items(reviewedNotifications, key = { "flagged-reviewed-${it.id}" }) { alert ->
                     FlaggedNotificationCard(alert = alert, busy = true, onAcknowledge = {})
-                }
-            }
-        }
-        if (state.alerts.isEmpty() &&
-            unreviewedNotifications.isEmpty() &&
-            reviewedNotifications.isEmpty()
-        ) {
-            item {
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "No alerts right now",
-                        modifier = Modifier.padding(18.dp),
-                    )
-                }
-            }
-        }
-        items(state.alerts, key = { it.id }) { alert ->
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(alert.alert_type.replace('_', ' '), style = MaterialTheme.typography.titleMedium)
-                        StatusPill(label = if (alert.is_read) "Read" else "New", active = alert.is_read)
-                    }
-                    Text(alert.message)
-                    Text(
-                        formatLocalTimestamp(alert.created_at),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (!alert.is_read) {
-                        OutlinedButton(onClick = { viewModel.markAlertRead(alert.id) }) {
-                            Text("Mark read")
-                        }
-                    }
                 }
             }
         }

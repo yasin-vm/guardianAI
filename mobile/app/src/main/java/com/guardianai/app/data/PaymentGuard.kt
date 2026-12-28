@@ -151,7 +151,7 @@ object PaymentGuard {
                         ),
                     )
                 }.onFailure {
-                    Log.d(TAG, "Payment attempt report skipped: ${it.javaClass.simpleName}")
+                    Log.w(TAG, "Payment attempt report failed: ${it.javaClass.simpleName}: ${it.message}")
                 }
             }
         }

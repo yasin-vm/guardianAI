@@ -2,6 +2,7 @@ package com.guardianai.app.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,11 @@ class PaymentGuardActivity : ComponentActivity() {
                                             source_app = sourceApp,
                                             note = "Child asked parent for approval",
                                         ),
+                                    )
+                                }.onFailure { error ->
+                                    Log.w(
+                                        "GuardianPayment",
+                                        "Ask parent report failed: ${error.javaClass.simpleName}: ${error.message}",
                                     )
                                 }
                             }

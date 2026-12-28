@@ -72,13 +72,16 @@ class LocalDnsFilterVpnService : VpnService() {
     private fun startFilter() {
         if (running.getAndSet(true)) return
         runCatching {
-            tunInterface = Builder()
+            val builder = Builder()
                 .setSession("GuardianAI Safe Web Filter")
                 .addAddress("10.8.0.2", 32)
                 .addDnsServer("10.8.0.1")
                 .addRoute("10.8.0.1", 32)
                 .setMtu(1500)
-                .establish()
+            BYPASSED_PACKAGES.forEach { pkg ->
+                runCatching { builder.addDisallowedApplication(pkg) }
+            }
+            tunInterface = builder.establish()
         }.onFailure {
             Log.w(TAG, "Unable to establish DNS filter VPN: ${it.javaClass.simpleName}")
             running.set(false)
@@ -156,7 +159,7 @@ class LocalDnsFilterVpnService : VpnService() {
         return runCatching {
             DatagramSocket().use { socket ->
                 protect(socket)
-                socket.soTimeout = 2_000
+                socket.soTimeout = 1_500
                 socket.send(DatagramPacket(query, query.size, upstream, 53))
                 val replyBuf = ByteArray(1400)
                 val reply = DatagramPacket(replyBuf, replyBuf.size)
@@ -171,6 +174,14 @@ class LocalDnsFilterVpnService : VpnService() {
         private const val CHANNEL_ID = "guardian_dns_filter"
         private const val NOTIFICATION_ID = 9450
         private const val UPSTREAM_DNS = "1.1.1.1"
+        private val BYPASSED_PACKAGES = listOf(
+            "com.guardianai.app",
+            "com.google.android.apps.nbu.paisa.user",
+            "com.phonepe.app",
+            "net.one97.paytm",
+            "in.org.npci.upiapp",
+            "com.whatsapp",
+        )
         const val ACTION_START = "com.guardianai.app.DNS_FILTER_START"
         const val ACTION_STOP = "com.guardianai.app.DNS_FILTER_STOP"
 

@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -167,16 +168,30 @@ fun ParentPaymentLimitsCard(
             val attempts = summary?.events
                 .orEmpty()
                 .filter { it.event_type == "PURCHASE_ATTEMPT" }
-                .take(4)
+            var showAllAttempts by rememberSaveable(selectedChild.id) { mutableStateOf(false) }
             if (attempts.isNotEmpty()) {
+                val visibleAttempts = if (showAllAttempts) attempts else attempts.take(2)
                 Text("Recent purchase attempts", style = MaterialTheme.typography.labelLarge)
-                attempts.forEach { ev ->
+                visibleAttempts.forEach { ev ->
                     PaymentAttemptRow(
                         event = ev,
                         enabled = !state.busy && ev.status == "ALERTED",
                         onApprove = { viewModel.decidePaymentEvent(ev.id, "APPROVED") },
                         onDeny = { viewModel.decidePaymentEvent(ev.id, "DENIED") },
                     )
+                }
+                if (attempts.size > 2) {
+                    TextButton(
+                        onClick = { showAllAttempts = !showAllAttempts },
+                    ) {
+                        Text(
+                            if (showAllAttempts) {
+                                "Show less"
+                            } else {
+                                "Show all (${attempts.size})"
+                            },
+                        )
+                    }
                 }
             }
         }

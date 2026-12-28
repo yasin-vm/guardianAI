@@ -131,6 +131,9 @@ def send_family_notification(
                     "RESTRICTED_ZONE_ENTRY",
                     "MOCK_GPS_DETECTED",
                     "FLAGGED_NOTIFICATION",
+                    "FLAGGED_SEARCH",
+                    "PURCHASE_ATTEMPT",
+                    "PAYMENT_LIMIT_REACHED",
                 }
                 else None
             ),
