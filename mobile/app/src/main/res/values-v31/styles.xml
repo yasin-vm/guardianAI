@@ -2,13 +2,13 @@
     <style name="Theme.GuardianAI" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#0D9488</item>
-        <item name="android:windowBackground">#0B1628</item>
+        <item name="android:windowBackground">@color/guardian_splash_bg</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:statusBarColor">#0B1628</item>
-        <item name="android:navigationBarColor">#0B1628</item>
-        <item name="android:windowSplashScreenBackground">#0B1628</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="android:statusBarColor">@color/guardian_splash_bg</item>
+        <item name="android:navigationBarColor">@color/guardian_splash_bg</item>
+        <item name="android:windowSplashScreenBackground">@color/guardian_splash_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent_icon</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
     </style>
 </resources>

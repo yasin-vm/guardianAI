@@ -1,32 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Crisp geometric shield centered inside 66dp adaptive safe zone -->
-    <path
-        android:fillColor="#0B2226"
-        android:pathData="M54,25 L77,33.5 V50.5 C77,65.5 67.5,77.5 54,83 C40.5,77.5 31,65.5 31,50.5 V33.5 Z"
-        android:strokeColor="#10B981"
-        android:strokeLineJoin="round"
-        android:strokeWidth="3.5" />
-    <!-- Subtle inner teal wave accent -->
-    <path
-        android:fillColor="#262DD4BF"
-        android:pathData="M34.5,56 C41,50 48,61 55,55 C62,49 69,56 73.5,52.5 C72,64.5 64,74.2 54,79 C44,74.2 36,65.5 34.5,56 Z" />
-    <!-- Minimalist curved wave -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M39,58 C44,52.5 49,62.5 54,58 C59,53.5 64,57.5 69,54"
-        android:strokeColor="#2DD4BF"
-        android:strokeLineCap="round"
-        android:strokeWidth="2.6" />
-    <!-- Clean check mark -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M44,49.5 L50.5,56 L64,42.5"
-        android:strokeColor="#10B981"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="4" />
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.62"
+        android:scaleY="0.62">
+
+        <!-- Left emerald glass petal fill -->
+        <path
+            android:fillAlpha="0.24"
+            android:pathData="M54,15.1 C25.9,19.4 15.1,36.7 17.3,58.3 C19.4,79.9 34.6,94.0 54,99.4 C38.9,82.1 34.6,54.0 54,15.1 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="97.2"
+                    android:startX="21.6"
+                    android:startY="17.3"
+                    android:type="linear">
+                    <item android:color="#2DD4BF" android:offset="0.0" />
+                    <item android:color="#10B981" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Right warm-gold glass petal fill -->
+        <path
+            android:fillAlpha="0.22"
+            android:pathData="M54,15.1 C82.1,19.4 92.9,36.7 90.7,58.3 C88.6,79.9 73.4,94.0 54,99.4 C69.1,82.1 73.4,54.0 54,15.1 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="97.2"
+                    android:startX="86.4"
+                    android:startY="17.3"
+                    android:type="linear">
+                    <item android:color="#FBBF24" android:offset="0.0" />
+                    <item android:color="#F59E0B" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Left emerald outer arc -->
+        <path
+            android:pathData="M54,15.1 C25.9,19.4 15.1,36.7 17.3,58.3 C19.4,79.9 34.6,94.0 54,99.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="6.7">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="97.2"
+                    android:startX="21.6"
+                    android:startY="17.3"
+                    android:type="linear">
+                    <item android:color="#2DD4BF" android:offset="0.0" />
+                    <item android:color="#10B981" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Right warm-gold outer arc -->
+        <path
+            android:pathData="M54,15.1 C82.1,19.4 92.9,36.7 90.7,58.3 C88.6,79.9 73.4,94.0 54,99.4"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="6.7">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="97.2"
+                    android:startX="86.4"
+                    android:startY="17.3"
+                    android:type="linear">
+                    <item android:color="#FBBF24" android:offset="0.0" />
+                    <item android:color="#F59E0B" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Center luminous leaf/beacon core -->
+        <path android:pathData="M54,41.0 C64.8,51.8 64.8,64.8 54,73.4 C43.2,64.8 43.2,51.8 54,41.0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="54"
+                    android:endY="73.4"
+                    android:startX="54"
+                    android:startY="41.0"
+                    android:type="linear">
+                    <item android:color="#E6FFFA" android:offset="0.0" />
+                    <item android:color="#2DD4BF" android:offset="0.45" />
+                    <item android:color="#10B981" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

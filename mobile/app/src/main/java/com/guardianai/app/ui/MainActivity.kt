@@ -89,7 +89,7 @@ private fun GuardianApp(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val barColor = if (useDarkSystemBars) 0xFF0B1628.toInt() else 0xFFF4F6F9.toInt()
+            val barColor = if (useDarkSystemBars) 0xFF061017.toInt() else 0xFFF4F6F9.toInt()
             @Suppress("DEPRECATION")
             window.statusBarColor = barColor
             @Suppress("DEPRECATION")

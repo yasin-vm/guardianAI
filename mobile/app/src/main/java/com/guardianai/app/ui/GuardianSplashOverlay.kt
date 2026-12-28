@@ -11,6 +11,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,9 +29,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -42,19 +40,9 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
-private val EmeraldStart = Color(0xFF10B981)
-private val EmeraldEnd = Color(0xFF2DD4BF)
-private val GoldStart = Color(0xFFF59E0B)
-private val GoldEnd = Color(0xFFFBBF24)
-private val SubtitleTint = Color(0xFFCBD5E1)
+private val EaseOutQuint = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val SubtitleTint = Color(0xFFB8C7D9)
 
-/**
- * Minimalist 1.8-second "Calm Glass Shield & Sanctuary" cold-launch splash animation:
- * 0.0-0.4s: Soft center glow fades in gently.
- * 0.4-1.1s: Left emerald and right warm-gold arcs draw into a symmetrical emblem.
- * 1.1-1.5s: Soft scale settle (0.96 -> 1.0) + wordmark & subtitle fade in.
- * 1.5-1.8s: Smooth fade-out into the app on the same #0B1628 tone.
- */
 @Composable
 fun GuardianSplashOverlay(
     onFinished: () -> Unit,
@@ -72,18 +60,18 @@ fun GuardianSplashOverlay(
     }
 
     val t = timeline.value
-    // Total duration = 1.8s -> normalized ranges:
-    // 0.00..0.22 (0.0-0.4s): ambient glow fades in
-    // 0.22..0.61 (0.4-1.1s): arcs draw into symmetrical shield
-    // 0.61..0.83 (1.1-1.5s): scale settle (0.96 -> 1.0) + wordmark fades in
-    // 0.83..1.00 (1.5-1.8s): smooth fade-out
-    val glowAlpha = EaseOutCubic.transform(segment(t, 0.00f, 0.22f))
-    val arcProgress = EaseOutCubic.transform(segment(t, 0.22f, 0.61f))
-    val coreAlpha = EaseOutCubic.transform(segment(t, 0.48f, 0.68f))
-    val settleProgress = EaseOutCubic.transform(segment(t, 0.61f, 0.83f))
-    val markScale = 0.96f + 0.04f * settleProgress
-    val textAlpha = EaseOutCubic.transform(segment(t, 0.61f, 0.82f))
-    val overlayAlpha = 1f - EaseOutCubic.transform(segment(t, 0.83f, 1.00f))
+    val glowAlpha = EaseOutCubic.transform(segment(t, 0.00f, 0.24f))
+    val arcProgress = EaseOutQuint.transform(segment(t, 0.16f, 0.58f))
+    val coreAlpha = EaseOutCubic.transform(segment(t, 0.44f, 0.66f))
+    val pulseProgress = EaseOutCubic.transform(segment(t, 0.48f, 0.84f))
+    val sheenProgress = segment(t, 0.56f, 0.82f)
+    val settleProgress = EaseOutCubic.transform(segment(t, 0.54f, 0.80f))
+    val markScale = 0.94f + 0.06f * settleProgress
+    val textAlpha = EaseOutCubic.transform(segment(t, 0.56f, 0.80f))
+    val overlayAlpha = 1f - EaseOutCubic.transform(segment(t, 0.84f, 1.00f))
+
+    val measure = remember { PathMeasure() }
+    val dst = remember { Path() }
 
     GuardianAuroraBackdrop(
         glowAlpha = glowAlpha,
@@ -96,36 +84,69 @@ fun GuardianSplashOverlay(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            SanctuaryShieldCanvas(
-                arcProgress = arcProgress,
-                coreAlpha = coreAlpha,
-                modifier = Modifier
-                    .size(116.dp)
-                    .graphicsLayer {
-                        scaleX = markScale
-                        scaleY = markScale
-                    },
-            )
-            Spacer(modifier = Modifier.height(22.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(168.dp),
+            ) {
+                if (pulseProgress in 0.01f..0.99f) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val baseRadius = size.minDimension * 0.28f
+                        val radius = baseRadius + (size.minDimension * 0.22f * pulseProgress)
+                        val ringAlpha = (1f - pulseProgress) * 0.34f
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    PetalEmeraldEnd.copy(alpha = ringAlpha),
+                                    PetalGoldEnd.copy(alpha = ringAlpha * 0.85f),
+                                    PetalEmeraldEnd.copy(alpha = ringAlpha),
+                                ),
+                                center = Offset(size.width / 2f, size.height / 2f),
+                            ),
+                            radius = radius,
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .size(120.dp)
+                        .graphicsLayer {
+                            scaleX = markScale
+                            scaleY = markScale
+                        },
+                ) {
+                    drawGuardianShield(
+                        arcProgress = arcProgress,
+                        coreAlpha = coreAlpha,
+                        sheenProgress = sheenProgress,
+                        measure = measure,
+                        dst = dst,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
                     alpha = textAlpha
-                    translationY = (1f - textAlpha) * 8f * density
+                    translationY = (1f - textAlpha) * 10f * density
                 },
             ) {
                 Text(
                     text = "GuardianAI",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.2.sp,
+                    letterSpacing = 1.4.sp,
                     color = Color.White,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Guided Growth. Safer Digital Lives.",
+                    text = "Calm, Privacy-First Family Wellbeing",
                     style = MaterialTheme.typography.bodySmall,
-                    letterSpacing = 0.4.sp,
+                    letterSpacing = 0.35.sp,
                     color = SubtitleTint,
                 )
             }
@@ -135,104 +156,6 @@ fun GuardianSplashOverlay(
 
 private fun segment(value: Float, start: Float, end: Float): Float =
     ((value - start) / (end - start)).coerceIn(0f, 1f)
-
-@Composable
-private fun SanctuaryShieldCanvas(
-    arcProgress: Float,
-    coreAlpha: Float,
-    modifier: Modifier = Modifier,
-) {
-    val measure = remember { PathMeasure() }
-    val dst = remember { Path() }
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-
-        val leftArc = Path().apply {
-            moveTo(w * 0.50f, h * 0.14f)
-            cubicTo(w * 0.24f, h * 0.18f, w * 0.14f, h * 0.34f, w * 0.16f, h * 0.54f)
-            cubicTo(w * 0.18f, h * 0.74f, w * 0.32f, h * 0.87f, w * 0.50f, h * 0.92f)
-        }
-        val rightArc = Path().apply {
-            moveTo(w * 0.50f, h * 0.14f)
-            cubicTo(w * 0.76f, h * 0.18f, w * 0.86f, h * 0.34f, w * 0.84f, h * 0.54f)
-            cubicTo(w * 0.82f, h * 0.74f, w * 0.68f, h * 0.87f, w * 0.50f, h * 0.92f)
-        }
-
-        val leftPetal = Path().apply {
-            addPath(leftArc)
-            cubicTo(w * 0.36f, h * 0.76f, w * 0.32f, h * 0.50f, w * 0.50f, h * 0.14f)
-            close()
-        }
-        val rightPetal = Path().apply {
-            addPath(rightArc)
-            cubicTo(w * 0.64f, h * 0.76f, w * 0.68f, h * 0.50f, w * 0.50f, h * 0.14f)
-            close()
-        }
-
-        val emeraldBrush = Brush.linearGradient(
-            colors = listOf(EmeraldEnd, EmeraldStart),
-            start = Offset(w * 0.20f, h * 0.16f),
-            end = Offset(w * 0.50f, h * 0.90f),
-        )
-        val goldBrush = Brush.linearGradient(
-            colors = listOf(GoldEnd, GoldStart),
-            start = Offset(w * 0.80f, h * 0.16f),
-            end = Offset(w * 0.50f, h * 0.90f),
-        )
-
-        if (arcProgress > 0.15f) {
-            val petalAlpha = ((arcProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
-            drawPath(path = leftPetal, brush = emeraldBrush, alpha = 0.22f * petalAlpha)
-            drawPath(path = rightPetal, brush = goldBrush, alpha = 0.20f * petalAlpha)
-        }
-
-        val strokeWidth = w * 0.062f
-        if (arcProgress > 0f) {
-            drawTrimmedArc(leftArc, arcProgress, emeraldBrush, strokeWidth, measure, dst)
-            drawTrimmedArc(rightArc, arcProgress, goldBrush, strokeWidth, measure, dst)
-        }
-
-        if (coreAlpha > 0f) {
-            val core = Path().apply {
-                moveTo(w * 0.50f, h * 0.38f)
-                cubicTo(w * 0.60f, h * 0.48f, w * 0.60f, h * 0.60f, w * 0.50f, h * 0.68f)
-                cubicTo(w * 0.40f, h * 0.60f, w * 0.40f, h * 0.48f, w * 0.50f, h * 0.38f)
-                close()
-            }
-            drawPath(
-                path = core,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFCCFBF1), EmeraldStart),
-                    startY = h * 0.38f,
-                    endY = h * 0.68f,
-                ),
-                alpha = coreAlpha,
-            )
-        }
-    }
-}
-
-private fun DrawScope.drawTrimmedArc(
-    source: Path,
-    fraction: Float,
-    brush: Brush,
-    strokeWidth: Float,
-    measure: PathMeasure,
-    dst: Path,
-) {
-    measure.setPath(source, false)
-    dst.reset()
-    val stop = measure.length * fraction.coerceIn(0f, 1f)
-    if (stop <= 0f) return
-    measure.getSegment(0f, stop, dst, true)
-    drawPath(
-        path = dst,
-        brush = brush,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-}
 
 private fun playQuietSanctuaryChime(context: Context) {
     Thread({
@@ -259,7 +182,8 @@ private fun playQuietSanctuaryChime(context: Context) {
                         value += sin(2.0 * PI * freqs[n] * localT) * attack * decay
                     }
                 }
-                val normalized = (value / freqs.size) * 0.22
+                val tail = ((durationSec - t) / 0.01).coerceIn(0.0, 1.0)
+                val normalized = (value / freqs.size) * 0.20 * tail
                 samples[i] = (normalized * Short.MAX_VALUE).toInt()
                     .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     .toShort()

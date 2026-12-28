@@ -122,7 +122,7 @@ def send_family_notification(
             title=title,
             body=body,
             android_channel_id=(
-                "guardian_emergency_alerts"
+                "guardian_safety_alerts_v2"
                 if data_type
                 in {
                     "SOS_EMERGENCY",
@@ -132,10 +132,11 @@ def send_family_notification(
                     "MOCK_GPS_DETECTED",
                     "FLAGGED_NOTIFICATION",
                     "FLAGGED_SEARCH",
+                    "PERMISSION_TAMPER",
                     "PURCHASE_ATTEMPT",
                     "PAYMENT_LIMIT_REACHED",
                 }
-                else None
+                else "guardian_safety_alerts_v2"
             ),
         )
 

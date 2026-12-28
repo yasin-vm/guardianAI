@@ -99,6 +99,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import com.guardianai.app.data.AlertRefreshSignal
 import com.guardianai.app.sync.GuardianMessagingService
 import com.guardianai.app.sync.SosAlarmPlayer
 import com.guardianai.app.data.FamilyMemberDto
@@ -129,7 +132,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ParentHomeScreen(
     state: GuardianUiState,
@@ -141,6 +144,11 @@ fun ParentHomeScreen(
     LaunchedEffect(Unit) {
         GuardianMessagingService.liveAlertBannerFlow.collect { (title, body) ->
             viewModel.showMessage("$title: $body")
+            viewModel.refreshParentDashboard()
+        }
+    }
+    LaunchedEffect(Unit) {
+        AlertRefreshSignal.events.collect {
             viewModel.refreshParentDashboard()
         }
     }
@@ -267,17 +275,19 @@ fun ParentHomeScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                destinations.forEachIndexed { index, (label, icon) ->
-                    NavigationBarItem(
-                        selected = !showAlertsOverlay && selectedTabIndex == index,
-                        onClick = {
-                            showAlertsOverlay = false
-                            selectedTab = index
-                        },
-                        icon = { Icon(icon, contentDescription = null) },
-                        label = { Text(label) },
-                    )
+            if (!WindowInsets.isImeVisible) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    destinations.forEachIndexed { index, (label, icon) ->
+                        NavigationBarItem(
+                            selected = !showAlertsOverlay && selectedTabIndex == index,
+                            onClick = {
+                                showAlertsOverlay = false
+                                selectedTab = index
+                            },
+                            icon = { Icon(icon, contentDescription = null) },
+                            label = { Text(label) },
+                        )
+                    }
                 }
             }
         },
@@ -1533,8 +1543,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                         }
                         GuardianCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1543,7 +1553,11 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                 ) {
                                     Text(
                                         alertTitle,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                         color = if (isUrgentType && !alert.is_read) {
                                             Color(0xFFDC2626)
                                         } else {
@@ -1555,15 +1569,32 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                         active = alert.is_read,
                                     )
                                 }
-                                Text(alert.message)
                                 Text(
-                                    formatLocalTimestamp(alert.created_at),
+                                    alert.message,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                if (!alert.is_read) {
-                                    OutlinedButton(onClick = { viewModel.markAlertRead(alert.id) }) {
-                                        Text("Mark read")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        formatLocalTimestamp(alert.created_at),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!alert.is_read) {
+                                        TextButton(
+                                            onClick = { viewModel.markAlertRead(alert.id) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Text("Mark read", style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
                                 }
                             }
@@ -1635,31 +1666,48 @@ private fun FlaggedNotificationCard(
     onAcknowledge: (com.guardianai.app.data.FlaggedNotificationDto) -> Unit,
 ) {
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase))
+                Text(
+                    alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 StatusPill(label = alert.severity.name, active = alert.severity.name == "LOW")
             }
-            Text(alert.scrubbed_excerpt)
             Text(
-                alert.source_app,
+                alert.scrubbed_excerpt,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                formatLocalTimestamp(alert.created_at),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (!alert.parent_ack) {
-                OutlinedButton(
-                    onClick = { onAcknowledge(alert) },
-                    enabled = !busy,
-                ) { Text("Acknowledge") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${alert.source_app} · ${formatLocalTimestamp(alert.created_at)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!alert.parent_ack) {
+                    TextButton(
+                        onClick = { onAcknowledge(alert) },
+                        enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text("Acknowledge", style = MaterialTheme.typography.labelMedium) }
+                }
             }
         }
     }

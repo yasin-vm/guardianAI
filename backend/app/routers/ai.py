@@ -833,6 +833,14 @@ def screen_child_notification(
     session.add(parent_alert)
     session.commit()
     session.refresh(parent_alert)
+    category_label = flagged_alert.category.replace("_", " ").title()
+    send_family_notification(
+        session,
+        current_user.family_id,
+        title=f"Safety Alert: {category_label}",
+        body=f"Flagged content in {flagged_alert.source_app}. Tap to review.",
+        data_type="FLAGGED_NOTIFICATION",
+    )
     return NotificationScreenRead(
         status="screened",
         flagged=True,

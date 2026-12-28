@@ -8,11 +8,13 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.guardianai.app.GuardianApplication
+import com.guardianai.app.data.AlertRefreshSignal
 import com.guardianai.app.data.PolicyRefreshSignal
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.MainActivity
@@ -34,6 +36,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val type = message.data["type"].orEmpty()
+        Log.d("GuardianFCM", "onMessageReceived type=$type hasNotification=${message.notification != null}")
         if (type == "SYNC_POLICIES" || type.contains("APPROVED") ||
             type.contains("DENIED")
         ) {
@@ -139,12 +142,13 @@ class GuardianMessagingService : FirebaseMessagingService() {
         if (sosAlarm) {
             ensureSosAlarmChannel(this)
         } else if (urgent) {
-            ensureEmergencyChannel(this)
+            ensureSafetyAlertsChannel(this)
             _liveAlertBannerFlow.tryEmit(title to body)
+            AlertRefreshSignal.notifyAlertReceived()
         }
         val channelId = when {
             sosAlarm -> SOS_ALARM_CHANNEL_ID
-            urgent -> EMERGENCY_CHANNEL_ID
+            urgent -> SAFETY_ALERTS_CHANNEL_ID
             else -> FAMILY_CHANNEL_ID
         }
         val notificationId = if (urgent) System.currentTimeMillis().toInt() else FAMILY_NOTIFICATION_ID
@@ -181,8 +185,9 @@ class GuardianMessagingService : FirebaseMessagingService() {
         val notification = builder.build()
         try {
             NotificationManagerCompat.from(this).notify(notificationId, notification)
+            Log.d("GuardianFCM", "Posted notification id=$notificationId channel=$channelId title=$title")
         } catch (_: SecurityException) {
-            // Notifications are optional; policy refresh still runs.
+            Log.w("GuardianFCM", "Notification blocked by OS permission on channel=$channelId")
         }
     }
 
@@ -200,6 +205,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
     companion object {
         private const val FAMILY_CHANNEL_ID = "guardian_family_updates"
         private const val EMERGENCY_CHANNEL_ID = "guardian_emergency_alerts"
+        private const val SAFETY_ALERTS_CHANNEL_ID = "guardian_safety_alerts_v2"
         private const val SOS_ALARM_CHANNEL_ID = "guardian_sos_alarm_v2"
         private const val FAMILY_NOTIFICATION_ID = 5102
         private const val SOS_NOTIFICATION_ID_BASE = 0x53000000
@@ -288,7 +294,31 @@ class GuardianMessagingService : FirebaseMessagingService() {
             }
         }
 
+        private fun ensureSafetyAlertsChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    SAFETY_ALERTS_CHANNEL_ID,
+                    "Safety alerts",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "High-priority alerts for flagged content, searches, permissions, and payments."
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 400, 200, 400)
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build(),
+                    )
+                }
+                context.getSystemService(NotificationManager::class.java)
+                    .createNotificationChannel(channel)
+            }
+        }
+
         private fun ensureEmergencyChannel(context: Context) {
+            ensureSafetyAlertsChannel(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(
                     EMERGENCY_CHANNEL_ID,

@@ -1,6 +1,7 @@
 package com.guardianai.app.sync
 
 import android.content.Context
+import android.util.Log
 import com.google.firebase.messaging.FirebaseMessaging
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.FcmTokenRequest
@@ -27,6 +28,9 @@ object FcmRegistration {
                             application.container.api.registerFcmToken(
                                 FcmTokenRequest(fcm_token = token, device_id = deviceId),
                             )
+                            Log.d("GuardianFCM", "Token registered role=${session.role} suffix=${token.takeLast(6)}")
+                        }.onFailure { error ->
+                            Log.w("GuardianFCM", "Token registration failed: ${error.javaClass.simpleName}")
                         }
                     }
                 }
