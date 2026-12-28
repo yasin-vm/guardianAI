@@ -29,3 +29,9 @@ Call/SMS reading, screenshots, keylogging, hidden/stealth monitoring.
 * Tests required for every endpoint, including the denial paths.
 * No secrets in code, logs, or the repository.
 * Do not copy GPL code or code without a license (see THIRD_PARTY_NOTICES.md).
+
+## Non-Regression Guardrails
+
+* Never refactor unrelated files when adding a new feature.
+* Prefer new isolated helper, classifier, or UI files plus minimal 1-line hooks.
+* Run existing backend `pytest` and Android `testDebugUnitTest` before declaring done.
