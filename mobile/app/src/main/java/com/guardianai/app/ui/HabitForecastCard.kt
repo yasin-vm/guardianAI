@@ -21,6 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.StatusPill
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 
 @Composable
 fun HabitForecastCard(state: GuardianUiState) {
@@ -31,6 +34,7 @@ fun HabitForecastCard(state: GuardianUiState) {
         else -> "Steady" to Color(0xFF64748B)
     }
     val maxMinutes = (forecast.points.maxOfOrNull { it.predicted_minutes } ?: 60).coerceAtLeast(30)
+    val today = LocalDate.now()
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -56,6 +60,11 @@ fun HabitForecastCard(state: GuardianUiState) {
                     )
                 }
             }
+            Text(
+                text = "Estimated daily screen time for the next 7 days (based on recent trends)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -74,31 +83,41 @@ fun HabitForecastCard(state: GuardianUiState) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp),
+                    .height(92.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 forecast.points.forEach { point ->
                     val ratio = (point.predicted_minutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.12f, 1f)
+                    val dayName = today.plusDays(point.day_offset.toLong())
+                        .dayOfWeek
+                        .getDisplayName(TextStyle.SHORT, Locale.getDefault())
                     Column(
                         modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        Text(
+                            text = "${point.predicted_minutes}m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (point.is_weekend) FontWeight.SemiBold else FontWeight.Normal,
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height((48f * ratio).dp)
                                 .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                                 .background(
-                                    if (point.is_weekend) trendColor.copy(alpha = 0.85f)
-                                    else trendColor.copy(alpha = 0.45f),
+                                    if (point.is_weekend) Color(0xFF4F46E5).copy(alpha = 0.78f)
+                                    else trendColor.copy(alpha = 0.55f),
                                 ),
                         )
                         Text(
-                            text = "D+${point.day_offset}",
+                            text = dayName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (point.is_weekend) Color(0xFF4F46E5) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (point.is_weekend) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     }
                 }

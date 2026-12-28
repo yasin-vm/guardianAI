@@ -1977,10 +1977,7 @@ private fun ParentDashboard(
                             activeSection = ParentHomeSection.OVERVIEW
                         }
                     }
-                    item { ParentAiAssistantCard(state, viewModel) }
-                    item { HabitForecastCard(state) }
-                    item { ParentAiDetailedSummarySection(state, viewModel) }
-                    item { WeeklyReportCard(state, viewModel) }
+                    item { ParentAiInsightsTabs(state, viewModel) }
                 }
                 ParentHomeSection.FOCUS_SESSIONS -> {
                     item {
@@ -2236,6 +2233,51 @@ private fun PendingRequestsSummaryCard(
 }
 
 @Composable
+private fun ParentAiInsightsTabs(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    var selectedAiTab by rememberSaveable(state.selectedChild?.id) { mutableStateOf("ASK") }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                "ASK" to "Ask AI",
+                "FORECAST" to "7-Day Forecast",
+                "REPORT" to "Weekly Report",
+            ).forEach { (key, label) ->
+                FilterChip(
+                    selected = selectedAiTab == key,
+                    onClick = { selectedAiTab = key },
+                    label = { Text(label) },
+                )
+            }
+        }
+        when (selectedAiTab) {
+            "FORECAST" -> {
+                if (state.parentHabitForecast != null) {
+                    HabitForecastCard(state)
+                } else {
+                    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Forecast is available when usage sharing is enabled for your child.",
+                            modifier = Modifier.padding(16.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                ParentAiDetailedSummarySection(state, viewModel)
+            }
+            "REPORT" -> WeeklyReportCard(state, viewModel)
+            else -> ParentAiAssistantCard(state, viewModel)
+        }
+    }
+}
+
+@Composable
 private fun ParentAiAssistantCard(
     state: GuardianUiState,
     viewModel: GuardianViewModel,
@@ -2365,7 +2407,7 @@ private fun ParentAiAssistantCard(
                             )
                         }
                         Text(
-                            text = response.answer,
+                            text = response.answer.replace("**", ""),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -2395,7 +2437,7 @@ private fun ParentAiAssistantCard(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = entry.answer,
+                                text = entry.answer.replace("**", ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 4,

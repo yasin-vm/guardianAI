@@ -1,8 +1,10 @@
 from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlmodel import Session, select
 
 from app.core.config import settings
+from app.db.models import Device, UsageLog, utcnow
 from app.routers import ai as ai_router
 
 
@@ -136,3 +138,56 @@ def test_parent_ai_ask_mocked_gemini_and_fallback(client: TestClient, monkeypatc
     assert data["mode"] == "CUSTOM"
     assert "Screen balance looks steady" in data["answer"]
     assert data["generated_at"]
+
+
+def test_parent_ai_ask_with_usage_consent_and_real_usage_log(
+    client: TestClient,
+    session: Session,
+    monkeypatch,
+):
+    fam = _create_family(client, "usage")
+    child_id = fam["child_id"]
+
+    # Grant usage_summary consent
+    consent_res = client.put(
+        "/consent/usage_summary",
+        json={"status": "GRANTED"},
+        headers=fam["child_headers"],
+    )
+    assert consent_res.status_code == 200
+
+    # Insert a real UsageLog row on the paired device
+    device = session.exec(
+        select(Device).where(Device.child_user_id == child_id)
+    ).first()
+    assert device is not None and device.id is not None
+    now = utcnow()
+    session.add(
+        UsageLog(
+            device_id=device.id,
+            usage_date=now.date(),
+            app_name="Khan Academy",
+            package_name="org.khanacademy.android",
+            category="study",
+            duration_mins=45,
+            launch_count=3,
+            recorded_at=now,
+        )
+    )
+    session.commit()
+
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    res = client.post(
+        "/ai/parent/ask",
+        json={
+            "child_user_id": child_id,
+            "question": "How is focus today?",
+            "mode": "BIOMARKERS",
+        },
+        headers=fam["parent_headers"],
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["mode"] == "BIOMARKERS"
+    assert body["source"] == "fallback"
+    assert "risk score" in body["answer"].lower()

@@ -1278,14 +1278,14 @@ def ask_parent_ai(
                     "focus_score": focus_score,
                 }
             )
-            bio = calculate_digital_biomarkers(session, child.id, today)
+            bio = calculate_digital_biomarkers(session, child, tz_offset_mins=0)
             summary.update(
                 {
-                    "risk_score": bio.risk_score,
-                    "digital_fatigue_index": bio.digital_fatigue_index,
-                    "baseline_avg_mins": bio.baseline_avg_mins,
-                    "baseline_days_available": bio.baseline_days_available,
-                    "anomaly_detected": bio.anomaly_detected,
+                    "risk_score": bio.get("risk_score", 0),
+                    "digital_fatigue_index": bio.get("digital_fatigue_index", 0),
+                    "baseline_avg_mins": bio.get("baseline_avg_mins", 0),
+                    "baseline_days_available": bio.get("baseline_days_available", 0),
+                    "anomaly_detected": bool(bio.get("anomaly_detected", False)),
                 }
             )
 
