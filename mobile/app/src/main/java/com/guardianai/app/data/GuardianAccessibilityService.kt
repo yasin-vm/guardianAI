@@ -34,6 +34,7 @@ class GuardianAccessibilityService : AccessibilityService() {
     private val lastEventAt = ConcurrentHashMap<String, Long>()
     private val restrictedPackages = ConcurrentHashMap.newKeySet<String>()
     private var ruleObserverJob: Job? = null
+    private var policySignalJob: Job? = null
     private var activeAppPushJob: Job? = null
     private var observedChildUserId: Int? = null
     @Volatile
@@ -43,6 +44,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         Log.d(BLOCK_LOG_TAG, "AccessibilityService connected; starting rule observer.")
         ensureRuleObserver()
+        ensurePolicySignalObserver()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -425,8 +427,28 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    private fun ensurePolicySignalObserver() {
+        if (policySignalJob?.isActive == true) return
+        policySignalJob = serviceScope.launch {
+            PolicyRefreshSignal.events.collect {
+                val activePkg = rootInActiveWindow?.packageName?.toString()?.takeIf(String::isNotBlank)
+                    ?: lastKnownForegroundPackage
+                    ?: UsageCollector.foregroundPackage(this@GuardianAccessibilityService)
+                if (!activePkg.isNullOrBlank() &&
+                    activePkg != packageName &&
+                    activePkg != "com.android.systemui"
+                ) {
+                    lastKnownForegroundPackage = activePkg
+                    Log.d(BLOCK_LOG_TAG, "PolicyRefreshSignal re-checking fg pkg=$activePkg")
+                    enforcePolicy(activePkg)
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         activeAppPushJob?.cancel()
+        policySignalJob?.cancel()
         ruleObserverJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()

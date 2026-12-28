@@ -460,9 +460,13 @@ def _gemini_study_chat(
             "You are a private, supportive study tutor for a child.",
             _study_chat_age_instruction(age_group),
             _study_chat_mode_instruction(tutor_mode),
-            "Keep every reply under about 150 words. Refuse unsafe or "
-            "inappropriate requests kindly. Do not ask for or reveal private "
-            "personal information.",
+            "Match your reply length to the message: for greetings or casual "
+            "check-ins (such as 'hi', 'hello', 'thanks'), respond warmly and "
+            "naturally in 1-2 short sentences; for study questions, keep the "
+            "reply concise and helpful in 3-6 lines max unless the student asks "
+            "for step-by-step detail. Keep every reply under about 150 words. "
+            "Refuse unsafe or inappropriate requests kindly. Do not ask for or "
+            "reveal private personal information.",
             "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, or "
             "Markdown bold/italic symbols (** or *).",
         )

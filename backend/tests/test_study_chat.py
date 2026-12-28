@@ -596,3 +596,30 @@ def test_study_chat_rejects_invalid_request_shapes(
         headers=family["child_headers"],
     )
     assert response.status_code == 422
+
+
+def test_study_chat_accepts_short_greeting_with_long_history_and_sets_length_prompt(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    family = _family(client, "greetinglong")
+    captured_payloads: list[dict[str, Any]] = []
+    _install_gemini_mock(monkeypatch, captured_payloads, reply="Hi! What would you like to study today?")
+
+    response = client.post(
+        "/ai/study-chat/my",
+        json={
+            "message": "hi",
+            "history": [
+                {"role": "user", "text": "Explain fractions"},
+                {"role": "assistant", "text": "A" * 650},
+            ],
+            "hint_level": 1,
+        },
+        headers=family["child_headers"],
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["reply"] == "Hi! What would you like to study today?"
+    system_text = captured_payloads[0]["systemInstruction"]["parts"][0]["text"]
+    assert "1-2 short sentences" in system_text
+    assert "3-6 lines max" in system_text

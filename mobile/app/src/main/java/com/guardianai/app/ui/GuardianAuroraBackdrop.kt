@@ -1,19 +1,11 @@
 package com.guardianai.app.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -24,177 +16,62 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.sin
 
-private val AuroraBgTop = Color(0xFF061017)
-private val AuroraBgMid = Color(0xFF091E24)
-private val AuroraBgBottom = Color(0xFF0B2827)
+private val SanctuaryNavyTop = Color(0xFF091221)
+private val SanctuaryNavyBase = Color(0xFF0B1628)
+private val SanctuaryNavyBottom = Color(0xFF0D1B2A)
+private val SanctuaryGlowCore = Color(0xFF0F3D3E)
 
-private val AuroraEmerald = Color(0xFF10B981)
-private val AuroraTeal = Color(0xFF14B8A6)
-private val AuroraSky = Color(0xFF38BDF8)
-private val AuroraMint = Color(0xFF2DD4BF)
+private val PetalEmeraldStart = Color(0xFF10B981)
+private val PetalEmeraldEnd = Color(0xFF2DD4BF)
+private val PetalGoldStart = Color(0xFFF59E0B)
+private val PetalGoldEnd = Color(0xFFFBBF24)
 
 /**
- * 100% original "Aurora Calm" backdrop rendered with pure Compose Canvas.
- * Three staggered sine-wave aurora light ribbons drift softly over a deep twilight gradient.
+ * Minimalist, wave-free "Calm Glass Shield & Sanctuary" backdrop.
+ * Deep twilight navy (#0B1628) with a subtle static vertical gradient and one
+ * ultra-soft ambient radial glow (#0F3D3E -> transparent) centered behind the emblem.
  */
 @Composable
 fun GuardianAuroraBackdrop(
     modifier: Modifier = Modifier,
+    glowAlpha: Float = 0.85f,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val transition = rememberInfiniteTransition(label = "aurora_calm")
-    val phase1 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "aurora_phase_1",
-    )
-    val phase2 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 19_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "aurora_phase_2",
-    )
-    val phase3 by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 24_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "aurora_phase_3",
-    )
-    val glowPulse by transition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5_200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "aurora_glow_pulse",
-    )
-
     Box(modifier = modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
 
-            // Deep twilight base gradient
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(AuroraBgTop, AuroraBgMid, AuroraBgBottom),
+                    colors = listOf(SanctuaryNavyTop, SanctuaryNavyBase, SanctuaryNavyBottom),
                     startY = 0f,
                     endY = h,
                 ),
             )
 
-            // Subtle breathing emerald vertical glow behind top brand mark
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        AuroraEmerald.copy(alpha = 0.22f * glowPulse),
-                        AuroraTeal.copy(alpha = 0.08f * glowPulse),
+                        SanctuaryGlowCore.copy(alpha = 0.72f * glowAlpha.coerceIn(0f, 1f)),
+                        SanctuaryGlowCore.copy(alpha = 0.22f * glowAlpha.coerceIn(0f, 1f)),
                         Color.Transparent,
                     ),
-                    center = Offset(w * 0.5f, h * 0.20f),
-                    radius = w * 0.68f,
+                    center = Offset(w * 0.5f, h * 0.42f),
+                    radius = w.coerceAtLeast(h) * 0.46f,
                 ),
-                center = Offset(w * 0.5f, h * 0.20f),
-                radius = w * 0.68f,
-            )
-
-            // 3 staggered flowing sine-wave aurora ribbons
-            drawAuroraRibbon(
-                width = w,
-                height = h,
-                baseY = h * 0.28f,
-                amplitude = h * 0.055f,
-                ribbonHeight = h * 0.26f,
-                phase = phase1,
-                frequency = 1.35f,
-                color = AuroraEmerald,
-                topAlpha = 0.20f,
-            )
-            drawAuroraRibbon(
-                width = w,
-                height = h,
-                baseY = h * 0.44f,
-                amplitude = h * 0.065f,
-                ribbonHeight = h * 0.30f,
-                phase = -phase2 + 1.2f,
-                frequency = 1.15f,
-                color = AuroraTeal,
-                topAlpha = 0.16f,
-            )
-            drawAuroraRibbon(
-                width = w,
-                height = h,
-                baseY = h * 0.60f,
-                amplitude = h * 0.048f,
-                ribbonHeight = h * 0.28f,
-                phase = phase3 + 2.4f,
-                frequency = 1.55f,
-                color = AuroraSky,
-                topAlpha = 0.12f,
+                center = Offset(w * 0.5f, h * 0.42f),
+                radius = w.coerceAtLeast(h) * 0.46f,
             )
         }
         content()
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAuroraRibbon(
-    width: Float,
-    height: Float,
-    baseY: Float,
-    amplitude: Float,
-    ribbonHeight: Float,
-    phase: Float,
-    frequency: Float,
-    color: Color,
-    topAlpha: Float,
-) {
-    val steps = 40
-    val path = Path().apply {
-        val startWave = sin(phase.toDouble()).toFloat() * amplitude
-        moveTo(0f, baseY + startWave)
-        for (i in 1..steps) {
-            val t = i.toFloat() / steps.toFloat()
-            val x = width * t
-            val y = baseY +
-                sin((t * 2.0 * PI * frequency + phase)).toFloat() * amplitude +
-                sin((t * 2.0 * PI * 0.6 - phase * 0.7)).toFloat() * (amplitude * 0.35f)
-            lineTo(x, y)
-        }
-        lineTo(width, (baseY + ribbonHeight).coerceAtMost(height))
-        lineTo(0f, (baseY + ribbonHeight).coerceAtMost(height))
-        close()
-    }
-    drawPath(
-        path = path,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                Color.Transparent,
-                color.copy(alpha = topAlpha),
-                color.copy(alpha = topAlpha * 0.38f),
-                Color.Transparent,
-            ),
-            startY = baseY - amplitude,
-            endY = (baseY + ribbonHeight).coerceAtMost(height),
-        ),
-    )
-}
-
 /**
- * Crisp geometric GuardianAI shield emblem with curved wave and check mark.
+ * Symmetrical interlocking rounded-shield petals/arcs (emerald left, warm gold right)
+ * framing a tiny clean center leaf/spark core.
  */
 @Composable
 fun GuardianShieldMark(
@@ -205,57 +82,67 @@ fun GuardianShieldMark(
         val w = this.size.width
         val h = this.size.height
 
-        val shield = Path().apply {
-            moveTo(w * 0.50f, h * 0.08f)
-            lineTo(w * 0.88f, h * 0.22f)
-            lineTo(w * 0.88f, h * 0.50f)
-            cubicTo(w * 0.88f, h * 0.74f, w * 0.72f, h * 0.89f, w * 0.50f, h * 0.96f)
-            cubicTo(w * 0.28f, h * 0.89f, w * 0.12f, h * 0.74f, w * 0.12f, h * 0.50f)
-            lineTo(w * 0.12f, h * 0.22f)
+        val leftArc = Path().apply {
+            moveTo(w * 0.50f, h * 0.14f)
+            cubicTo(w * 0.24f, h * 0.18f, w * 0.14f, h * 0.34f, w * 0.16f, h * 0.54f)
+            cubicTo(w * 0.18f, h * 0.74f, w * 0.32f, h * 0.87f, w * 0.50f, h * 0.92f)
+        }
+        val rightArc = Path().apply {
+            moveTo(w * 0.50f, h * 0.14f)
+            cubicTo(w * 0.76f, h * 0.18f, w * 0.86f, h * 0.34f, w * 0.84f, h * 0.54f)
+            cubicTo(w * 0.82f, h * 0.74f, w * 0.68f, h * 0.87f, w * 0.50f, h * 0.92f)
+        }
+
+        val leftPetal = Path().apply {
+            addPath(leftArc)
+            cubicTo(w * 0.36f, h * 0.76f, w * 0.32f, h * 0.50f, w * 0.50f, h * 0.14f)
+            close()
+        }
+        val rightPetal = Path().apply {
+            addPath(rightArc)
+            cubicTo(w * 0.64f, h * 0.76f, w * 0.68f, h * 0.50f, w * 0.50f, h * 0.14f)
             close()
         }
 
-        drawPath(
-            path = shield,
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF0D2B30), Color(0xFF071A20)),
-                start = Offset.Zero,
-                end = Offset(w, h),
-            ),
+        val emeraldBrush = Brush.linearGradient(
+            colors = listOf(PetalEmeraldEnd, PetalEmeraldStart),
+            start = Offset(w * 0.20f, h * 0.16f),
+            end = Offset(w * 0.50f, h * 0.90f),
         )
-        drawPath(
-            path = shield,
-            brush = Brush.linearGradient(
-                colors = listOf(AuroraMint, AuroraEmerald),
-                start = Offset(w * 0.2f, h * 0.1f),
-                end = Offset(w * 0.85f, h * 0.92f),
-            ),
-            style = Stroke(width = w * 0.058f, join = StrokeJoin.Round),
+        val goldBrush = Brush.linearGradient(
+            colors = listOf(PetalGoldEnd, PetalGoldStart),
+            start = Offset(w * 0.80f, h * 0.16f),
+            end = Offset(w * 0.50f, h * 0.90f),
         )
 
-        val wave = Path().apply {
-            moveTo(w * 0.26f, h * 0.58f)
-            cubicTo(w * 0.36f, h * 0.49f, w * 0.44f, h * 0.66f, w * 0.52f, h * 0.58f)
-            cubicTo(w * 0.60f, h * 0.50f, w * 0.67f, h * 0.57f, w * 0.74f, h * 0.52f)
-        }
+        drawPath(path = leftPetal, brush = emeraldBrush, alpha = 0.24f)
+        drawPath(path = rightPetal, brush = goldBrush, alpha = 0.22f)
+
+        val strokeWidth = w * 0.064f
         drawPath(
-            path = wave,
-            color = AuroraMint,
-            style = Stroke(width = w * 0.045f, cap = StrokeCap.Round),
+            path = leftArc,
+            brush = emeraldBrush,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawPath(
+            path = rightArc,
+            brush = goldBrush,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
 
-        val check = Path().apply {
-            moveTo(w * 0.34f, h * 0.45f)
-            lineTo(w * 0.46f, h * 0.56f)
-            lineTo(w * 0.68f, h * 0.34f)
+        // Clean center leaf/spark core
+        val core = Path().apply {
+            moveTo(w * 0.50f, h * 0.38f)
+            cubicTo(w * 0.60f, h * 0.48f, w * 0.60f, h * 0.60f, w * 0.50f, h * 0.68f)
+            cubicTo(w * 0.40f, h * 0.60f, w * 0.40f, h * 0.48f, w * 0.50f, h * 0.38f)
+            close()
         }
         drawPath(
-            path = check,
-            color = AuroraEmerald,
-            style = Stroke(
-                width = w * 0.068f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
+            path = core,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFCCFBF1), PetalEmeraldStart),
+                startY = h * 0.38f,
+                endY = h * 0.68f,
             ),
         )
     }

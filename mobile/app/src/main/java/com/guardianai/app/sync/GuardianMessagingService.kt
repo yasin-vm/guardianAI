@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.guardianai.app.GuardianApplication
+import com.guardianai.app.data.PolicyRefreshSignal
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
                             session.userId,
                             minIntervalMs = 0L,
                         )
+                        PolicyRefreshSignal.notifyPoliciesUpdated()
                     }
                 }
             }

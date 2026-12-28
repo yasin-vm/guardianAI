@@ -2195,7 +2195,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val previousMessages = current.studyChatMessages
         val history = previousMessages.takeLast(6).mapNotNull { message ->
             if (message.role == "user" || message.role == "assistant") {
-                StudyChatTurnDto(role = message.role, text = message.text)
+                StudyChatTurnDto(role = message.role, text = message.text.take(500))
             } else {
                 null
             }

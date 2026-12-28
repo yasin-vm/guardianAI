@@ -180,7 +180,7 @@ class StudyPlanRead(BaseModel):
 
 class StudyChatTurn(BaseModel):
     role: Literal["user", "assistant"]
-    text: str = Field(min_length=1, max_length=500)
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class StudyChatRequest(BaseModel):

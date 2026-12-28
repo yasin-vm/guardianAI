@@ -188,7 +188,9 @@ fun ParentHomeScreen(
     var dismissedRecKeys by rememberSaveable(state.selectedChild?.id) {
         mutableStateOf(emptyList<String>())
     }
-    var snoozedRecKey by remember { mutableStateOf<String?>(null) }
+    var snoozedRecKeys by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf(emptyList<String>())
+    }
     val activeAlarmSos = activeSosEvents.firstOrNull { it.id !in silencedSosIds }
     val alarmPlaying by SosAlarmPlayer.alarmActive.collectAsStateWithLifecycle()
     val showSosAlarmDialog = activeAlarmSos != null || state.instantSosAlertActive || alarmPlaying
@@ -206,7 +208,7 @@ fun ParentHomeScreen(
     ) {
         state.parentAiRecommendations.firstOrNull { rec ->
             val key = "${state.selectedChild.id}:${rec.label}:${rec.reason}"
-            key !in dismissedRecKeys && key != snoozedRecKey
+            key !in dismissedRecKeys && key !in snoozedRecKeys
         }
     } else {
         null
@@ -528,7 +530,7 @@ fun ParentHomeScreen(
         val recKey = "${childId}:${recommendation.label}:${recommendation.reason}"
         val parsedAction = childId?.let { parseAiRecommendationAction(recommendation, it) }
         AlertDialog(
-            onDismissRequest = { snoozedRecKey = recKey },
+            onDismissRequest = { snoozedRecKeys = snoozedRecKeys + recKey },
             title = { Text("Suggested Action") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -578,7 +580,7 @@ fun ParentHomeScreen(
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { snoozedRecKey = recKey }) {
+                    TextButton(onClick = { snoozedRecKeys = snoozedRecKeys + recKey }) {
                         Text("Not Now")
                     }
                     TextButton(onClick = { dismissedRecKeys = dismissedRecKeys + recKey }) {
