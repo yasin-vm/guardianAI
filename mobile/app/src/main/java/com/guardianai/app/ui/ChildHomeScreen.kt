@@ -1902,6 +1902,7 @@ private fun PermissionsOnboardingScreen(
                 onOpenAutostart = { openXiaomiAutostartOrAppDetails(context) },
             )
         }
+        item { DeviceAdminCard() }
         if (state.busy) {
             item {
                 CircularProgressIndicator()

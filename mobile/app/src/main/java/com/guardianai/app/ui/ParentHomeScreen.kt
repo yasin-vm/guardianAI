@@ -1978,6 +1978,7 @@ private fun ParentDashboard(
                         }
                     }
                     item { ParentAiAssistantCard(state, viewModel) }
+                    item { HabitForecastCard(state) }
                     item { ParentAiDetailedSummarySection(state, viewModel) }
                     item { WeeklyReportCard(state, viewModel) }
                 }

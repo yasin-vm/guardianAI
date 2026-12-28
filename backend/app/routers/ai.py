@@ -55,6 +55,7 @@ from app.services.biomarkers import calculate_digital_biomarkers
 from app.services.consent_gatekeeper import require_consent
 from app.services.audit_service import record_audit_event
 from app.services.fcm_service import send_family_notification
+from app.services.habit_forecast import DailyUsageAggregate, compute_habit_forecast
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -1400,4 +1401,149 @@ def ask_parent_ai(
         mode=payload.mode,
         source="fallback",
         generated_at=generated_at,
+    )
+
+
+# --------------------------------------------------------------------------
+# Feature D: 7-Day AI Habit Forecast
+# --------------------------------------------------------------------------
+
+
+class ForecastPointRead(BaseModel):
+    day_offset: int
+    predicted_minutes: int
+    is_weekend: bool
+
+
+class HabitForecastRead(BaseModel):
+    trend: Literal["IMPROVING", "STEADY", "RISING_RISK"]
+    predicted_daily_avg_mins: int
+    predicted_focus_score: int
+    slope_mins_per_day: float
+    points: list[ForecastPointRead]
+    summary: str
+    ai_source: Literal["gemini", "trend_model"]
+    history_days: int
+
+
+@router.get("/forecast/{child_user_id}", response_model=HabitForecastRead)
+def get_child_habit_forecast(
+    tz_offset_mins: int = Query(default=0, ge=-840, le=840),
+    child: User = Depends(require_consent(PermissionType.usage_summary, "usage")),
+    session: Session = Depends(get_session),
+) -> HabitForecastRead:
+    _require_ai_enabled(session)
+    assert child.id is not None
+
+    today = habit_summary_date(tz_offset_mins)
+    window_start = utcnow() - timedelta(days=14)
+    device_ids = [
+        d
+        for d in session.exec(
+            select(Device.id).where(Device.child_user_id == child.id)
+        ).all()
+        if d is not None
+    ]
+
+    by_day: dict[date, list[tuple[str, int]]] = {}
+    if device_ids:
+        logs = session.exec(
+            select(UsageLog.category, UsageLog.duration_mins, UsageLog.recorded_at).where(
+                UsageLog.device_id.in_(device_ids),  # type: ignore[attr-defined]
+                UsageLog.recorded_at >= window_start,
+            )
+        ).all()
+        for category, duration_mins, recorded_at in logs:
+            day = habit_summary_date(tz_offset_mins, now=recorded_at)
+            by_day.setdefault(day, []).append((category, duration_mins))
+
+    daily_history: list[DailyUsageAggregate] = []
+    for day, rows in sorted(by_day.items()):
+        study, ent, other, _score = habit_breakdown(rows)
+        daily_history.append(
+            DailyUsageAggregate(
+                day=day,
+                total_minutes=study + ent + other,
+                study_minutes=study,
+                entertainment_minutes=ent,
+            )
+        )
+
+    forecast = compute_habit_forecast(daily_history, today=today)
+    fallback_summary = (
+        f"Projected daily screen time is {forecast.predicted_daily_avg_mins} min "
+        f"(trend: {forecast.trend.replace('_', ' ').lower()}) with a focus score around "
+        f"{forecast.predicted_focus_score}/100. "
+        "Keep supporting predictable study blocks and calm evening wind-downs."
+    )
+    summary_text = fallback_summary
+    ai_source: Literal["gemini", "trend_model"] = "trend_model"
+
+    if settings.gemini_api_key.strip():
+        anon_payload = {
+            "trend": forecast.trend,
+            "predicted_daily_avg_mins": forecast.predicted_daily_avg_mins,
+            "predicted_focus_score": forecast.predicted_focus_score,
+            "slope_mins_per_day": forecast.slope_mins_per_day,
+            "history_days": forecast.history_days,
+        }
+        _log_gemini_payload(
+            session,
+            {
+                "task": "habit_forecast_summary",
+                "pii_scrubbed": True,
+                "model": settings.gemini_model,
+            },
+            child_user_id=child.id,
+        )
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.gemini_model}:generateContent"
+        )
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                response = client.post(
+                    url,
+                    headers={"x-goog-api-key": settings.gemini_api_key},
+                    json={
+                        "contents": [
+                            {
+                                "parts": [
+                                    {
+                                        "text": (
+                                            "Write a calm 2-sentence parent takeaway for this "
+                                            "anonymized 7-day screen-habit forecast. No names or PII.\n"
+                                            f"Forecast: {json.dumps(anon_payload)}"
+                                        )
+                                    }
+                                ]
+                            }
+                        ],
+                        "generationConfig": {"maxOutputTokens": 140, "temperature": 0.3},
+                    },
+                )
+                response.raise_for_status()
+                text = _gemini_study_chat_text(response.json()).strip()
+                if text:
+                    summary_text = text
+                    ai_source = "gemini"
+        except Exception:
+            pass
+
+    return HabitForecastRead(
+        trend=forecast.trend,  # type: ignore[arg-type]
+        predicted_daily_avg_mins=forecast.predicted_daily_avg_mins,
+        predicted_focus_score=forecast.predicted_focus_score,
+        slope_mins_per_day=forecast.slope_mins_per_day,
+        points=[
+            ForecastPointRead(
+                day_offset=p.day_offset,
+                predicted_minutes=p.predicted_minutes,
+                is_weekend=p.is_weekend,
+            )
+            for p in forecast.points
+        ],
+        summary=summary_text,
+        ai_source=ai_source,
+        history_days=forecast.history_days,
     )

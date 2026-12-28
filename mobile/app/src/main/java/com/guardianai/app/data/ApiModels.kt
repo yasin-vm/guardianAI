@@ -1186,3 +1186,22 @@ data class ParentAiHistoryItem(
     val source: String,
     val generatedAt: String,
 )
+
+@Serializable
+data class ForecastPointDto(
+    val day_offset: Int,
+    val predicted_minutes: Int,
+    val is_weekend: Boolean = false,
+)
+
+@Serializable
+data class HabitForecastDto(
+    val trend: String = "STEADY",
+    val predicted_daily_avg_mins: Int = 0,
+    val predicted_focus_score: Int = 0,
+    val slope_mins_per_day: Double = 0.0,
+    val points: List<ForecastPointDto> = emptyList(),
+    val summary: String = "",
+    val ai_source: String = "trend_model",
+    val history_days: Int = 0,
+)

@@ -45,6 +45,7 @@ import com.guardianai.app.data.PaymentDecisionRequest
 import com.guardianai.app.data.ParentAiAskRequest
 import com.guardianai.app.data.ParentAiAskResponse
 import com.guardianai.app.data.ParentAiHistoryItem
+import com.guardianai.app.data.HabitForecastDto
 import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.data.PaymentRuleUpdateRequest
 import com.guardianai.app.data.PaymentSpendRequest
@@ -250,6 +251,7 @@ data class GuardianUiState(
     val parentAiLoading: Boolean = false,
     val parentAiError: String? = null,
     val parentAiHistory: List<ParentAiHistoryItem> = emptyList(),
+    val parentHabitForecast: HabitForecastDto? = null,
     val instantSosAlertActive: Boolean = false,
 )
 
@@ -1010,6 +1012,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentPaymentSummary = null,
                 parentAiAnswer = null,
                 parentAiError = null,
+                parentHabitForecast = null,
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),
@@ -2947,6 +2950,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         } catch (_: SerializationException) {
             // Keep last known summary if response differs.
         }
+        var parentHabitForecast = currentState.parentHabitForecast
+        try {
+            val forecastTzOffsetMins =
+                java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+            parentHabitForecast = withContext(Dispatchers.IO) {
+                container.api.getChildHabitForecast(child.id, forecastTzOffsetMins)
+            }
+        } catch (_: HttpException) {
+            parentHabitForecast = null
+        } catch (_: IOException) {
+            // Keep last known forecast when offline.
+        } catch (_: SerializationException) {
+            // Keep last known forecast if response differs.
+        }
         var parentSetupLockEnabled = currentState.setupLockEnabled
         try {
             parentSetupLockEnabled = withContext(Dispatchers.IO) {
@@ -3079,6 +3096,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 parentAutonomyScore = parentAutonomyScore,
                 parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
                 parentPaymentSummary = parentPaymentSummary,
+                parentHabitForecast = parentHabitForecast,
                 setupLockEnabled = parentSetupLockEnabled,
                 parentChildConsents = parentChildConsents,
                 message = if (preserveMessage) it.message else null,

@@ -51,6 +51,7 @@ import com.guardianai.app.data.SearchScreenRequest
 import com.guardianai.app.data.SearchScreenResponse
 import com.guardianai.app.data.ParentAiAskRequest
 import com.guardianai.app.data.ParentAiAskResponse
+import com.guardianai.app.data.HabitForecastDto
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
@@ -521,6 +522,12 @@ interface ApiService {
         @Query("format") format: String,
         @Query("tz_offset_mins") tzOffsetMins: Int,
     ): ResponseBody
+
+    @GET("ai/forecast/{childUserId}")
+    suspend fun getChildHabitForecast(
+        @Path("childUserId") childUserId: Int,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): HabitForecastDto
 }
 
 class ApiClient(tokenStore: TokenStore) {

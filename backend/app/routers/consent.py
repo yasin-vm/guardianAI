@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 
 from app.core.security import get_current_user, require_roles
 from app.db.models import (
+    AgeGroup,
     AuditLog,
     AuditResult,
     ConsentHistory,
@@ -53,6 +54,47 @@ class AuditLogRead(BaseModel):
     resource: str
     result: AuditResult
     created_at: datetime
+
+
+class ConsentPolicyRead(BaseModel):
+    age_group: str
+    mode: str
+    description: str
+
+
+def consent_policy_for_age(age_group: AgeGroup | str | None) -> tuple[str, str]:
+    normalized = age_group.value if isinstance(age_group, AgeGroup) else str(age_group or "")
+    if normalized == AgeGroup.KIDS_6_10.value:
+        return (
+            "PARENT_GUIDED",
+            "Parent-guided safety defaults with clear explanations for young kids.",
+        )
+    if normalized == AgeGroup.PRETEEN_11_14.value:
+        return (
+            "CO_MANAGED",
+            "Co-managed balance where parents and preteens review sharing together.",
+        )
+    return (
+        "TRANSPARENT_CONSENT",
+        "Full teen transparency with child-controlled sharing toggles.",
+    )
+
+
+@router.get("/policy", response_model=ConsentPolicyRead)
+def get_my_consent_policy(
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+) -> ConsentPolicyRead:
+    age_value = (
+        current_user.age_group.value
+        if isinstance(current_user.age_group, AgeGroup)
+        else str(current_user.age_group or AgeGroup.PRETEEN_11_14.value)
+    )
+    mode, description = consent_policy_for_age(age_value)
+    return ConsentPolicyRead(
+        age_group=age_value,
+        mode=mode,
+        description=description,
+    )
 
 
 @router.get("", response_model=list[ConsentPermissionRead])

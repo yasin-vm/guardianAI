@@ -40,6 +40,7 @@ ROUTE_ALLOWLIST = {
     ("POST", "/family/pair"): "Pairs the authenticated child device.",
     ("PATCH", "/family/child/{child_user_id}/age-group"): "Sets the parent's age tier for their child.",
     ("GET", "/consent"): "Returns the child's own consent or parent-visible consent settings.",
+    ("GET", "/consent/policy"): "Returns the child's age-tier consent policy label and description.",
     ("GET", "/consent/children/{child_user_id}"): "Returns a same-family child's consent statuses (read-only settings, not telemetry).",
     ("PUT", "/consent/{permission_type}"): "Lets the child manage their own consent.",
     ("GET", "/consent/history"): "Returns the authenticated child's consent history.",
