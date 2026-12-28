@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
   color: #172337;
@@ -10,25 +12,27 @@
   font-weight: 400;
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-body {
-  min-width: 320px;
-  min-height: 100vh;
-  margin: 0;
-}
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+    margin: 0;
+  }
 
-button,
-input {
-  font: inherit;
-}
+  button,
+  input {
+    font: inherit;
+  }
 
-button:focus-visible,
-input:focus-visible {
-  outline: 3px solid rgb(13 148 136 / 32%);
-  outline-offset: 2px;
+  button:focus-visible,
+  input:focus-visible {
+    outline: 3px solid rgb(13 148 136 / 32%);
+    outline-offset: 2px;
+  }
 }
 
 .shell-page {
