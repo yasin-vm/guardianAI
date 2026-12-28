@@ -42,6 +42,9 @@ import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.FlaggedSearchesConsentStore
 import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.PaymentDecisionRequest
+import com.guardianai.app.data.ParentAiAskRequest
+import com.guardianai.app.data.ParentAiAskResponse
+import com.guardianai.app.data.ParentAiHistoryItem
 import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.data.PaymentRuleUpdateRequest
 import com.guardianai.app.data.PaymentSpendRequest
@@ -243,6 +246,10 @@ data class GuardianUiState(
     val parentChildConsents: List<ConsentPermissionDto> = emptyList(),
     val childPaymentSummary: PaymentSummaryDto? = null,
     val parentPaymentSummary: PaymentSummaryDto? = null,
+    val parentAiAnswer: ParentAiAskResponse? = null,
+    val parentAiLoading: Boolean = false,
+    val parentAiError: String? = null,
+    val parentAiHistory: List<ParentAiHistoryItem> = emptyList(),
     val instantSosAlertActive: Boolean = false,
 )
 
@@ -880,6 +887,54 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun askParentAi(childUserId: Int, question: String, mode: String) {
+        if (_state.value.parentAiLoading) return
+        val displayQuestion = when {
+            question.isNotBlank() -> question.trim()
+            mode == "HABIT_INSIGHT" -> "AI Habit Insight"
+            mode == "BIOMARKERS" -> "Digital Biomarkers"
+            mode == "SUGGESTIONS" -> "Suggestions"
+            else -> "Quick check-in"
+        }
+        _state.update { it.copy(parentAiLoading = true, parentAiError = null) }
+        viewModelScope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    container.api.askParentAi(
+                        ParentAiAskRequest(
+                            child_user_id = childUserId,
+                            question = question.trim(),
+                            mode = mode,
+                        ),
+                    )
+                }
+                val entry = ParentAiHistoryItem(
+                    childUserId = childUserId,
+                    mode = response.mode,
+                    question = displayQuestion,
+                    answer = response.answer,
+                    source = response.source,
+                    generatedAt = response.generated_at,
+                )
+                _state.update {
+                    it.copy(
+                        parentAiLoading = false,
+                        parentAiAnswer = response,
+                        parentAiError = null,
+                        parentAiHistory = (listOf(entry) + it.parentAiHistory).take(20),
+                    )
+                }
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        parentAiLoading = false,
+                        parentAiError = "Could not reach AI right now. Please try again.",
+                    )
+                }
+            }
+        }
+    }
+
     fun setSetupLockEnabled(enabled: Boolean) = runAction {
         val child = _state.value.selectedChild ?: return@runAction
         val updated = withContext(Dispatchers.IO) {
@@ -953,6 +1008,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 setupLockEnabled = false,
                 parentChildConsents = emptyList(),
                 parentPaymentSummary = null,
+                parentAiAnswer = null,
+                parentAiError = null,
                 selectedChildSosEvents = emptyList(),
                 selectedGeofenceLocation = null,
                 geofencePlaceResults = emptyList(),

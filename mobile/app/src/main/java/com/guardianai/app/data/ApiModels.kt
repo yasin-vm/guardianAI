@@ -1162,3 +1162,27 @@ data class SearchScreenResponse(
     val severity: NotificationSeverityDto? = null,
     val screening_layer: String = "keyword_rules",
 )
+
+@Serializable
+data class ParentAiAskRequest(
+    val child_user_id: Int,
+    val question: String = "",
+    val mode: String = "CUSTOM",
+)
+
+@Serializable
+data class ParentAiAskResponse(
+    val answer: String,
+    val mode: String,
+    val source: String = "fallback",
+    val generated_at: String = "",
+)
+
+data class ParentAiHistoryItem(
+    val childUserId: Int,
+    val mode: String,
+    val question: String,
+    val answer: String,
+    val source: String,
+    val generatedAt: String,
+)

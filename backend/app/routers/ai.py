@@ -39,7 +39,9 @@ from app.db.models import (
 from app.db.session import get_session
 from app.services.ai_engine import (
     _gemini_notification_layer2,
+    _gemini_study_chat_text,
     _gemini_study_plan,
+    _log_gemini_payload,
     _minutes_bucket,
     analyze_habit_summary,
     habit_breakdown,
@@ -1125,4 +1127,277 @@ def screen_search_query(
         risk_label=safe_label,
         severity=severity,
         screening_layer=screening_layer,
+    )
+
+
+# --------------------------------------------------------------------------
+# Interactive Parent AI Q&A
+# --------------------------------------------------------------------------
+
+
+class ParentAiAskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    child_user_id: int
+    question: str = Field(default="", max_length=400)
+    mode: Literal["HABIT_INSIGHT", "BIOMARKERS", "SUGGESTIONS", "CUSTOM"] = "CUSTOM"
+
+
+class ParentAiAskResponse(BaseModel):
+    answer: str
+    mode: str
+    source: Literal["gemini", "fallback"]
+    generated_at: str
+
+
+def _has_child_consent(
+    session: Session,
+    child_user_id: int,
+    permission_type: PermissionType,
+) -> bool:
+    status_val = session.exec(
+        select(ConsentPermission.status).where(
+            ConsentPermission.child_user_id == child_user_id,
+            ConsentPermission.permission_type == permission_type,
+        )
+    ).first()
+    return status_val == ConsentStatus.GRANTED
+
+
+def _parent_ai_fallback(
+    mode: str,
+    summary: dict[str, Any],
+) -> str:
+    usage_ok = summary["usage_consent_granted"]
+    if not usage_ok and mode in {"HABIT_INSIGHT", "BIOMARKERS", "SUGGESTIONS"}:
+        return (
+            "Usage summary sharing is currently paused by your child. "
+            "You can still discuss healthy sleep, study breaks, and evening screen habits together."
+        )
+    study = summary.get("study_mins", 0)
+    ent = summary.get("entertainment_mins", 0)
+    other = summary.get("other_mins", 0)
+    total = study + ent + other
+    if mode == "HABIT_INSIGHT":
+        return (
+            f"Today's shared screen time is {total} min "
+            f"({study} min study, {ent} min entertainment, {other} min other). "
+            "Try celebrating focused study blocks and setting a gentle wind-down before bedtime."
+        )
+    if mode == "BIOMARKERS":
+        risk = summary.get("risk_score", 0)
+        fatigue = summary.get("digital_fatigue_index", 0)
+        return (
+            f"Wellbeing snapshot: risk score {risk}/100 and digital fatigue {fatigue}/100 "
+            f"over {summary.get('baseline_days_available', 0)} tracked days. "
+            "Keep an eye on sudden evening spikes and encourage short offline breaks."
+        )
+    if mode == "SUGGESTIONS":
+        if ent > study and ent >= 30:
+            return (
+                "Entertainment time is higher than study time today. "
+                "Consider a short Focus Mode block (25 min) after school and a bedtime schedule."
+            )
+        return (
+            "Balance looks steady today. Keep using agreed weekly goals and "
+            "check in briefly about which apps help vs. distract during study time."
+        )
+    if usage_ok:
+        return (
+            f"Based on today's shared summary ({total} min total: {study} min study, "
+            f"{ent} min entertainment), try one small predictable routine around homework and bedtime."
+        )
+    return (
+        "Live AI is temporarily unavailable and usage sharing is paused. "
+        "Try asking again in a moment, or focus on agreed family screen-time routines."
+    )
+
+
+@router.post("/parent/ask", response_model=ParentAiAskResponse)
+def ask_parent_ai(
+    payload: ParentAiAskRequest,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> ParentAiAskResponse:
+    if current_user.id is None or current_user.family_id is None:
+        raise HTTPException(status_code=404, detail="Family not found")
+
+    child = session.get(User, payload.child_user_id)
+    if (
+        child is None
+        or child.role != UserRole.CHILD
+        or child.family_id != current_user.family_id
+        or child.id is None
+    ):
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=current_user.id,
+            child_user_id=None,
+            action="PARENT_AI_ASK",
+            resource="ai",
+            result=AuditResult.DENIED,
+        )
+        raise HTTPException(status_code=404, detail="Child not found")
+
+    usage_ok = _has_child_consent(session, child.id, PermissionType.usage_summary)
+    searches_ok = _has_child_consent(session, child.id, PermissionType.flagged_searches)
+    notif_ok = _has_child_consent(session, child.id, PermissionType.notification_content)
+
+    age_tier = child.age_group.value if isinstance(child.age_group, AgeGroup) else str(child.age_group)
+    summary: dict[str, Any] = {
+        "age_group": age_tier,
+        "usage_consent_granted": usage_ok,
+        "flagged_searches_consent_granted": searches_ok,
+        "flagged_notifications_consent_granted": notif_ok,
+    }
+
+    if usage_ok:
+        today = habit_summary_date(0)
+        device_ids = session.exec(
+            select(Device.id).where(Device.child_user_id == child.id)
+        ).all()
+        valid_device_ids = [d for d in device_ids if d is not None]
+        if valid_device_ids:
+            day_start = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
+            day_end = day_start + timedelta(days=1)
+            usage_rows = session.exec(
+                select(UsageLog.category, UsageLog.duration_mins).where(
+                    UsageLog.device_id.in_(valid_device_ids),  # type: ignore[attr-defined]
+                    UsageLog.recorded_at >= day_start,
+                    UsageLog.recorded_at < day_end,
+                )
+            ).all()
+            study, ent, other, focus_score = habit_breakdown(usage_rows)
+            summary.update(
+                {
+                    "study_mins": study,
+                    "entertainment_mins": ent,
+                    "other_mins": other,
+                    "focus_score": focus_score,
+                }
+            )
+            bio = calculate_digital_biomarkers(session, child.id, today)
+            summary.update(
+                {
+                    "risk_score": bio.risk_score,
+                    "digital_fatigue_index": bio.digital_fatigue_index,
+                    "baseline_avg_mins": bio.baseline_avg_mins,
+                    "baseline_days_available": bio.baseline_days_available,
+                    "anomaly_detected": bio.anomaly_detected,
+                }
+            )
+
+    if notif_ok:
+        unacked_count = len(
+            session.exec(
+                select(FlaggedNotificationAlert.id).where(
+                    FlaggedNotificationAlert.child_user_id == child.id,
+                    FlaggedNotificationAlert.parent_ack == False,  # noqa: E712
+                )
+            ).all()
+        )
+        summary["unreviewed_flagged_notifications"] = unacked_count
+
+    if searches_ok:
+        cutoff = utcnow() - timedelta(days=7)
+        search_alert_count = len(
+            session.exec(
+                select(Alert.id).where(
+                    Alert.child_user_id == child.id,
+                    Alert.alert_type == "FLAGGED_SEARCH",
+                    Alert.created_at >= cutoff,
+                )
+            ).all()
+        )
+        summary["flagged_search_alerts_7d"] = search_alert_count
+
+    scrubbed_question = scrub_pii(payload.question, names=(child.name, current_user.name))
+    default_prompts = {
+        "HABIT_INSIGHT": "Summarize today's screen habits and give one encouraging tip for a parent.",
+        "BIOMARKERS": "Explain the digital wellbeing and fatigue indicators in plain language.",
+        "SUGGESTIONS": "Give 2 to 3 practical, non-punitive suggestions for healthier screen balance.",
+        "CUSTOM": scrubbed_question or "Give a brief, supportive digital wellbeing check-in.",
+    }
+    prompt_text = (
+        scrubbed_question
+        if payload.mode == "CUSTOM" and scrubbed_question
+        else default_prompts[payload.mode]
+    )
+
+    generated_at = utcnow().isoformat()
+    if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
+        _log_gemini_payload(
+            session,
+            {
+                "task": "parent_ai_ask",
+                "mode": payload.mode,
+                "pii_scrubbed": True,
+                "model": settings.gemini_model,
+            },
+            child_user_id=child.id,
+        )
+        system_prompt = (
+            "You are GuardianAI's calm, privacy-respecting parenting coach. "
+            "Use ONLY the anonymized consent-bounded summary below. "
+            "Never invent personal details, never reference GPS locations or phone numbers, "
+            "and keep your reply concise (2-4 short sentences or up to 3 brief bullet points)."
+        )
+        envelope = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": (
+                                f"{system_prompt}\n"
+                                f"Mode: {payload.mode}\n"
+                                f"Summary: {json.dumps(summary)}\n"
+                                f"Parent question: {prompt_text}"
+                            )
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {"maxOutputTokens": 260, "temperature": 0.4},
+        }
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.gemini_model}:generateContent"
+        )
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                response = client.post(
+                    url,
+                    headers={"x-goog-api-key": settings.gemini_api_key},
+                    json=envelope,
+                )
+                response.raise_for_status()
+                answer = scrub_pii(
+                    _gemini_study_chat_text(response.json()),
+                    names=(child.name, current_user.name),
+                )
+            record_audit_event(
+                session,
+                family_id=current_user.family_id,
+                actor_user_id=current_user.id,
+                child_user_id=child.id,
+                action="PARENT_AI_ASK",
+                resource="ai",
+                result=AuditResult.ALLOWED,
+            )
+            return ParentAiAskResponse(
+                answer=answer,
+                mode=payload.mode,
+                source="gemini",
+                generated_at=generated_at,
+            )
+        except Exception:
+            pass
+
+    fallback = _parent_ai_fallback(payload.mode, summary)
+    return ParentAiAskResponse(
+        answer=fallback,
+        mode=payload.mode,
+        source="fallback",
+        generated_at=generated_at,
     )

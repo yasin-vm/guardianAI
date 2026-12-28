@@ -49,6 +49,8 @@ import com.guardianai.app.data.PaymentSpendResponseDto
 import com.guardianai.app.data.PaymentSummaryDto
 import com.guardianai.app.data.SearchScreenRequest
 import com.guardianai.app.data.SearchScreenResponse
+import com.guardianai.app.data.ParentAiAskRequest
+import com.guardianai.app.data.ParentAiAskResponse
 import com.guardianai.app.data.ParentInstalledAppDto
 import com.guardianai.app.data.RefreshRequest
 import com.guardianai.app.data.RegisterRequest
@@ -506,6 +508,11 @@ interface ApiService {
     suspend fun screenSearchQuery(
         @Body request: SearchScreenRequest,
     ): SearchScreenResponse
+
+    @POST("ai/parent/ask")
+    suspend fun askParentAi(
+        @Body request: ParentAiAskRequest,
+    ): ParentAiAskResponse
 }
 
 class ApiClient(tokenStore: TokenStore) {

@@ -1977,9 +1977,8 @@ private fun ParentDashboard(
                             activeSection = ParentHomeSection.OVERVIEW
                         }
                     }
-                    item { ParentAiInsightsCard(state) }
-                    item { ParentDigitalBiomarkersCard(state) }
-                    item { ParentAiRecommendationsCard(state, viewModel) }
+                    item { ParentAiAssistantCard(state, viewModel) }
+                    item { ParentAiDetailedSummarySection(state, viewModel) }
                 }
                 ParentHomeSection.FOCUS_SESSIONS -> {
                     item {
@@ -2230,6 +2229,205 @@ private fun PendingRequestsSummaryCard(
                 }
             }
             TextButton(onClick = onViewAlerts) { Text("Review") }
+        }
+    }
+}
+
+@Composable
+private fun ParentAiAssistantCard(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    val selectedChild = state.selectedChild ?: return
+    var questionText by rememberSaveable(selectedChild.id) { mutableStateOf("") }
+    val historyForChild = state.parentAiHistory.filter { it.childUserId == selectedChild.id }
+
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Ask GuardianAI",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Text(
+                text = "Get quick, consent-aware coaching tips for ${selectedChild.name}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    "HABIT_INSIGHT" to "AI Habit Insight",
+                    "BIOMARKERS" to "Digital Biomarkers",
+                    "SUGGESTIONS" to "Suggestions",
+                ).forEach { (mode, label) ->
+                    FilterChip(
+                        selected = state.parentAiAnswer?.mode == mode && !state.parentAiLoading,
+                        onClick = {
+                            viewModel.askParentAi(
+                                childUserId = selectedChild.id,
+                                question = "",
+                                mode = mode,
+                            )
+                        },
+                        enabled = !state.parentAiLoading,
+                        label = { Text(label) },
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = questionText,
+                onValueChange = { questionText = it.take(400) },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Ask about habits, sleep, or focus...") },
+                singleLine = true,
+                enabled = !state.parentAiLoading,
+            )
+            Button(
+                onClick = {
+                    val trimmed = questionText.trim()
+                    if (trimmed.isNotEmpty()) {
+                        viewModel.askParentAi(
+                            childUserId = selectedChild.id,
+                            question = trimmed,
+                            mode = "CUSTOM",
+                        )
+                        questionText = ""
+                    }
+                },
+                enabled = !state.parentAiLoading && questionText.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Send")
+            }
+
+            if (state.parentAiLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(
+                        "Thinking...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            state.parentAiError?.let { errorMsg ->
+                Text(
+                    text = errorMsg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            state.parentAiAnswer?.let { response ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = response.mode.replace('_', ' '),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            StatusPill(
+                                label = if (response.source == "gemini") "Gemini AI" else "Fallback",
+                                active = response.source == "gemini",
+                            )
+                        }
+                        Text(
+                            text = response.answer,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+
+            if (historyForChild.size > 1) {
+                Text(
+                    text = "Recent Q&A",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                historyForChild.drop(1).take(5).forEach { entry ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = entry.question,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = entry.answer,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParentAiDetailedSummarySection(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    var expanded by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (expanded) "Hide Detailed Summary" else "Detailed Summary")
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+            )
+        }
+        if (expanded) {
+            ParentAiInsightsCard(state)
+            ParentDigitalBiomarkersCard(state)
+            ParentAiRecommendationsCard(state, viewModel)
         }
     }
 }
