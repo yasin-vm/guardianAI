@@ -1,9 +1,9 @@
+import { AdminDashboard } from './AdminDashboard'
 import { AuthScreen } from './auth/AuthScreen'
 import { useAuth } from './auth/AuthContext'
 
-function RoleNotice({ role }: { role: 'PARENT' | 'CHILD' | 'ADMIN' }) {
+function RoleNotice() {
   const { signOut } = useAuth()
-  const admin = role === 'ADMIN'
 
   async function leavePortal() {
     try {
@@ -16,8 +16,8 @@ function RoleNotice({ role }: { role: 'PARENT' | 'CHILD' | 'ADMIN' }) {
   return (
     <main className="role-notice-page">
       <section className="shell-card role-notice-card">
-        <p className="shell-eyebrow">{admin ? 'System administration' : 'GuardianAI mobile app'}</p>
-        <h1>{admin ? 'Admin portal coming in Milestone 10' : 'Use the GuardianAI Android app for Parent and Child accounts'}</h1>
+        <p className="shell-eyebrow">GuardianAI mobile app</p>
+        <h1>Use the GuardianAI Android app for Parent and Child accounts</h1>
         <button type="button" className="role-signout" onClick={() => void leavePortal()}>
           Sign out
         </button>
@@ -29,5 +29,6 @@ function RoleNotice({ role }: { role: 'PARENT' | 'CHILD' | 'ADMIN' }) {
 export default function App() {
   const { session } = useAuth()
   if (!session) return <AuthScreen />
-  return <RoleNotice role={session.user.role} />
+  if (session.user.role === 'ADMIN') return <AdminDashboard />
+  return <RoleNotice />
 }

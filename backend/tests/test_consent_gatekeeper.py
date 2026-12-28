@@ -122,6 +122,10 @@ ROUTE_ALLOWLIST = {
     ("POST", "/payments/attempt"): "Reports a child purchase attempt alert independent of sharing consent.",
     ("POST", "/payments/spend"): "Logs an agreed/self-reported spend for the child or same-family child.",
     ("POST", "/payments/events/{event_id}/decision"): "Lets a same-family parent approve or deny a purchase attempt event.",
+    ("GET", "/reports/children/{child_user_id}/weekly"): "Returns a consent-aware weekly PDF/CSV wellbeing report for a same-family child.",
+    ("GET", "/admin/summary"): "Returns aggregate-only system counts to ADMIN users with zero per-child PII.",
+    ("GET", "/admin/logs"): "Returns sanitized system audit action metadata to ADMIN users with zero PII.",
+    ("PUT", "/admin/ai-service"): "Lets an ADMIN pause or resume the global AI engine.",
 }
 
 

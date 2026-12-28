@@ -1979,6 +1979,7 @@ private fun ParentDashboard(
                     }
                     item { ParentAiAssistantCard(state, viewModel) }
                     item { ParentAiDetailedSummarySection(state, viewModel) }
+                    item { WeeklyReportCard(state, viewModel) }
                 }
                 ParentHomeSection.FOCUS_SESSIONS -> {
                     item {

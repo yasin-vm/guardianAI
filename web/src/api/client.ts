@@ -164,6 +164,24 @@ const jsonBody = (method: string, value: unknown): RequestInit => ({
   body: JSON.stringify(value),
 })
 
+export interface AdminSummaryDto {
+  total_users: number
+  parents_count: number
+  children_count: number
+  admins_count: number
+  families_count: number
+  ai_calls_today: number
+  ai_service_enabled: boolean
+}
+
+export interface AdminLogDto {
+  id: number
+  action: string
+  resource: string
+  result: string
+  created_at: string
+}
+
 export const api = {
   login: (email: string, password: string) =>
     request<AuthResponse>(
@@ -171,6 +189,17 @@ export const api = {
       jsonBody('POST', { email, password }),
       false,
       false,
+    ),
+
+  getAdminSummary: () => request<AdminSummaryDto>('/admin/summary'),
+
+  getAdminLogs: (limit = 50) =>
+    request<AdminLogDto[]>(`/admin/logs?limit=${encodeURIComponent(String(limit))}`),
+
+  setAdminAiService: (enabled: boolean) =>
+    request<{ ai_service_enabled: boolean }>(
+      '/admin/ai-service',
+      jsonBody('PUT', { enabled }),
     ),
 
   async logout(): Promise<void> {

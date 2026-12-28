@@ -22,4 +22,5 @@ firebase-admin>=6.5
 # --- Added in later milestones (do not install yet) ---
 # Milestone 7: pandas, google-genai (pin the version)
 scikit-learn>=1.5,<2
-# Milestone 10: reportlab
+# --- Milestone 10 ---
+reportlab>=4.2

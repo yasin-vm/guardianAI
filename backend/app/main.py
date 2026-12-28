@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.security import validate_security_settings
 from app.routers import (
+    admin,
     ai,
     alerts,
     auth,
@@ -19,6 +20,7 @@ from app.routers import (
     location,
     payments,
     policies,
+    reports,
     requests,
     schedules,
     setup_lock,
@@ -70,3 +72,5 @@ app.include_router(ai.router)
 app.include_router(wellbeing.router)
 app.include_router(setup_lock.router)
 app.include_router(payments.router)
+app.include_router(reports.router)
+app.include_router(admin.router)

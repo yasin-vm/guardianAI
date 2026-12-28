@@ -110,6 +110,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import okhttp3.ResponseBody
 
 interface ApiService {
     @POST("auth/login")
@@ -513,6 +514,13 @@ interface ApiService {
     suspend fun askParentAi(
         @Body request: ParentAiAskRequest,
     ): ParentAiAskResponse
+
+    @GET("reports/children/{childUserId}/weekly")
+    suspend fun downloadWeeklyReport(
+        @Path("childUserId") childUserId: Int,
+        @Query("format") format: String,
+        @Query("tz_offset_mins") tzOffsetMins: Int,
+    ): ResponseBody
 }
 
 class ApiClient(tokenStore: TokenStore) {
