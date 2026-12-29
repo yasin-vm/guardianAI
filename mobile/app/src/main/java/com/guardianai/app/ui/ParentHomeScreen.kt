@@ -101,8 +101,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
 import com.guardianai.app.data.AlertRefreshSignal
 import com.guardianai.app.sync.GuardianMessagingService
 import com.guardianai.app.sync.SosAlarmPlayer
@@ -277,19 +275,17 @@ fun ParentHomeScreen(
             )
         },
         bottomBar = {
-            if (!WindowInsets.isImeVisible) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    destinations.forEachIndexed { index, (label, icon) ->
-                        NavigationBarItem(
-                            selected = !showAlertsOverlay && selectedTabIndex == index,
-                            onClick = {
-                                showAlertsOverlay = false
-                                selectedTab = index
-                            },
-                            icon = { Icon(icon, contentDescription = null) },
-                            label = { Text(label) },
-                        )
-                    }
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                destinations.forEachIndexed { index, (label, icon) ->
+                    NavigationBarItem(
+                        selected = !showAlertsOverlay && selectedTabIndex == index,
+                        onClick = {
+                            showAlertsOverlay = false
+                            selectedTab = index
+                        },
+                        icon = { Icon(icon, contentDescription = null) },
+                        label = { Text(label) },
+                    )
                 }
             }
         },
