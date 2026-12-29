@@ -31,6 +31,7 @@ import com.guardianai.app.ui.theme.GuardianPalette
 enum class StudyHubSection {
     MENU,
     STUDY_BUDDY,
+    PHYSICAL_WELLBEING,
     FOCUS_MODE,
     STUDY_PLAN,
     CONTRACT_AND_GOALS,

@@ -145,8 +145,8 @@ class PhysicalWellbeingMonitor(
     fun testNudge(): Boolean {
         val posted = postNudge(
             PhysicalWellbeingNudge(
-                PhysicalWellbeingGuard.BREATHING,
-                "Demo reminder: pause for a calm 4-4-4 breath.",
+                PhysicalWellbeingGuard.EYE_REST,
+                "Demo reminder: look at something 20 feet away for 20 seconds.",
             ),
         )
         _state.value = _state.value.copy(
@@ -316,7 +316,6 @@ class PhysicalWellbeingMonitor(
         val REMINDER_GUARDS = listOf(
             PhysicalWellbeingGuard.EYE_REST,
             PhysicalWellbeingGuard.WATER,
-            PhysicalWellbeingGuard.BREATHING,
         )
     }
 }

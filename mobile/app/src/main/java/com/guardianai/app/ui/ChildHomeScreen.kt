@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -874,7 +875,14 @@ private fun StudyHubScreen(
                             onClick = { activeSection = StudyHubSection.STUDY_BUDDY },
                         )
                     }
-                    item { PhysicalWellbeingCard(physicalWellbeingMonitor) }
+                    item {
+                        StudyHubRowCard(
+                            icon = Icons.Default.FavoriteBorder,
+                            title = "Physical Wellbeing",
+                            subtitle = "Charging, walking, light & eye/water breaks",
+                            onClick = { activeSection = StudyHubSection.PHYSICAL_WELLBEING },
+                        )
+                    }
                 }
                 item {
                     StudyHubRowCard(
@@ -923,6 +931,14 @@ private fun StudyHubScreen(
                     }
                 }
                 item { PrivateStudyBuddyCard(state, viewModel) }
+            }
+            StudyHubSection.PHYSICAL_WELLBEING -> {
+                item {
+                    StudyHubBackHeader("Physical Wellbeing") {
+                        activeSection = StudyHubSection.MENU
+                    }
+                }
+                item { PhysicalWellbeingCard(physicalWellbeingMonitor) }
             }
             StudyHubSection.FOCUS_MODE -> {
                 item {

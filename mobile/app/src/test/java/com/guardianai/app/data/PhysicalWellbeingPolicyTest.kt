@@ -65,7 +65,7 @@ class PhysicalWellbeingPolicyTest {
     }
 
     @Test
-    fun screenOnTimersTriggerEyeWaterAndBreathingReminders() {
+    fun screenOnTimersTriggerEyeAndWaterRemindersOnly() {
         val policy = PhysicalWellbeingPolicy(TestStore())
         policy.onScreenInteractive(true, 0L)
         assertTrue(policy.evaluateScreenOnTimers(20 * 60_000L - 1).isEmpty())
@@ -73,10 +73,7 @@ class PhysicalWellbeingPolicyTest {
             listOf(PhysicalWellbeingGuard.EYE_REST),
             policy.evaluateScreenOnTimers(20 * 60_000L).map { it.guard },
         )
-        assertEquals(
-            listOf(PhysicalWellbeingGuard.BREATHING),
-            policy.evaluateScreenOnTimers(30 * 60_000L).map { it.guard },
-        )
+        assertTrue(policy.evaluateScreenOnTimers(30 * 60_000L).isEmpty())
         assertEquals(
             listOf(PhysicalWellbeingGuard.EYE_REST),
             policy.evaluateScreenOnTimers(40 * 60_000L).map { it.guard },

@@ -8,7 +8,6 @@ enum class PhysicalWellbeingGuard(val cooldownMillis: Long) {
     DARK_ROOM(20 * 60_000L),
     EYE_REST(20 * 60_000L),
     WATER(60 * 60_000L),
-    BREATHING(30 * 60_000L),
 }
 
 data class PhysicalWellbeingNudge(
@@ -31,7 +30,6 @@ class PhysicalWellbeingPolicy(
     private var nextEyeReminderAt: Long? = null
     private var nextWaterReminderAt: Long? = null
     private var darkRoomSince: Long? = null
-    private var breathingNudgedThisSession = false
 
     @Synchronized
     fun isEnabled(guard: PhysicalWellbeingGuard): Boolean = store.isEnabled(guard)
@@ -47,14 +45,12 @@ class PhysicalWellbeingPolicy(
             screenOnSince = nowMillis
             nextEyeReminderAt = nowMillis + EYE_REST_INTERVAL_MILLIS
             nextWaterReminderAt = nowMillis + WATER_INTERVAL_MILLIS
-            breathingNudgedThisSession = false
         } else if (!interactive) {
             screenOnSince = null
             nextEyeReminderAt = null
             nextWaterReminderAt = null
             darkRoomSince = null
             stepEvents.clear()
-            breathingNudgedThisSession = false
         }
     }
 
@@ -115,7 +111,7 @@ class PhysicalWellbeingPolicy(
 
     @Synchronized
     fun evaluateScreenOnTimers(nowMillis: Long): List<PhysicalWellbeingNudge> {
-        val startedAt = screenOnSince ?: return emptyList()
+        if (screenOnSince == null) return emptyList()
         val nudges = mutableListOf<PhysicalWellbeingNudge>()
         if (nextEyeReminderAt?.let { nowMillis >= it } == true) {
             trigger(
@@ -132,19 +128,6 @@ class PhysicalWellbeingPolicy(
                 nowMillis,
             )?.let(nudges::add)
             nextWaterReminderAt = nowMillis + WATER_INTERVAL_MILLIS
-        }
-        if (!breathingNudgedThisSession &&
-            nowMillis - startedAt >= DOOMSCROLL_DURATION_MILLIS &&
-            store.isEnabled(PhysicalWellbeingGuard.BREATHING)
-        ) {
-            trigger(
-                PhysicalWellbeingGuard.BREATHING,
-                "Pause for a calm 4-4-4 breath: inhale, hold, and exhale for 4 seconds each.",
-                nowMillis,
-            )?.let {
-                nudges.add(it)
-                breathingNudgedThisSession = true
-            }
         }
         return nudges
     }
@@ -174,6 +157,5 @@ class PhysicalWellbeingPolicy(
         const val DARK_ROOM_DURATION_MILLIS = 20_000L
         const val EYE_REST_INTERVAL_MILLIS = 20 * 60_000L
         const val WATER_INTERVAL_MILLIS = 60 * 60_000L
-        const val DOOMSCROLL_DURATION_MILLIS = 30 * 60_000L
     }
 }

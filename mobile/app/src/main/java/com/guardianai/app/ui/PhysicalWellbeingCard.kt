@@ -72,7 +72,7 @@ fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
             }
             val remindersEnabled = REMINDER_GUARDS.all(state.enabledGuards::contains)
             PhysicalWellbeingToggle(
-                "Eye / water / breathing reminders",
+                "Eye-rest + water breaks",
                 remindersEnabled,
                 monitor::setReminderGroupEnabled,
             )
@@ -135,5 +135,4 @@ private fun lightStatus(state: PhysicalWellbeingMonitorState): String {
 private val REMINDER_GUARDS = listOf(
     PhysicalWellbeingGuard.EYE_REST,
     PhysicalWellbeingGuard.WATER,
-    PhysicalWellbeingGuard.BREATHING,
 )

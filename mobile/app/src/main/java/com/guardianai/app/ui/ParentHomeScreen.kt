@@ -709,57 +709,66 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                 title = { Text("Bedtime and school schedules") },
                 text = { Text("These schedules block non-essential apps while active. Phone, emergency access, and apps you explicitly allow for study stay available.") },
             )
-            if (!expanded) return@Column
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(scheduleType == "BEDTIME", { scheduleType = "BEDTIME" }, label = { Text("Bedtime") })
-                FilterChip(scheduleType == "SCHOOL", { scheduleType = "SCHOOL" }, label = { Text("School") })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(start, { start = it }, label = { Text("Start HH:mm") }, modifier = Modifier.weight(1f))
-                OutlinedTextField(end, { end = it }, label = { Text("End HH:mm") }, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                days.forEachIndexed { index, day ->
-                    FilterChip(index in selectedDays, {
-                        selectedDays = if (index in selectedDays) selectedDays - index else selectedDays + index
-                    }, label = { Text(day) })
+            if (expanded) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(scheduleType == "BEDTIME", { scheduleType = "BEDTIME" }, label = { Text("Bedtime") })
+                    FilterChip(scheduleType == "SCHOOL", { scheduleType = "SCHOOL" }, label = { Text("School") })
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(start, { start = it }, label = { Text("Start HH:mm") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(end, { end = it }, label = { Text("End HH:mm") }, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    days.forEachIndexed { index, day ->
+                        FilterChip(index in selectedDays, {
+                            selectedDays = if (index in selectedDays) selectedDays - index else selectedDays + index
+                        }, label = { Text(day) })
+                    }
+                }
+                val normalizedStart = if (start.length == 5) "$start:00" else start
+                val normalizedEnd = if (end.length == 5) "$end:00" else end
+                val isDuplicate = isDuplicateSchedule(
+                    schedules = state.childSchedules,
+                    scheduleType = scheduleType,
+                    daysOfWeek = selectedDays.toList(),
+                    startTime = normalizedStart,
+                    endTime = normalizedEnd,
+                )
+                if (isDuplicate) {
+                    Text(
+                        "This exact schedule already exists.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text("Allowed apps")
+                state.childApps.forEach { app ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(app.package_name in allowed, {
+                            allowed = if (app.package_name in allowed) allowed - app.package_name else allowed + app.package_name
+                        })
+                        Text(app.app_name)
+                    }
+                }
+                Button(onClick = {
+                    viewModel.createChildSchedule(com.guardianai.app.data.ScheduleWriteRequest(
+                        schedule_type = scheduleType, days_of_week = selectedDays.sorted(),
+                        start_time = if (start.length == 5) "$start:00" else start,
+                        end_time = if (end.length == 5) "$end:00" else end,
+                        enabled = true, allowed_packages = allowed.toList(),
+                    ))
+                }, enabled = state.selectedChild != null && selectedDays.isNotEmpty() &&
+                    start.matches(Regex("\\d{2}:\\d{2}")) &&
+                    end.matches(Regex("\\d{2}:\\d{2}")) && !isDuplicate) { Text("Create schedule") }
             }
-            val normalizedStart = if (start.length == 5) "$start:00" else start
-            val normalizedEnd = if (end.length == 5) "$end:00" else end
-            val isDuplicate = isDuplicateSchedule(
-                schedules = state.childSchedules,
-                scheduleType = scheduleType,
-                daysOfWeek = selectedDays.toList(),
-                startTime = normalizedStart,
-                endTime = normalizedEnd,
-            )
-            if (isDuplicate) {
+            Text("Saved schedules", style = MaterialTheme.typography.titleSmall)
+            if (state.childSchedules.isEmpty()) {
                 Text(
-                    "This exact schedule already exists.",
+                    "No schedules saved yet.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text("Allowed apps")
-            state.childApps.forEach { app ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(app.package_name in allowed, {
-                        allowed = if (app.package_name in allowed) allowed - app.package_name else allowed + app.package_name
-                    })
-                    Text(app.app_name)
-                }
-            }
-            Button(onClick = {
-                viewModel.createChildSchedule(com.guardianai.app.data.ScheduleWriteRequest(
-                    schedule_type = scheduleType, days_of_week = selectedDays.sorted(),
-                    start_time = if (start.length == 5) "$start:00" else start,
-                    end_time = if (end.length == 5) "$end:00" else end,
-                    enabled = true, allowed_packages = allowed.toList(),
-                ))
-            }, enabled = state.selectedChild != null && selectedDays.isNotEmpty() &&
-                start.matches(Regex("\\d{2}:\\d{2}")) &&
-                end.matches(Regex("\\d{2}:\\d{2}")) && !isDuplicate) { Text("Create schedule") }
             state.childSchedules.forEach { schedule ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2218,6 +2227,11 @@ private fun ParentFocusSummaryCard(
     }
     val usageVisible = !state.usagePausedByConsent
     val activeApp = state.childUsage?.active_app?.takeIf { usageVisible }
+    val locationDevice = if (state.locationPausedByConsent) {
+        null
+    } else {
+        state.childLocation?.devices?.firstOrNull()
+    }
     val unreviewedCount = if (
         state.flaggedNotificationsPausedByConsent || state.selectedChild == null
     ) {
@@ -2234,11 +2248,24 @@ private fun ParentFocusSummaryCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FocusScoreRing(focusScore, state.selectedChild?.id)
+            if (focusScore != null) {
+                FocusScoreRing(focusScore, state.selectedChild?.id)
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                if (focusScore == null) {
+                    Text(
+                        if (state.parentHabitPausedByConsent) {
+                            "Focus score hidden by child's privacy setting"
+                        } else {
+                            "Focus score unavailable"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (state.usagePausedByConsent) {
                     Text(
                         "Usage hidden by child's privacy setting",
@@ -2284,6 +2311,18 @@ private fun ParentFocusSummaryCard(
                             color = GuardianPalette.Teal,
                         )
                     }
+                }
+                locationDevice?.let { device ->
+                    val battery = device.battery_level?.let { "Battery $it%" } ?: "Battery unavailable"
+                    val lastSeen = device.last_seen_at?.let(::formatLocalTimestamp)
+                        ?: "not available"
+                    Text(
+                        "$battery · Last seen $lastSeen",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 if (unreviewedCount > 0) {
                     TextButton(
