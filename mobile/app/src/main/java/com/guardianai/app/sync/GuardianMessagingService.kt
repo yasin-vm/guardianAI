@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.guardianai.app.GuardianApplication
+import com.guardianai.app.R
 import com.guardianai.app.data.AlertRefreshSignal
 import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.data.PolicyRefreshSignal
@@ -230,7 +231,8 @@ class GuardianMessagingService : FirebaseMessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(if (sosAlarm) android.R.drawable.ic_dialog_alert else android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification_shield)
+            .setColor(if (urgent || sosAlarm) 0xFFDC2626.toInt() else 0xFF0F766E.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(pendingIntent)
@@ -238,7 +240,6 @@ class GuardianMessagingService : FirebaseMessagingService() {
             .setPriority(if (sosAlarm) NotificationCompat.PRIORITY_MAX else if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
         if (urgent) {
-            builder.setColor(0xFFDC2626.toInt())
             builder.setColorized(false)
         }
         if (sosAlarm) {
@@ -332,7 +333,8 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val notification = NotificationCompat.Builder(appContext, SOS_ALARM_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setSmallIcon(R.drawable.ic_notification_shield)
+                .setColor(0xFFDC2626.toInt())
                 .setContentTitle("Emergency SOS")
                 .setContentText("An active emergency SOS needs your attention.")
                 .setContentIntent(pendingIntent)

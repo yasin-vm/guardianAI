@@ -544,60 +544,18 @@ private fun KidsOverviewScreen(
     val screenTimeMinutes = state.localUsage.sumOf { it.durationMins }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ChildStatusCards(state, batteryExempt) }
-        item { DigitalBiomarkersCard(state) }
-        item {
-            UsageHeroCard(
-                eyebrow = "TODAY · ON THIS DEVICE",
-                totalMinutes = screenTimeMinutes,
-                statusLabel = if (sharingEnabled) "Sync enabled" else "Sharing paused - local only",
-                sharingEnabled = sharingEnabled,
-                unlockCount = state.localUnlockCount,
-                averageUnlocks14d = null,
-                checkinSignal = null,
-            )
-        }
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFFFFF1D1),
-                contentColor = Color(0xFF5A3518),
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Protected Mode • Kids 6–10", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        "${formatMinutes(screenTimeMinutes)} of app time today",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    StatusPill(
-                        label = if (sharingEnabled) "Sharing enabled" else "Sharing paused - local only",
-                        active = sharingEnabled,
-                    )
-                    LinearProgressIndicator(
-                        progress = { (screenTimeMinutes / 180f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFFE97855),
-                        trackColor = Color(0xFFFFD9A4),
-                    )
-                    Text("You are doing great! Keep finding a happy balance. Stars for every healthy choice!")
-                }
-            }
-        }
+        item { ChildDailyHeroCard(state, screenTimeMinutes, sharingEnabled) }
         if (state.shouldShowFamilyRules()) item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text("Family rules", style = MaterialTheme.typography.titleLarge)
+                    Text("Family rules", style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (state.policies.isEmpty()) {
                             "There are no app limits right now."
@@ -633,13 +591,13 @@ private fun KidsOverviewScreen(
                 }
             }
         }
-        item { Text("App activity", style = MaterialTheme.typography.titleLarge) }
+        item { Text("App activity", style = MaterialTheme.typography.titleMedium) }
         if (appUsage.isEmpty()) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text("No activity recorded today.")
                         Text(
@@ -689,16 +647,16 @@ private fun MyUsageScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item { ChildStatusCards(state, batteryExempt) }
-        item { DigitalBiomarkersCard(state) }
+        item { ChildDailyHeroCard(state, totalMinutes, sharingEnabled) }
         if (!isTeenTier) {
             if (enabledSchedules.isNotEmpty()) item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Active schedules", style = MaterialTheme.typography.titleMedium)
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Active schedules", style = MaterialTheme.typography.titleSmall)
                         enabledSchedules.forEach { schedule ->
                             Text("${schedule.scheduleType}: ${schedule.startTime.take(5)}-${schedule.endTime.take(5)}")
                         }
@@ -707,31 +665,20 @@ private fun MyUsageScreen(
             }
             if (pendingRequests > 0) item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Extra-time request status", style = MaterialTheme.typography.titleMedium)
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Extra-time request status", style = MaterialTheme.typography.titleSmall)
                         Text("$pendingRequests request(s) waiting for your parent")
                     }
                 }
             }
         }
-        item {
-            UsageHeroCard(
-                eyebrow = "TODAY · ON THIS DEVICE",
-                totalMinutes = totalMinutes,
-                statusLabel = if (sharingEnabled) "Sync enabled" else "Sharing paused - local only",
-                sharingEnabled = sharingEnabled,
-                unlockCount = state.localUnlockCount,
-                averageUnlocks14d = null,
-                checkinSignal = null,
-            )
-        }
         if (state.shouldShowFamilyRules()) item {
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Family rules", style = MaterialTheme.typography.titleLarge)
+                    Text("Family rules", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Rules are set by your parent and stay active independently of data-sharing consent.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -752,7 +699,7 @@ private fun MyUsageScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(policy.app_name, style = MaterialTheme.typography.titleMedium)
+                                    Text(policy.app_name, style = MaterialTheme.typography.titleSmall)
                                     Text(
                                         when {
                                             policy.is_blocked -> "Blocked by your parent"
@@ -775,14 +722,14 @@ private fun MyUsageScreen(
             }
         }
         item {
-            Text("App activity", style = MaterialTheme.typography.titleLarge)
+            Text("App activity", style = MaterialTheme.typography.titleMedium)
         }
         if (appUsage.isEmpty()) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text("No activity recorded today.")
                         Text(
@@ -1398,72 +1345,131 @@ private fun HabitCategoryMetric(
 }
 
 @Composable
-private fun DigitalBiomarkersCard(state: GuardianUiState) {
+private fun ChildDailyHeroCard(
+    state: GuardianUiState,
+    totalMinutes: Int,
+    sharingEnabled: Boolean,
+) {
     var detailsExpanded by rememberSaveable { mutableStateOf(false) }
-    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+    val biomarkers = state.childDigitalBiomarkers
+    val hasBaseline = biomarkers?.baseline_days_available?.let { it > 0 } == true
+    val baselineAverage = biomarkers?.baseline_avg_mins?.takeIf { hasBaseline && it > 0 }
+    val scoredBiomarkers = biomarkers?.takeIf { hasBaseline }
+    GuardianCard(tonal = false, modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("14-Day Personal Biomarkers", style = MaterialTheme.typography.titleMedium)
-            val biomarkers = state.childDigitalBiomarkers
-            if (biomarkers == null) {
+            Text(
+                "TODAY · ON THIS DEVICE",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Today's screen time", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        formatMinutes(totalMinutes),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                StatusPill(
+                    label = if (sharingEnabled) "Sync on" else "Local only",
+                    active = sharingEnabled,
+                )
+            }
+            if (baselineAverage != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "vs 14-day average",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "${formatMinutes(baselineAverage)} / day",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { (totalMinutes.toFloat() / baselineAverage).coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape),
+                    color = GuardianPalette.Teal,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+            } else {
                 Text(
-                    state.childBiomarkersMessage ?: "Your personal baseline is not available yet.",
+                    state.childBiomarkersMessage ?: "Your 14-day baseline is building from this device's usage.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StatusPill(
-                        label = detectionMethodLabel(biomarkers.detection_method),
-                        active = biomarkers.detection_method == "isolation_forest",
-                    )
-                    if (biomarkers.training_days_used > 0) {
-                        Text(
-                            "· ${biomarkers.training_days_used}d history",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Unlocks today",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    state.localUnlockCount?.toString() ?: "—",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DailyInsightPill(
+                    modifier = Modifier.weight(1f),
+                    text = "Risk · ${scoredBiomarkers?.risk_score?.toString() ?: "—"}",
+                )
+                DailyInsightPill(
+                    modifier = Modifier.weight(1f),
+                    text = "Fatigue · ${scoredBiomarkers?.digital_fatigue_index?.toString() ?: "—"}",
+                )
+                DailyInsightPill(
+                    modifier = Modifier.weight(1f),
+                    text = "Tomorrow · ${scoredBiomarkers?.let { "~${it.predicted_next_day_mins}m" } ?: "—"}",
+                )
+            }
+            if (biomarkers != null) {
+                TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
+                    Text(if (detailsExpanded) "Hide score details" else "Why this score?")
                 }
+            }
+            if (detailsExpanded && biomarkers != null) {
+                Text(
+                    "${detectionMethodLabel(biomarkers.detection_method)} · " +
+                        "${biomarkers.baseline_days_available}d baseline",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 biomarkers.anomaly_score?.let { score ->
                     Text(
                         "Anomaly score ${String.format(Locale.US, "%.2f", score)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    BiomarkerMetric(
-                        modifier = Modifier.weight(1f),
-                        label = "Risk score",
-                        value = "${biomarkers.risk_score}/100",
-                    )
-                    BiomarkerMetric(
-                        modifier = Modifier.weight(1f),
-                        label = "Digital fatigue",
-                        value = "${biomarkers.digital_fatigue_index}/100",
-                    )
-                }
-                Text(
-                    "Predicted next day: ${biomarkers.predicted_next_day_mins} min",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    "Today ${biomarkers.study_mins + biomarkers.entertainment_mins + biomarkers.other_mins} min · " +
-                        "14-day average ${biomarkers.baseline_avg_mins} min/day " +
-                        "(${biomarkers.baseline_days_available} days)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(biomarkers.summary_text, style = MaterialTheme.typography.bodySmall)
                 if (biomarkers.anomaly_detected) {
                     Text(
                         biomarkers.anomaly_explanation,
@@ -1471,64 +1477,47 @@ private fun DigitalBiomarkersCard(state: GuardianUiState) {
                         color = MaterialTheme.colorScheme.tertiary,
                     )
                 }
-                TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
-                    Text(if (detailsExpanded) "Hide score details" else "Why this score?")
-                }
-                if (detailsExpanded) {
-                    if (biomarkers.risk_breakdown.isEmpty()) {
-                        Text(
-                            "No notable contributing signals today.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        biomarkers.risk_breakdown.forEach { factor ->
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    "${factor.factor.replace('_', ' ')} · ${factor.contribution} points",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                Text(
-                                    factor.explanation,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                if (biomarkers.risk_breakdown.isEmpty()) {
+                    Text("No notable contributing signals today.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    biomarkers.risk_breakdown.forEach { factor ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "${factor.factor.replace('_', ' ')} · ${factor.contribution} points",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Text(
+                                factor.explanation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
+                Text(biomarkers.recommendation, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
 }
 
 @Composable
-private fun BiomarkerMetric(
+private fun DailyInsightPill(
     modifier: Modifier,
-    label: String,
-    value: String,
+    text: String,
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                value,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

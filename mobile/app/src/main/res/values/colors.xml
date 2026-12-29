@@ -1,3 +1,4 @@
 ﻿<resources>
     <color name="guardian_splash_bg">#030814</color>
+    <color name="guardian_notif_teal">#0F766E</color>
 </resources>

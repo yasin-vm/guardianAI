@@ -19,6 +19,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.guardianai.app.R
 import com.guardianai.app.data.PhysicalWellbeingGuard
 import com.guardianai.app.data.PhysicalWellbeingNudge
 import com.guardianai.app.data.PhysicalWellbeingPolicy
@@ -226,7 +227,8 @@ class PhysicalWellbeingMonitor(
             notificationManager.notify(
                 NOTIFICATION_ID_BASE + nudge.guard.ordinal,
                 NotificationCompat.Builder(appContext, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setSmallIcon(R.drawable.ic_notification_shield)
+                    .setColor(0xFF0F766E.toInt())
                     .setContentTitle("A gentle wellbeing reminder")
                     .setContentText(nudge.message)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(nudge.message))

@@ -31,6 +31,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.GuardianAI"
         android:usesCleartextTraffic="${cleartextTrafficPermitted}">
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification_shield" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/guardian_notif_teal" />
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
