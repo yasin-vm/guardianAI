@@ -28,7 +28,11 @@ from app.db.models import (
 
 logger = logging.getLogger(__name__)
 _notification_dedupe_lock = threading.Lock()
-_NOTIFICATION_DEDUPE_WINDOW = timedelta(seconds=20)
+_NOTIFICATION_DEDUPE_WINDOW = timedelta(seconds=60)
+_ON_DEVICE_TIER_SUFFIX = re.compile(
+    r"\s+\[guardianai-tier=(gray|high)\]\s*$",
+    re.IGNORECASE,
+)
 
 SHORT_GREETING_MESSAGES = {
     "hi": "Hi, I’m here to help.",
@@ -198,8 +202,6 @@ def screen_notification_preview(
                 "i will hurt you",
                 "i will find you",
                 "threaten you",
-                "nobody likes you",
-                "you are worthless",
                 "beat you up",
             ),
         ),
@@ -889,15 +891,41 @@ LAYER2_AMBIGUOUS_CUES = (
     "skip school",
     "worthless",
     "alone with",
+    "must be nice",
+    "nobody asked",
+    "no one wants you",
+    "nobody wants you",
+    "we don't need you",
+    "we dont need you",
+    "everyone hates you",
+    "made fun of you",
+    "you are a loser",
+    "you're a loser",
+    "you are ugly",
+    "you're ugly",
+    "why are you even here",
+    "no one invited you",
+    "yeah right",
+    "thanks for nothing",
+    "wow, genius",
+    "nobody likes you",
+    "you are worthless",
 )
 
 
 def notification_layer2_is_eligible(scrubbed_preview: str) -> bool:
     normalized = scrubbed_preview.casefold()
     return (
-        len(scrubbed_preview) >= 15
+        len(scrubbed_preview) >= 8
         and any(cue in normalized for cue in LAYER2_AMBIGUOUS_CUES)
     )
+
+
+def _extract_on_device_tier(source_app: str) -> tuple[str, str | None]:
+    match = _ON_DEVICE_TIER_SUFFIX.search(source_app)
+    if match is None:
+        return source_app, None
+    return source_app[: match.start()].strip(), match.group(1).casefold()
 
 
 def _length_bucket(length: int) -> str:
@@ -929,7 +957,12 @@ def _gemini_notification_layer2(
                     {
                         "text": (
                             "Classify this already PII-scrubbed notification preview "
-                            "as JSON only. Return exactly "
+                            "as JSON only. Decide whether it is harmless or friendly "
+                            "teasing versus targeted bullying, exclusion, passive-aggressive "
+                            "harassment, coercion, or grooming. Do not infer a repeated "
+                            "pattern from one message alone; use the wording and context "
+                            "available, and choose SAFE for benign joking or ordinary chat. "
+                            "Return exactly "
                             '{"risk_level":"SAFE|LOW|MEDIUM|HIGH",'
                             '"risk_label":"short label"}. '
                             f"Preview: {scrubbed_preview}"
@@ -993,6 +1026,7 @@ def screen_and_store_notification(
 ) -> tuple[FlaggedNotificationAlert | None, str, bool]:
     """Screen an already-consented preview; persist only the scrubbed excerpt."""
     names = tuple(family_names)
+    source_app, on_device_tier = _extract_on_device_tier(source_app)
     excerpt = scrub_pii(raw_text, names)[:500]
     if child.id is not None:
         existing = _find_recent_notification_alert(session, child.id, excerpt)
@@ -1003,11 +1037,25 @@ def screen_and_store_notification(
         source_app, raw_text, names
     )
     screening_layer = "keyword_rules"
-    if not flagged and child.id is not None and allow_gemini:
+    if on_device_tier == "high":
+        flagged = True
+        severity = NotificationSeverity.HIGH
+        category = category or "on_device_ml_high_risk"
+        confidence = max(confidence, 0.55)
+        screening_layer = "on_device_ml_high_risk"
+    ambiguous_keyword = (
+        flagged
+        and severity == NotificationSeverity.LOW
+        and category == "cyberbullying"
+    )
+    if (not flagged or ambiguous_keyword) and child.id is not None and allow_gemini:
         if (
             is_ai_engine_enabled(session)
             and settings.gemini_api_key.strip()
-            and notification_layer2_is_eligible(excerpt)
+            and (
+                on_device_tier == "gray"
+                or notification_layer2_is_eligible(excerpt)
+            )
         ):
             layer2 = _gemini_notification_layer2(
                 session,
@@ -1017,7 +1065,7 @@ def screen_and_store_notification(
             if layer2 is not None:
                 severity, category, confidence = layer2
                 if severity == NotificationSeverity.LOW and category == "safe":
-                    return None, "gemini_layer2"
+                    return None, "gemini_layer2", False
                 flagged = True
                 screening_layer = "gemini_layer2"
     if not flagged or severity is None or category is None or child.id is None:

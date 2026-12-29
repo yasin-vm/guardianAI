@@ -294,16 +294,57 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 
 ### Milestone 11: Android Enhancements
 
-1. On-device **Physical Wellbeing Guards**:
-   - Charging and overheat alerts at or above 39°C.
-   - Walking detection using `TYPE_STEP_DETECTOR`.
-   - Screen-on dark-room detection using `TYPE_LIGHT`.
-   - 20-20-20 eye-rest, water, and doomscroll breathing reminders.
-2. **Demo Server URL Setting** in Android.
-3. **Custom Polygon Geofence Zones**: optional `Circle | Draw Shape` mode
+#### 11.1 Physical Wellbeing Guards — Done
+
+* Charging and overheat alerts at or above 39°C.
+* Walking detection using `TYPE_STEP_DETECTOR`.
+* Screen-on dark-room detection using `TYPE_LIGHT`.
+* 20-20-20 eye-rest and water reminders. Doomscroll breathing reminders were
+   removed.
+
+#### 11.2 Demo Server URL Setting — Skipped
+
+* No in-app Demo Server URL setting is planned for this milestone.
+
+#### 11.3 Custom Polygon Geofence Zones — Done
+
+* Optional `Circle | Draw Shape` mode
    in `ZoneLocationPickerDialog` (`osmdroid` tap-to-draw polygon with
    Undo/Clear) backed by optional `polygon_points` + Ray-Casting
    point-in-polygon detection alongside existing Haversine circles.
+
+### Milestone 12: Final-Year Excellence Upgrades
+
+#### 12A. Three-Tier Gray-Zone Safety Routing
+
+* Aggregate the on-device classifier's non-safe class probabilities into a
+   harm-risk score: below `0.35` stays local; `0.35` to below `0.55`, or
+   subtle sarcasm/exclusion cues, submits scrubbed text for Gemini context
+   review; `0.55` and above takes the immediate high-risk alert path.
+* Gemini distinguishes friendly teasing from targeted bullying, exclusion,
+   passive-aggressive harassment, coercion, and grooming without assuming a
+   repeated pattern from one message.
+* Keep `notification_content` consent mandatory, scrub PII before any request,
+   avoid requests for ordinary safe messages, and dedupe screening for 60
+   seconds.
+
+#### 12B. Physical Wellbeing Companion
+
+* Add an animated side-peek Sanctuary Shield companion poster for Physical
+   Wellbeing reminders while keeping notifications enabled.
+* Rename the reminder action from `Test nudge` to `Preview reminder`.
+
+#### 12C. Storage and Reliability Hardening
+
+* Use data-only high-priority FCM messages.
+* Enable R8-minified Release APKs with `isMinifyEnabled` and
+   `isShrinkResources`.
+* Add Neon database retention pruning with a 30–90 day retention window.
+
+#### 12D. Final Evaluation and Submission Readiness
+
+* Report ML Accuracy, Precision, Recall, F1, and a Confusion Matrix.
+* Add `THIRD_PARTY_NOTICES.md` and rotate secrets before final submission.
 
 ## 7. Definition of Done (every milestone)
 

@@ -366,6 +366,10 @@ def test_notification_layer2_requires_scrubbing_and_respects_fallback(
     assert response.json()["screening_layer"] == "gemini_layer2"
     assert response.json()["flagged"] is True
     assert sent_payloads[0]["generationConfig"]["maxOutputTokens"] == 160
+    prompt = sent_payloads[0]["contents"][0]["parts"][0]["text"].casefold()
+    assert "friendly" in prompt
+    assert "bullying" in prompt
+    assert "grooming" in prompt
 
     gemini_logs = session.exec(
         select(SystemLogAndConfig).where(
@@ -377,6 +381,108 @@ def test_notification_layer2_requires_scrubbing_and_respects_fallback(
     assert family["child_name"] not in log_text
     assert family["child_email"] not in log_text
     assert "meet alone" not in log_text
+
+
+def test_gray_zone_teasing_cue_is_sent_to_gemini_for_context(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ai_engine
+
+    family = _family(client, "grayzone")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    payloads: list[dict[str, Any]] = []
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": '{"risk_level":"SAFE","risk_label":"teasing"}'}]}}
+                ]
+            }
+
+    class FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            assert timeout == 12.0
+
+        def __enter__(self) -> "FakeClient":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def post(self, _url: str, *, headers: dict[str, str], json: dict[str, Any]):
+            payloads.append(json)
+            return FakeResponse()
+
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    monkeypatch.setattr(ai_engine.httpx, "Client", FakeClient)
+    response = client.post(
+        "/ai/notifications/screen",
+        json={
+            "source_app": "Chat [guardianai-tier=gray]",
+            "raw_text": "That was a normal message with no cue words.",
+        },
+        headers=family["child_headers"],
+    )
+    assert response.status_code == 200
+    assert response.json()["flagged"] is False
+    assert response.json()["screening_layer"] == "gemini_layer2"
+    assert payloads
+
+
+def test_on_device_high_risk_alerts_without_gemini(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    family = _family(client, "ondevicehigh")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(ai_router, "send_family_notification", lambda *_args, **kwargs: pushed.append(kwargs))
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    def unexpected_gemini(*_args: object, **_kwargs: object):
+        pytest.fail("High-risk on-device screening must not wait for Gemini")
+
+    from app.services import ai_engine
+
+    monkeypatch.setattr(ai_engine.httpx, "Client", unexpected_gemini)
+    response = client.post(
+        "/ai/notifications/screen",
+        json={
+            "source_app": "Chat [guardianai-tier=high]",
+            "raw_text": "An unseen high-confidence model match.",
+        },
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["flagged"] is True
+    assert response.json()["severity"] == "HIGH"
+    assert response.json()["category"] == "on_device_ml_high_risk"
+    assert response.json()["screening_layer"] == "on_device_ml_high_risk"
+    assert len(pushed) == 1
+    alert = session.exec(
+        select(FlaggedNotificationAlert).where(
+            FlaggedNotificationAlert.child_user_id == family["child_id"]
+        )
+    ).one()
+    assert alert.source_app == "Chat"
 
 
 def test_notification_layer2_falls_back_on_kill_switch_and_failure(
@@ -443,6 +549,8 @@ def test_duplicate_notification_screening_creates_one_alert_and_one_push(
     session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.services import ai_engine
+
     family = _family(client, "notification-dedupe")
     consent = client.put(
         "/consent/notification_content",
@@ -456,41 +564,45 @@ def test_duplicate_notification_screening_creates_one_alert_and_one_push(
         pushed.append(kwargs)
 
     monkeypatch.setattr(ai_router, "send_family_notification", record_push)
-    payloads = [
-        {
-            "source_app": "WhatsApp",
-            "raw_text": "I will kill you",
-        },
-        {
-            "source_app": "com.whatsapp",
-            "raw_text": "  I   WILL KILL YOU  ",
-        },
-    ]
-    responses = [
-        client.post(
-            "/ai/notifications/screen",
-            json=payload,
-            headers=family["child_headers"],
-        )
-        for payload in payloads
-    ]
+    start = datetime.now(timezone.utc)
+    clock = [start]
+    monkeypatch.setattr(ai_engine, "utcnow", lambda: clock[0])
 
-    assert all(response.status_code == 200 for response in responses)
-    assert responses[0].json()["flagged"] is True
-    assert responses[1].json()["alert_id"] == responses[0].json()["alert_id"]
-    assert responses[1].json()["screening_layer"] == "duplicate"
-    assert len(pushed) == 1
-    assert pushed[0]["extra_data"]["child_id"] == str(family["child_id"])
-    assert pushed[0]["notification_tag"] == (
-        f"guardian-flagged-{responses[0].json()['alert_id']}"
+    first = client.post(
+        "/ai/notifications/screen",
+        json={"source_app": "WhatsApp", "raw_text": "I will kill you"},
+        headers=family["child_headers"],
     )
+    clock[0] = start + timedelta(seconds=30)
+    second = client.post(
+        "/ai/notifications/screen",
+        json={"source_app": "com.whatsapp", "raw_text": "  I   WILL KILL YOU  "},
+        headers=family["child_headers"],
+    )
+    clock[0] = start + timedelta(seconds=61)
+    third = client.post(
+        "/ai/notifications/screen",
+        json={"source_app": "WhatsApp", "raw_text": "I will kill you"},
+        headers=family["child_headers"],
+    )
+
+    assert all(response.status_code == 200 for response in (first, second, third))
+    assert first.json()["flagged"] is True
+    assert first.json()["screening_layer"] == "keyword_rules"
+    assert second.json()["alert_id"] == first.json()["alert_id"]
+    assert second.json()["screening_layer"] == "duplicate"
+    assert third.json()["screening_layer"] == "keyword_rules"
+    assert third.json()["alert_id"] != first.json()["alert_id"]
+    assert len(pushed) == 2
+    assert pushed[0]["extra_data"]["child_id"] == str(family["child_id"])
+    assert pushed[0]["notification_tag"] == f"guardian-flagged-{first.json()['alert_id']}"
     assert len(
         session.exec(
             select(FlaggedNotificationAlert).where(
                 FlaggedNotificationAlert.child_user_id == family["child_id"]
             )
         ).all()
-    ) == 1
+    ) == 2
     assert len(
         session.exec(
             select(Alert).where(
@@ -498,4 +610,4 @@ def test_duplicate_notification_screening_creates_one_alert_and_one_push(
                 Alert.alert_type == "FLAGGED_NOTIFICATION",
             )
         ).all()
-    ) == 1
+    ) == 2

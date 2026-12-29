@@ -110,19 +110,21 @@ object InScreenMlGuard {
             val cleaned = raw.trim()
             if (cleaned.length < 4) continue
             val result = OnDeviceHarmClassifier.classify(context, cleaned)
-            if (!result.shouldEscalate) continue
+            val hasSubtleCue = OnDeviceHarmClassifier.hasSubtleHarassmentCue(cleaned)
+            if (result.riskTier == HarmRiskTier.SAFE && !hasSubtleCue) continue
 
             val key = sha256("${pkg.lowercase(Locale.ROOT)}|${cleaned.lowercase(Locale.ROOT)}")
             val lastSent = recentHashes[key]
             if (lastSent != null && now - lastSent < DEDUPE_WINDOW_MS) continue
 
-            val rank = when (result.label) {
-                "self_harm", "violence_threat" -> 3
-                "grooming_pressure" -> 2
-                "harassment" -> 1
-                else -> 0
+            val rank = when (result.riskTier) {
+                HarmRiskTier.HIGH_RISK -> 3
+                HarmRiskTier.GRAY_ZONE -> 2
+                HarmRiskTier.SAFE -> if (hasSubtleCue) 1 else 0
             }
-            if (rank > bestRank || (rank == bestRank && result.confidence > (bestResult?.confidence ?: 0f))) {
+            if (rank > bestRank ||
+                (rank == bestRank && result.riskProbability > (bestResult?.riskProbability ?: 0f))
+            ) {
                 bestRank = rank
                 bestCleaned = cleaned
                 bestResult = result
@@ -138,12 +140,19 @@ object InScreenMlGuard {
         }
 
         val scrubbed = scrubPii(chosenText)
-        Log.d(TAG, "Escalating on-device ML hit pkg=$pkg label=${chosenResult.label} conf=${chosenResult.confidence}")
+        val routedTier = chosenResult.riskTier.takeUnless { it == HarmRiskTier.SAFE }
+            ?: HarmRiskTier.GRAY_ZONE
+        Log.d(
+            TAG,
+            "Routing on-device screening pkg=$pkg tier=$routedTier " +
+                "label=${chosenResult.label} risk=${chosenResult.riskProbability}",
+        )
+        val tierMarker = if (routedTier == HarmRiskTier.HIGH_RISK) "high" else "gray"
         scope.launch(Dispatchers.IO) {
             runCatching {
                 app.container.api.screenNotification(
                     NotificationScreenRequest(
-                        source_app = pkg,
+                        source_app = "$pkg [guardianai-tier=$tierMarker]",
                         raw_text = scrubbed,
                     ),
                 )

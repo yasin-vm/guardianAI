@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
+import kotlin.math.ln
 
 class OnDeviceHarmClassifierTest {
 
@@ -73,5 +74,56 @@ class OnDeviceHarmClassifierTest {
         )
         assertEquals("grooming_pressure", grooming.label)
         assertTrue(grooming.confidence >= 0.4f)
+    }
+
+    @Test
+    fun routesByAggregateNonSafeProbability() {
+        val safeDominantButBorderline = OnDeviceHarmClassifier.classifyWithModel(
+            modelForRisk(0.40f),
+            "hello",
+        )
+        assertEquals("safe", safeDominantButBorderline.label)
+        assertEquals(HarmRiskTier.GRAY_ZONE, safeDominantButBorderline.riskTier)
+        assertTrue(safeDominantButBorderline.shouldEscalate)
+
+        assertEquals(
+            HarmRiskTier.SAFE,
+            OnDeviceHarmClassifier.riskTierForProbability(0.349f),
+        )
+        assertEquals(
+            HarmRiskTier.GRAY_ZONE,
+            OnDeviceHarmClassifier.riskTierForProbability(0.35f),
+        )
+        assertEquals(
+            HarmRiskTier.GRAY_ZONE,
+            OnDeviceHarmClassifier.riskTierForProbability(0.549f),
+        )
+        assertEquals(
+            HarmRiskTier.HIGH_RISK,
+            OnDeviceHarmClassifier.riskTierForProbability(0.55f),
+        )
+
+        val safe = OnDeviceHarmClassifier.classifyWithModel(modelForRisk(0.34f), "hello")
+        val highRisk = OnDeviceHarmClassifier.classifyWithModel(modelForRisk(0.56f), "hello")
+        assertEquals(HarmRiskTier.SAFE, safe.riskTier)
+        assertFalse(safe.shouldEscalate)
+        assertEquals(HarmRiskTier.HIGH_RISK, highRisk.riskTier)
+    }
+
+    @Test
+    fun recognizesContextualGrayZoneCues() {
+        assertTrue(OnDeviceHarmClassifier.hasSubtleHarassmentCue("Must be nice to be picked again"))
+        assertFalse(OnDeviceHarmClassifier.hasSubtleHarassmentCue("Want to meet after school?"))
+    }
+
+    private fun modelForRisk(risk: Float): HarmTextModel {
+        val probabilities = listOf(1.0 - risk, risk * 0.6, risk * 0.4)
+        return HarmTextModel(
+            classes = listOf("safe", "harassment", "grooming_pressure"),
+            vocab = mapOf("hello" to 0),
+            idf = listOf(1.0),
+            coef = listOf(listOf(0.0), listOf(0.0), listOf(0.0)),
+            intercept = probabilities.map { ln(it) },
+        )
     }
 }
