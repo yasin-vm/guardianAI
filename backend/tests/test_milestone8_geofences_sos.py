@@ -461,6 +461,8 @@ def test_sos_works_without_location_consent_and_is_auditable(
     ).one()
     assert resolution_audit.actor_user_id == family["parent_id"]
     assert resolution_audit.resource == "emergency_sos"
+    session.refresh(alert)
+    assert alert.is_read is True
 
 
 def test_sos_succeeds_when_fcm_is_unconfigured(

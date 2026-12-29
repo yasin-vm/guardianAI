@@ -63,6 +63,42 @@ def test_family_notification_forwards_alert_metadata_and_collapse_tag(
     ]
 
 
+@pytest.mark.parametrize(
+    "data_type",
+    [
+        "PAYMENT_APPROVED",
+        "PAYMENT_DENIED",
+        "TIME_EXTENSION_APPROVED",
+        "TIME_EXTENSION_DENIED",
+    ],
+)
+def test_child_decision_notifications_use_safety_channel(
+    monkeypatch: pytest.MonkeyPatch,
+    data_type: str,
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    class Device:
+        fcm_token = "child-token"
+
+    def capture(token: str | None, **kwargs: Any) -> None:
+        sent.append({"token": token, **kwargs})
+
+    session = Mock()
+    session.exec.return_value.all.return_value = [Device()]
+    monkeypatch.setattr(fcm_service, "send_fcm", capture)
+    fcm_service.send_child_notification(
+        session,
+        2,
+        title="Decision",
+        body="Parent decision",
+        data_type=data_type,
+    )
+
+    assert sent[0]["android_channel_id"] == "guardian_safety_alerts_v2"
+    assert sent[0]["data"] == {"type": data_type}
+
+
 def test_google_credentials_path_takes_precedence_and_uses_certificate_project(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

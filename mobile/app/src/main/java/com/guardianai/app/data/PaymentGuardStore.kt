@@ -1,6 +1,7 @@
 package com.guardianai.app.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 data class CachedPaymentRule(
     val mode: String = "APPROVAL_REQUIRED",
@@ -27,6 +28,8 @@ object PaymentGuardStore {
     private const val KEY_BLOCK_GAME_PACKS = "block_game_packs"
     private const val KEY_LAST_ATTEMPT_PREFIX = "last_attempt_"
     private const val ATTEMPT_THROTTLE_MS = 60_000L
+    private const val KEY_APPROVAL_PREFIX = "approval_until_"
+    val approvalFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     fun saveSummary(context: Context, summary: PaymentSummaryDto) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -52,6 +55,28 @@ object PaymentGuardStore {
             limitReached = prefs.getBoolean(KEY_LIMIT_REACHED, false),
             blockGamePacks = prefs.getBoolean(KEY_BLOCK_GAME_PACKS, true),
         )
+    }
+
+    fun grantTemporaryApproval(
+        context: Context,
+        packageName: String?,
+        durationMs: Long = 10 * 60 * 1000L,
+    ) {
+        val packageKey = packageName?.takeIf(String::isNotBlank) ?: return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("$KEY_APPROVAL_PREFIX$packageKey", System.currentTimeMillis() + durationMs)
+            .apply()
+    }
+
+    fun isTemporarilyApproved(context: Context, packageName: String?): Boolean {
+        val packageKey = packageName?.takeIf(String::isNotBlank) ?: return false
+        val preferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "$KEY_APPROVAL_PREFIX$packageKey"
+        val approvedUntil = preferences.getLong(key, 0L)
+        if (approvedUntil > System.currentTimeMillis()) return true
+        if (approvedUntil != 0L) preferences.edit().remove(key).apply()
+        return false
     }
 
     fun shouldReportAttempt(

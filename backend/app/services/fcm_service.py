@@ -160,9 +160,18 @@ def send_child_notification(
         select(Device).where(Device.child_user_id == child_user_id)
     ).all()
     for device in devices:
+        decision_types = {
+            "PAYMENT_APPROVED",
+            "PAYMENT_DENIED",
+            "TIME_EXTENSION_APPROVED",
+            "TIME_EXTENSION_DENIED",
+        }
         send_fcm(
             device.fcm_token,
             data={"type": data_type},
             title=title,
             body=body,
+            android_channel_id=(
+                "guardian_safety_alerts_v2" if data_type in decision_types else None
+            ),
         )

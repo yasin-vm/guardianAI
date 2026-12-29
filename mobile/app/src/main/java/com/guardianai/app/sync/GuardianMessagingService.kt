@@ -16,6 +16,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.AlertRefreshSignal
+import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.data.PolicyRefreshSignal
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.ui.MainActivity
@@ -42,6 +43,9 @@ class GuardianMessagingService : FirebaseMessagingService() {
         val childId = message.data["child_id"]
         val alertId = message.data["alert_id"]
         Log.d("GuardianFCM", "onMessageReceived type=$type hasNotification=${message.notification != null}")
+        if (type == "SOS_EMERGENCY" || type == "TIME_EXTENSION_REQUEST") {
+            AlertRefreshSignal.notifyAlertReceived()
+        }
         fun showAlert(title: String, body: String, urgent: Boolean = false) {
             showNotification(
                 title = title,
@@ -130,10 +134,32 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 body = message.notification?.body ?: "The child reached their agreed spending limit.",
                 urgent = true,
             )
+            "PAYMENT_APPROVED" -> {
+                val approvedPackage = message.data["package_name"]
+                    ?: message.notification?.body
+                        ?.substringAfterLast(" for ", "")
+                        ?.removeSuffix(".")
+                        ?.takeIf(String::isNotBlank)
+                approvedPackage?.let {
+                    PaymentGuardStore.grantTemporaryApproval(this, it)
+                    PaymentGuardStore.approvalFlow.tryEmit(it)
+                }
+                showAlert(
+                    title = "Purchase approved",
+                    body = "Your parent approved this purchase.",
+                    urgent = true,
+                )
+            }
+            "PAYMENT_DENIED" -> showAlert(
+                title = "Purchase denied",
+                body = "Your parent denied this purchase.",
+                urgent = true,
+            )
             else -> when {
                 type.contains("APPROVED") || type.contains("DENIED") -> showAlert(
                     title = "Request update",
                     body = "Your parent responded to your extra-time request.",
+                    urgent = type.startsWith("TIME_EXTENSION_"),
                 )
                 type.contains("REQUEST") -> showAlert(
                     title = "New family request",

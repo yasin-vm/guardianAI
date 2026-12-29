@@ -168,6 +168,37 @@ def test_tamper_alert_validation_and_deduplication(client: TestClient):
     assert second.json()["alert_id"] == alert_id
 
 
+def test_watchdog_disabled_permission_sends_parent_push(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    family = _create_family(client, "watchdogpush")
+    sent: list[tuple[int, dict[str, Any]]] = []
+
+    def capture(_session, family_id: int, **kwargs: Any) -> None:
+        sent.append((family_id, kwargs))
+
+    monkeypatch.setattr("app.routers.alerts.send_family_notification", capture)
+    response = client.post(
+        "/alerts/watchdog",
+        json={
+            "event_type": "ACCESSIBILITY_DISABLED",
+            "details": "Accessibility service is disabled.",
+        },
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 201
+    assert response.json()["alert_type"] == "ACCESSIBILITY_DISABLED"
+    assert len(sent) == 1
+    assert sent[0][0] > 0
+    assert sent[0][1] == {
+        "title": "Safety Permission Off",
+        "body": "Accessibility Disabled: Accessibility service is disabled.",
+        "data_type": "PERMISSION_TAMPER",
+    }
+
+
 def test_parent_reads_child_consents_and_cross_family_404(client: TestClient):
     fam_a = _create_family(client, "cons_a")
     fam_b = _create_family(client, "cons_b")

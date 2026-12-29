@@ -987,5 +987,17 @@ def resolve_sos_event(
         resource="emergency_sos",
         result=AuditResult.ALLOWED,
     )
+    unread_sos_alerts = session.exec(
+        select(Alert).where(
+            Alert.child_user_id == event.child_user_id,
+            Alert.alert_type == "SOS",
+            Alert.is_read.is_(False),
+        )
+    ).all()
+    for alert in unread_sos_alerts:
+        alert.is_read = True
+        session.add(alert)
+    if unread_sos_alerts:
+        session.commit()
     session.refresh(event)
     return SosEventRead.model_validate(event)

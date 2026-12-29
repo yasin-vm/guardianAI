@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 from app.core.security import require_roles
 from app.db.models import Alert, AlertSeverity, User, UserRole, utcnow
 from app.db.session import get_session
+from app.services.fcm_service import send_family_notification
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -86,6 +87,17 @@ def create_watchdog_alert(
     session.add(alert)
     session.commit()
     session.refresh(alert)
+    if payload.event_type in {
+        WatchdogEvent.USAGE_ACCESS_DISABLED,
+        WatchdogEvent.ACCESSIBILITY_DISABLED,
+    }:
+        send_family_notification(
+            session,
+            current_user.family_id,
+            title="Safety Permission Off",
+            body=alert.message,
+            data_type="PERMISSION_TAMPER",
+        )
     return _to_read(alert)
 
 

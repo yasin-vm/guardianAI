@@ -122,6 +122,7 @@ object PaymentGuard {
             emptyList()
         }
 
+        if (PaymentGuardStore.isTemporarilyApproved(context, packageName)) return
         if (!isCheckoutTrigger(packageName, texts, rule)) return
 
         val guardIntent = Intent(context, PaymentGuardActivity::class.java)

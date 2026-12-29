@@ -32,8 +32,11 @@ import androidx.compose.ui.unit.dp
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.data.PaymentAttemptRequest
 import com.guardianai.app.data.PaymentGuard
+import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.ui.theme.GuardianTheme
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,6 +49,15 @@ class PaymentGuardActivity : ComponentActivity() {
         val sourceApp = intent.getStringExtra(EXTRA_SOURCE_APP).orEmpty().ifBlank { "Payment app" }
         val mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { "APPROVAL_REQUIRED" }
         val limitReached = intent.getBooleanExtra(EXTRA_LIMIT_REACHED, false)
+        if (PaymentGuardStore.isTemporarilyApproved(this, sourceApp)) {
+            finish()
+            return
+        }
+        lifecycleScope.launch {
+            PaymentGuardStore.approvalFlow.collect { approvedPackage ->
+                if (approvedPackage == sourceApp) finish()
+            }
+        }
 
         setContent {
             GuardianTheme {
