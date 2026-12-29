@@ -1,11 +1,43 @@
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.db.models import Device, UsageLog, utcnow
 from app.routers import ai as ai_router
+
+
+@pytest.mark.parametrize("question", ["hi", "hello"])
+def test_parent_ai_greetings_return_one_short_sentence_without_gemini(
+    client: TestClient,
+    monkeypatch,
+    question: str,
+) -> None:
+    family = _create_family(client, f"greeting-{question}")
+
+    def unexpected_gemini_client(*_args, **_kwargs):
+        raise AssertionError("greetings should not call Gemini")
+
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini-key")
+    monkeypatch.setattr(ai_router, "is_ai_engine_enabled", lambda _session: True)
+    monkeypatch.setattr(ai_router.httpx, "Client", unexpected_gemini_client)
+    response = client.post(
+        "/ai/parent/ask",
+        json={
+            "child_user_id": family["child_id"],
+            "question": question,
+            "mode": "CUSTOM",
+        },
+        headers=family["parent_headers"],
+    )
+
+    assert response.status_code == 200
+    answer = response.json()["answer"]
+    assert answer
+    assert sum(answer.count(mark) for mark in ".!?") == 1
+    assert response.json()["source"] == "fallback"
 
 
 def _create_family(client: TestClient, suffix: str) -> dict[str, Any]:

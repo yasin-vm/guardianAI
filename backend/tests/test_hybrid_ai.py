@@ -8,10 +8,13 @@ from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.db.models import (
+    Alert,
+    FlaggedNotificationAlert,
     SystemLogAndConfig,
     UsageLog,
     User,
 )
+from app.routers import ai as ai_router
 from app.services.ai_engine import habit_summary_date
 from app.services.biomarkers import calculate_digital_biomarkers
 
@@ -433,3 +436,66 @@ def test_notification_layer2_falls_back_on_gemini_error(
     )
     assert response.status_code == 200
     assert response.json()["screening_layer"] == "keyword_rules"
+
+
+def test_duplicate_notification_screening_creates_one_alert_and_one_push(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    family = _family(client, "notification-dedupe")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    pushed: list[dict[str, Any]] = []
+
+    def record_push(*_args, **kwargs) -> None:
+        pushed.append(kwargs)
+
+    monkeypatch.setattr(ai_router, "send_family_notification", record_push)
+    payloads = [
+        {
+            "source_app": "WhatsApp",
+            "raw_text": "I will kill you",
+        },
+        {
+            "source_app": "com.whatsapp",
+            "raw_text": "  I   WILL KILL YOU  ",
+        },
+    ]
+    responses = [
+        client.post(
+            "/ai/notifications/screen",
+            json=payload,
+            headers=family["child_headers"],
+        )
+        for payload in payloads
+    ]
+
+    assert all(response.status_code == 200 for response in responses)
+    assert responses[0].json()["flagged"] is True
+    assert responses[1].json()["alert_id"] == responses[0].json()["alert_id"]
+    assert responses[1].json()["screening_layer"] == "duplicate"
+    assert len(pushed) == 1
+    assert pushed[0]["extra_data"]["child_id"] == str(family["child_id"])
+    assert pushed[0]["notification_tag"] == (
+        f"guardian-flagged-{responses[0].json()['alert_id']}"
+    )
+    assert len(
+        session.exec(
+            select(FlaggedNotificationAlert).where(
+                FlaggedNotificationAlert.child_user_id == family["child_id"]
+            )
+        ).all()
+    ) == 1
+    assert len(
+        session.exec(
+            select(Alert).where(
+                Alert.child_user_id == family["child_id"],
+                Alert.alert_type == "FLAGGED_NOTIFICATION",
+            )
+        ).all()
+    ) == 1

@@ -48,6 +48,7 @@ from app.services.ai_engine import (
     habit_summary_date,
     is_ai_engine_enabled,
     screen_and_store_notification,
+    short_greeting_reply,
     scrub_pii,
     study_chat_reply,
 )
@@ -803,7 +804,7 @@ def screen_child_notification(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Child must belong to a family to send safety alerts",
         )
-    flagged_alert, screening_layer = screen_and_store_notification(
+    flagged_alert, screening_layer, created = screen_and_store_notification(
         session,
         current_user,
         payload.source_app,
@@ -816,6 +817,16 @@ def screen_child_notification(
         return NotificationScreenRead(
             status="screened",
             flagged=False,
+            screening_layer=screening_layer,
+        )
+    if not created:
+        return NotificationScreenRead(
+            status="screened",
+            flagged=True,
+            alert_id=flagged_alert.id,
+            severity=flagged_alert.severity,
+            category=flagged_alert.category,
+            confidence=flagged_alert.confidence,
             screening_layer=screening_layer,
         )
     parent_alert = Alert(
@@ -840,6 +851,11 @@ def screen_child_notification(
         title=f"Safety Alert: {category_label}",
         body=f"Flagged content in {flagged_alert.source_app}. Tap to review.",
         data_type="FLAGGED_NOTIFICATION",
+        extra_data={
+            "child_id": str(current_user.id),
+            "alert_id": str(flagged_alert.id),
+        },
+        notification_tag=f"guardian-flagged-{flagged_alert.id}",
     )
     return NotificationScreenRead(
         status="screened",
@@ -1249,6 +1265,24 @@ def ask_parent_ai(
         )
         raise HTTPException(status_code=404, detail="Child not found")
 
+    greeting = short_greeting_reply(payload.question)
+    if greeting is not None:
+        record_audit_event(
+            session,
+            family_id=current_user.family_id,
+            actor_user_id=current_user.id,
+            child_user_id=child.id,
+            action="PARENT_AI_ASK",
+            resource="ai",
+            result=AuditResult.ALLOWED,
+        )
+        return ParentAiAskResponse(
+            answer=greeting,
+            mode=payload.mode,
+            source="fallback",
+            generated_at=utcnow().isoformat(),
+        )
+
     usage_ok = _has_child_consent(session, child.id, PermissionType.usage_summary)
     searches_ok = _has_child_consent(session, child.id, PermissionType.flagged_searches)
     notif_ok = _has_child_consent(session, child.id, PermissionType.notification_content)
@@ -1350,7 +1384,8 @@ def ask_parent_ai(
             "You are GuardianAI's calm, privacy-respecting parenting coach. "
             "Use ONLY the anonymized consent-bounded summary below. "
             "Never invent personal details, never reference GPS locations or phone numbers, "
-            "and keep your reply concise (2-4 short sentences or up to 3 brief bullet points)."
+            "Reply concisely in 2–4 short sentences unless the user explicitly asks "
+            "for detailed steps."
         )
         envelope = {
             "contents": [

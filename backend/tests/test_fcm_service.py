@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from _pytest.logging import LogCaptureFixture
@@ -23,6 +24,43 @@ def test_missing_firebase_credentials_are_a_logged_noop(
     fcm_service.send_fcm("test-token", data={"type": "SYNC_POLICIES"})
 
     assert "Firebase messaging disabled: credentials are not configured" in caplog.text
+
+
+def test_family_notification_forwards_alert_metadata_and_collapse_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    class Parent:
+        fcm_token = "parent-token"
+
+    def capture(token: str | None, **kwargs: Any) -> None:
+        sent.append({"token": token, **kwargs})
+
+    session = Mock()
+    session.exec.return_value.all.return_value = [Parent()]
+    monkeypatch.setattr(fcm_service, "send_fcm", capture)
+    fcm_service.send_family_notification(
+        session,
+        1,
+        title="Safety Alert",
+        body="A flagged message needs review.",
+        data_type="FLAGGED_NOTIFICATION",
+        extra_data={"child_id": "2", "alert_id": "3"},
+        notification_tag="guardian-flagged-3",
+    )
+
+    assert sent == [
+        {
+            "token": "parent-token",
+            "data": {"type": "FLAGGED_NOTIFICATION"},
+            "extra_data": {"child_id": "2", "alert_id": "3"},
+            "title": "Safety Alert",
+            "body": "A flagged message needs review.",
+            "android_channel_id": "guardian_safety_alerts_v2",
+            "notification_tag": "guardian-flagged-3",
+        }
+    ]
 
 
 def test_google_credentials_path_takes_precedence_and_uses_certificate_project(

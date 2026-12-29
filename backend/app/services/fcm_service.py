@@ -52,9 +52,11 @@ def send_fcm(
     token: str | None,
     *,
     data: dict[str, str],
+    extra_data: dict[str, str] | None = None,
     title: str | None = None,
     body: str | None = None,
     android_channel_id: str | None = None,
+    notification_tag: str | None = None,
 ) -> None:
     """Send an Android high-priority message; missing config is a safe no-op."""
     if not token:
@@ -71,13 +73,14 @@ def send_fcm(
                 priority="max",
                 default_sound=True,
                 default_vibrate_timings=True,
+                tag=notification_tag,
             )
             if android_channel_id is not None
             else None
         )
         message = messaging.Message(
             token=token,
-            data=data,
+            data={**data, **(extra_data or {})},
             android=messaging.AndroidConfig(
                 priority="high",
                 notification=android_notification,
@@ -108,6 +111,8 @@ def send_family_notification(
     title: str,
     body: str,
     data_type: str,
+    extra_data: dict[str, str] | None = None,
+    notification_tag: str | None = None,
 ) -> None:
     parents = session.exec(
         select(User).where(
@@ -119,6 +124,7 @@ def send_family_notification(
         send_fcm(
             parent.fcm_token,
             data={"type": data_type},
+            extra_data=extra_data,
             title=title,
             body=body,
             android_channel_id=(
@@ -138,6 +144,7 @@ def send_family_notification(
                 }
                 else "guardian_safety_alerts_v2"
             ),
+            notification_tag=notification_tag,
         )
 
 

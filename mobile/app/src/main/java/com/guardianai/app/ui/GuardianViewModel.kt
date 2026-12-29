@@ -117,10 +117,16 @@ import com.guardianai.app.sync.UsageSyncRepository
 import com.guardianai.app.sync.UsageCollectionService
 import com.guardianai.app.sync.syncChildPoliciesToCache
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -151,6 +157,25 @@ import kotlinx.coroutines.sync.withLock
 
 private const val LOCATION_FIX_TIMEOUT_MILLIS = 8_000L
 private const val MAX_LAST_KNOWN_AGE_MILLIS = 2 * 60 * 1_000L
+private const val PARENT_DASHBOARD_CACHE_NAME = "guardian_parent_dashboard_cache"
+private val parentDashboardCacheJson = Json { ignoreUnknownKeys = true }
+
+@Serializable
+private data class ParentDashboardSnapshot(
+    val family: FamilyDetailsDto,
+    val selectedChildId: Int?,
+    val childUsage: UsageSummaryDto?,
+    val alerts: List<AlertDto>,
+)
+
+private data class ParentChildCoreReads(
+    val policies: List<AppPolicyDto>,
+    val childApps: List<ParentInstalledAppDto>,
+    val requests: List<com.guardianai.app.data.ChildRequestDto>,
+    val schedules: List<com.guardianai.app.data.ScheduleDto>,
+    val geofences: List<GeofenceDto>,
+    val sosEvents: List<SosEventDto>,
+)
 
 private fun currentUtcOffsetMinutes(): Int =
     TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
@@ -276,7 +301,66 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     init {
         GuardianNotificationListenerService.ensureBound(getApplication())
+        restoreParentDashboardSnapshot()
         _state.value.session?.let { activateSession(it) }
+    }
+
+    private fun restoreParentDashboardSnapshot() {
+        val session = _state.value.session?.takeIf { it.role == UserRole.PARENT } ?: return
+        val preferences = getApplication<Application>().getSharedPreferences(
+            PARENT_DASHBOARD_CACHE_NAME,
+            Context.MODE_PRIVATE,
+        )
+        val snapshotText = preferences.getString(session.userId.toString(), null) ?: return
+        try {
+            val snapshot = parentDashboardCacheJson.decodeFromString<ParentDashboardSnapshot>(
+                snapshotText,
+            )
+            val children = snapshot.family.members.filter { it.role == UserRole.CHILD }
+            val selectedChild = children.firstOrNull { it.id == snapshot.selectedChildId }
+                ?: children.firstOrNull()
+            _state.update { current ->
+                if (current.session?.userId != session.userId) {
+                    current
+                } else {
+                    current.copy(
+                        family = snapshot.family,
+                        selectedChild = selectedChild,
+                        selectedChildAgeGroup = selectedChild?.age_group ?: current.selectedChildAgeGroup,
+                        selectedChildInstantLocked =
+                            selectedChild?.instant_locked ?: current.selectedChildInstantLocked,
+                        childUsage = snapshot.childUsage?.takeIf {
+                            it.child_user_id == selectedChild?.id
+                        },
+                        alerts = snapshot.alerts,
+                    )
+                }
+            }
+        } catch (error: SerializationException) {
+            Log.w("GuardianViewModel", "Ignoring invalid cached parent dashboard snapshot", error)
+            preferences.edit().remove(session.userId.toString()).apply()
+        }
+    }
+
+    private fun persistParentDashboardSnapshot() {
+        val current = _state.value
+        val session = current.session?.takeIf { it.role == UserRole.PARENT } ?: return
+        val family = current.family ?: return
+        val snapshot = ParentDashboardSnapshot(
+            family = family,
+            selectedChildId = current.selectedChild?.id,
+            childUsage = current.childUsage?.takeIf {
+                it.child_user_id == current.selectedChild?.id
+            },
+            alerts = current.alerts,
+        )
+        val preferences = getApplication<Application>().getSharedPreferences(
+            PARENT_DASHBOARD_CACHE_NAME,
+            Context.MODE_PRIVATE,
+        )
+        preferences.edit()
+            .putString(session.userId.toString(), parentDashboardCacheJson.encodeToString(snapshot))
+            .apply()
     }
 
     fun signIn(email: String, password: String) = runAction {
@@ -567,15 +651,20 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 },
             )
         }
-        selected?.let {
-            loadParentChildData(
-                it,
-                skipConsentPausedReads = skipConsentPausedReads,
-                preserveMessage = preserveMessage,
-            )
+        persistParentDashboardSnapshot()
+        coroutineScope {
+            val alertsRequest = async { container.api.getAlerts() }
+            selected?.let {
+                loadParentChildData(
+                    it,
+                    skipConsentPausedReads = skipConsentPausedReads,
+                    preserveMessage = preserveMessage,
+                )
+            }
+            val alerts = alertsRequest.await()
+            _state.update { it.copy(alerts = alerts) }
+            persistParentDashboardSnapshot()
         }
-        val alerts = container.api.getAlerts()
-        _state.update { it.copy(alerts = alerts) }
     }
 
     fun setParentDashboardActive(active: Boolean) {
@@ -2752,6 +2841,19 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private suspend fun <T> captureDashboardRead(request: suspend () -> T): Result<T> =
+        try {
+            Result.success(request())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: HttpException) {
+            Result.failure(error)
+        } catch (error: IOException) {
+            Result.failure(error)
+        } catch (error: SerializationException) {
+            Result.failure(error)
+        }
+
     private fun notifyForActiveSos(sosEvents: List<SosEventDto>) {
         unnotifiedActiveSosIds(sosEvents, notifiedActiveSosIds).forEach { sosId ->
             if (GuardianMessagingService.showLocalSosNotification(getApplication(), sosId)) {
@@ -2768,17 +2870,15 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         skipConsentPausedReads: Boolean = false,
         preserveMessage: Boolean = false,
     ) {
-        val policies = container.api.getChildPolicies(child.id)
-        val childApps = container.api.getChildApps(child.id)
-        val requests = container.api.getChildRequests(child.id)
-        val schedules = container.api.getSchedules(child.id)
-        val geofences = container.api.getChildGeofences(child.id)
-        val sosEvents = container.api.getChildSosEvents(child.id)
-        notifyForActiveSos(sosEvents)
-        _state.update { it.copy(selectedChildAgeGroup = child.age_group, selectedChildInstantLocked = child.instant_locked,
-            childRequests = requests, childSchedules = schedules,
-            selectedChildGeofences = geofences, selectedChildSosEvents = sosEvents) }
         val currentState = _state.value
+        var coreReads = ParentChildCoreReads(
+            policies = currentState.policies,
+            childApps = currentState.childApps,
+            requests = currentState.childRequests,
+            schedules = currentState.childSchedules,
+            geofences = currentState.selectedChildGeofences,
+            sosEvents = currentState.selectedChildSosEvents,
+        )
         val skipPausedReads = skipConsentPausedReads &&
             currentState.selectedChild?.id == child.id
         val fetchUsage = !skipPausedReads || !currentState.usagePausedByConsent
@@ -2788,320 +2888,319 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         val fetchHabitInsight = !skipPausedReads || !currentState.parentHabitPausedByConsent
         val fetchFlaggedNotifications =
             !skipPausedReads || !currentState.flaggedNotificationsPausedByConsent
-        var usage: UsageSummaryDto? = if (fetchUsage) null else currentState.childUsage
-        var location: LiveLocationDto? = if (fetchLocation) null else currentState.childLocation
+        var usage: UsageSummaryDto? = currentState.childUsage
+        var location: LiveLocationDto? = currentState.childLocation
         var usageError: Throwable? = null
         var locationError: Throwable? = null
         var usagePausedByConsent = !fetchUsage && currentState.usagePausedByConsent
         var locationPausedByConsent = !fetchLocation && currentState.locationPausedByConsent
-        var locationHistory: LocationHistoryResponseDto? =
-            if (fetchLocationHistory) null else currentState.locationHistory
+        var locationHistory: LocationHistoryResponseDto? = currentState.locationHistory
         var locationHistoryPausedByConsent =
             !fetchLocationHistory && currentState.locationHistoryPausedByConsent
         var sosPinStatus = currentState.sosPinStatus
-        var parentHabitInsight: ParentHabitInsightDto? =
-            if (fetchHabitInsight) null else currentState.parentHabitInsight
-        var parentDigitalBiomarkers: DigitalBiomarkersDto? =
-            if (fetchHabitInsight) null else currentState.parentDigitalBiomarkers
-        var parentAiRecommendations: List<AiRecommendationDto> =
-            if (fetchHabitInsight) emptyList() else currentState.parentAiRecommendations
-        var parentAiDisabled = if (fetchHabitInsight) false else currentState.parentAiDisabled
-        var flaggedNotifications: List<FlaggedNotificationDto> =
-            if (fetchFlaggedNotifications) emptyList() else currentState.flaggedNotifications
+        var parentHabitInsight: ParentHabitInsightDto? = currentState.parentHabitInsight
+        var parentDigitalBiomarkers: DigitalBiomarkersDto? = currentState.parentDigitalBiomarkers
+        var parentAiRecommendations = currentState.parentAiRecommendations
+        var parentAiDisabled = currentState.parentAiDisabled
+        var flaggedNotifications = currentState.flaggedNotifications
         var parentHabitPausedByConsent =
             !fetchHabitInsight && currentState.parentHabitPausedByConsent
         var flaggedNotificationsPausedByConsent =
             !fetchFlaggedNotifications && currentState.flaggedNotificationsPausedByConsent
+        var parentFocusSummary = currentState.parentFocusSummary
+        var parentContractRules = currentState.contractRules
+        var parentWeeklyGoals = currentState.weeklyGoals
+        var parentAutonomyScore = currentState.parentAutonomyScore
+        var parentAutonomyPausedByConsent = false
+        var parentPaymentSummary = currentState.parentPaymentSummary
+        var parentHabitForecast = currentState.parentHabitForecast
+        var parentSetupLockEnabled = currentState.setupLockEnabled
+        var parentChildConsents = currentState.parentChildConsents
         var aiDataError: Throwable? = null
 
-        if (fetchUsage) {
-            val showUsageLoading = currentState.childUsage == null &&
-                !currentState.usagePausedByConsent &&
-                !preserveMessage
-            if (showUsageLoading) {
-                _state.update { state ->
-                    if (state.selectedChild?.id == child.id) {
-                        state.copy(parentUsageLoading = true)
-                    } else {
-                        state
-                    }
-                }
-            }
-            try {
-                usage = container.api.getUsage(
-                    child.id,
-                    ZonedDateTime.now(ZoneId.systemDefault()).offset.totalSeconds / 60,
-                )
-            } catch (error: HttpException) {
-                if (error.code() == 403) usagePausedByConsent = true else usageError = error
-            } catch (error: IOException) {
-                usageError = error
-            } catch (error: SerializationException) {
-                usageError = error
-            } finally {
-                if (showUsageLoading) {
-                    _state.update { state ->
-                        if (state.selectedChild?.id == child.id) {
-                            state.copy(parentUsageLoading = false)
-                        } else {
-                            state
-                        }
-                    }
+        val showUsageLoading = fetchUsage && currentState.childUsage == null &&
+            !currentState.usagePausedByConsent && !preserveMessage
+        if (showUsageLoading) {
+            _state.update { state ->
+                if (state.selectedChild?.id == child.id) {
+                    state.copy(parentUsageLoading = true)
+                } else {
+                    state
                 }
             }
         }
 
-        if (fetchLocation) {
-            try {
-                location = container.api.getLiveLocation(child.id)
-            } catch (error: HttpException) {
-                if (error.code() == 403) locationPausedByConsent = true else locationError = error
-            } catch (error: IOException) {
-                locationError = error
-            } catch (error: SerializationException) {
-                locationError = error
-            }
-        }
-
-        if (fetchLocationHistory) {
-            try {
-                locationHistory = container.api.getLocationHistory(child.id)
-            } catch (error: HttpException) {
-                if (error.code() == 403) {
-                    locationHistoryPausedByConsent = true
+        coroutineScope {
+            val tzOffsetMins = currentUtcOffsetMinutes()
+            val policiesRequest = async { container.api.getChildPolicies(child.id) }
+            val childAppsRequest = async { container.api.getChildApps(child.id) }
+            val requestsRequest = async { container.api.getChildRequests(child.id) }
+            val schedulesRequest = async { container.api.getSchedules(child.id) }
+            val geofencesRequest = async { container.api.getChildGeofences(child.id) }
+            val sosEventsRequest = async { container.api.getChildSosEvents(child.id) }
+            val usageRequest = if (fetchUsage) async {
+                captureDashboardRead {
+                    container.api.getUsage(child.id, tzOffsetMins)
                 }
-            } catch (_: IOException) {
-                locationHistory = null
-            } catch (_: SerializationException) {
-                locationHistory = null
+            } else {
+                null
             }
-        }
-
-        try {
-            sosPinStatus = container.api.getSosPinStatus()
-        } catch (_: HttpException) {
-            sosPinStatus = SosPinStatusDto()
-        } catch (_: IOException) {
-            sosPinStatus = SosPinStatusDto()
-        } catch (_: SerializationException) {
-            sosPinStatus = SosPinStatusDto()
-        }
-        var parentFocusSummary: FocusRewardsSummaryDto? = currentState.parentFocusSummary
-        try {
-            parentFocusSummary = withContext(Dispatchers.IO) {
-                container.api.getChildFocusSummary(child.id)
+            val locationRequest = if (fetchLocation) async {
+                captureDashboardRead { container.api.getLiveLocation(child.id) }
+            } else {
+                null
             }
-        } catch (_: HttpException) {
-            // Keep last known focus summary on transient failure.
-        } catch (_: IOException) {
-            // Keep last known focus summary when offline.
-        } catch (_: SerializationException) {
-            // Keep last known focus summary if response differs.
-        }
-        var parentContractRules: List<ContractRuleDto> = currentState.contractRules
-        try {
-            parentContractRules = withContext(Dispatchers.IO) {
-                container.api.getContractRules()
+            val locationHistoryRequest = if (fetchLocationHistory) async {
+                captureDashboardRead { container.api.getLocationHistory(child.id) }
+            } else {
+                null
             }
-        } catch (_: HttpException) {
-            // Keep last known rules on transient failure.
-        } catch (_: IOException) {
-            // Keep last known rules when offline.
-        } catch (_: SerializationException) {
-            // Keep last known rules if response differs.
-        }
-        var parentWeeklyGoals: List<WeeklyGoalDto> = currentState.weeklyGoals
-        try {
-            parentWeeklyGoals = withContext(Dispatchers.IO) {
-                container.api.getChildWeeklyGoals(child.id)
+            val sosPinRequest = async {
+                captureDashboardRead { container.api.getSosPinStatus() }
             }
-        } catch (_: HttpException) {
-            // Keep last known goals on transient failure.
-        } catch (_: IOException) {
-            // Keep last known goals when offline.
-        } catch (_: SerializationException) {
-            // Keep last known goals if response differs.
-        }
-        var parentAutonomyScore: AutonomyScoreDto? = currentState.parentAutonomyScore
-        var parentAutonomyPausedByConsent = false
-        try {
-            parentAutonomyScore = withContext(Dispatchers.IO) {
-                container.api.getChildAutonomyScore(child.id)
+            val focusSummaryRequest = async {
+                captureDashboardRead { container.api.getChildFocusSummary(child.id) }
             }
-        } catch (error: HttpException) {
-            if (error.code() == 403) {
-                parentAutonomyPausedByConsent = true
-                parentAutonomyScore = null
+            val contractRulesRequest = async {
+                captureDashboardRead { container.api.getContractRules() }
             }
-        } catch (_: IOException) {
-            // Keep last known score when offline.
-        } catch (_: SerializationException) {
-            // Keep last known score if response differs.
-        }
-        var parentPaymentSummary = currentState.parentPaymentSummary
-        try {
-            parentPaymentSummary = withContext(Dispatchers.IO) {
-                container.api.getChildPaymentLimits(child.id)
+            val weeklyGoalsRequest = async {
+                captureDashboardRead { container.api.getChildWeeklyGoals(child.id) }
             }
-        } catch (_: HttpException) {
-            // Keep last known summary on transient failure.
-        } catch (_: IOException) {
-            // Keep last known summary when offline.
-        } catch (_: SerializationException) {
-            // Keep last known summary if response differs.
-        }
-        var parentHabitForecast = currentState.parentHabitForecast
-        try {
+            val autonomyRequest = async {
+                captureDashboardRead { container.api.getChildAutonomyScore(child.id) }
+            }
+            val paymentSummaryRequest = async {
+                captureDashboardRead { container.api.getChildPaymentLimits(child.id) }
+            }
             val forecastTzOffsetMins =
                 java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
-            parentHabitForecast = withContext(Dispatchers.IO) {
-                container.api.getChildHabitForecast(child.id, forecastTzOffsetMins)
+            val habitForecastRequest = async {
+                captureDashboardRead {
+                    container.api.getChildHabitForecast(child.id, forecastTzOffsetMins)
+                }
             }
-        } catch (_: HttpException) {
-            parentHabitForecast = null
-        } catch (_: IOException) {
-            // Keep last known forecast when offline.
-        } catch (_: SerializationException) {
-            // Keep last known forecast if response differs.
-        }
-        var parentSetupLockEnabled = currentState.setupLockEnabled
-        try {
-            parentSetupLockEnabled = withContext(Dispatchers.IO) {
-                container.api.getChildSetupLock(child.id).setup_lock_enabled
+            val setupLockRequest = async {
+                captureDashboardRead { container.api.getChildSetupLock(child.id) }
             }
-        } catch (_: HttpException) {
-            // Keep last known flag on transient failure.
-        } catch (_: IOException) {
-            // Keep last known flag when offline.
-        } catch (_: SerializationException) {
-            // Keep last known flag if response differs.
-        }
-        var parentChildConsents = currentState.parentChildConsents
-        try {
-            parentChildConsents = withContext(Dispatchers.IO) {
-                container.api.getChildConsents(child.id)
+            val childConsentsRequest = async {
+                captureDashboardRead { container.api.getChildConsents(child.id) }
             }
-        } catch (_: HttpException) {
-            // Keep last known consents on transient failure.
-        } catch (_: IOException) {
-            // Keep last known consents when offline.
-        } catch (_: SerializationException) {
-            // Keep last known consents if response differs.
+            val habitInsightRequest = if (fetchHabitInsight) async {
+                captureDashboardRead {
+                    container.api.getChildHabitInsight(child.id, tzOffsetMins)
+                }
+            } else {
+                null
+            }
+            val biomarkersRequest = if (fetchHabitInsight) async {
+                captureDashboardRead {
+                    container.api.getChildDigitalBiomarkers(child.id, tzOffsetMins)
+                }
+            } else {
+                null
+            }
+            val recommendationsRequest = if (fetchHabitInsight) async {
+                captureDashboardRead { container.api.getChildAiRecommendations(child.id) }
+            } else {
+                null
+            }
+            val flaggedNotificationsRequest = if (fetchFlaggedNotifications) async {
+                captureDashboardRead { container.api.getFlaggedNotifications(child.id) }
+            } else {
+                null
+            }
+
+            coreReads = ParentChildCoreReads(
+                policies = policiesRequest.await(),
+                childApps = childAppsRequest.await(),
+                requests = requestsRequest.await(),
+                schedules = schedulesRequest.await(),
+                geofences = geofencesRequest.await(),
+                sosEvents = sosEventsRequest.await(),
+            )
+            usageRequest?.await()?.fold(
+                onSuccess = { usage = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        usagePausedByConsent = true
+                        usage = null
+                    } else {
+                        usageError = error
+                    }
+                },
+            )
+            locationRequest?.await()?.fold(
+                onSuccess = { location = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        locationPausedByConsent = true
+                        location = null
+                    } else {
+                        locationError = error
+                    }
+                },
+            )
+            locationHistoryRequest?.await()?.fold(
+                onSuccess = { locationHistory = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        locationHistoryPausedByConsent = true
+                        locationHistory = null
+                    }
+                },
+            )
+            sosPinRequest.await().onSuccess { sosPinStatus = it }
+            focusSummaryRequest.await().onSuccess { parentFocusSummary = it }
+            contractRulesRequest.await().onSuccess { parentContractRules = it }
+            weeklyGoalsRequest.await().onSuccess { parentWeeklyGoals = it }
+            autonomyRequest.await().fold(
+                onSuccess = { parentAutonomyScore = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        parentAutonomyPausedByConsent = true
+                        parentAutonomyScore = null
+                    }
+                },
+            )
+            paymentSummaryRequest.await().onSuccess { parentPaymentSummary = it }
+            habitForecastRequest.await().fold(
+                onSuccess = { parentHabitForecast = it },
+                onFailure = { error ->
+                    if (error is HttpException) parentHabitForecast = null
+                },
+            )
+            setupLockRequest.await().onSuccess {
+                parentSetupLockEnabled = it.setup_lock_enabled
+            }
+            childConsentsRequest.await().onSuccess { parentChildConsents = it }
+
+            habitInsightRequest?.await()?.fold(
+                onSuccess = { parentHabitInsight = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        parentHabitPausedByConsent = true
+                        parentHabitInsight = null
+                        parentDigitalBiomarkers = null
+                        parentAiRecommendations = emptyList()
+                    } else if (error is HttpException && error.code() == 503) {
+                        parentAiDisabled = true
+                    } else {
+                        aiDataError = error
+                    }
+                },
+            )
+            biomarkersRequest?.await()?.fold(
+                onSuccess = { parentDigitalBiomarkers = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        parentHabitPausedByConsent = true
+                        parentHabitInsight = null
+                        parentDigitalBiomarkers = null
+                        parentAiRecommendations = emptyList()
+                    } else if (error is HttpException && error.code() == 503) {
+                        parentAiDisabled = true
+                    } else if (aiDataError == null) {
+                        aiDataError = error
+                    }
+                },
+            )
+            recommendationsRequest?.await()?.fold(
+                onSuccess = { parentAiRecommendations = it },
+                onFailure = { error ->
+                    if (error is HttpException && error.code() == 403) {
+                        parentHabitPausedByConsent = true
+                        parentHabitInsight = null
+                        parentDigitalBiomarkers = null
+                        parentAiRecommendations = emptyList()
+                    } else if (error is HttpException && error.code() == 503) {
+                        parentAiDisabled = true
+                    } else if (aiDataError == null) {
+                        aiDataError = error
+                    }
+                },
+            )
+            flaggedNotificationsRequest?.await()?.fold(
+                onSuccess = { flaggedNotifications = it },
+                onFailure = { error ->
+                    if (
+                        error is HttpException &&
+                        consentGatedAccessForHttpCode(error.code()) ==
+                        ConsentGatedAccess.HIDDEN_BY_PRIVACY
+                    ) {
+                        flaggedNotificationsPausedByConsent = true
+                        flaggedNotifications = emptyList()
+                    } else if (aiDataError == null) {
+                        aiDataError = error
+                    }
+                },
+            )
         }
 
-        if (fetchHabitInsight) {
-            try {
-                parentHabitInsight = container.api.getChildHabitInsight(
-                    child.id,
-                    currentUtcOffsetMinutes(),
+        notifyForActiveSos(coreReads.sosEvents)
+        _state.update {
+            if (it.selectedChild?.id != child.id) {
+                it
+            } else {
+                it.copy(
+                    selectedChildAgeGroup = child.age_group,
+                    selectedChildInstantLocked = child.instant_locked,
+                    childRequests = coreReads.requests,
+                    childSchedules = coreReads.schedules,
+                    selectedChildGeofences = coreReads.geofences,
+                    selectedChildSosEvents = coreReads.sosEvents,
                 )
-            } catch (error: HttpException) {
-                if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
-                    parentHabitPausedByConsent = true
-                } else if (error.code() == 503) {
-                    parentAiDisabled = true
+            }
+        }
+
+        if (showUsageLoading) {
+            _state.update { state ->
+                if (state.selectedChild?.id == child.id) {
+                    state.copy(parentUsageLoading = false)
                 } else {
-                    aiDataError = error
+                    state
                 }
-            } catch (error: IOException) {
-                aiDataError = error
-            } catch (error: SerializationException) {
-                aiDataError = error
-            }
-        }
-
-        if (fetchHabitInsight && !parentHabitPausedByConsent && !parentAiDisabled) {
-            try {
-                parentDigitalBiomarkers = container.api.getChildDigitalBiomarkers(
-                    child.id,
-                    currentUtcOffsetMinutes(),
-                )
-            } catch (error: HttpException) {
-                if (error.code() == 403) {
-                    parentHabitPausedByConsent = true
-                } else if (error.code() == 503) {
-                    parentAiDisabled = true
-                } else if (aiDataError == null) {
-                    aiDataError = error
-                }
-            } catch (error: IOException) {
-                if (aiDataError == null) aiDataError = error
-            } catch (error: SerializationException) {
-                if (aiDataError == null) aiDataError = error
-            }
-        }
-
-        if (fetchHabitInsight && !parentHabitPausedByConsent && !parentAiDisabled) {
-            try {
-                parentAiRecommendations = container.api.getChildAiRecommendations(child.id)
-            } catch (error: HttpException) {
-                if (error.code() == 403) {
-                    parentHabitPausedByConsent = true
-                } else if (error.code() == 503) {
-                    parentAiDisabled = true
-                } else if (aiDataError == null) {
-                    aiDataError = error
-                }
-            } catch (error: IOException) {
-                if (aiDataError == null) aiDataError = error
-            } catch (error: SerializationException) {
-                if (aiDataError == null) aiDataError = error
-            }
-        }
-
-        if (fetchFlaggedNotifications) {
-            try {
-                flaggedNotifications = container.api.getFlaggedNotifications(child.id)
-            } catch (error: HttpException) {
-                if (consentGatedAccessForHttpCode(error.code()) == ConsentGatedAccess.HIDDEN_BY_PRIVACY) {
-                    flaggedNotificationsPausedByConsent = true
-                } else if (aiDataError == null) {
-                    aiDataError = error
-                }
-            } catch (error: IOException) {
-                if (aiDataError == null) aiDataError = error
-            } catch (error: SerializationException) {
-                if (aiDataError == null) aiDataError = error
             }
         }
 
         _state.update {
-            it.copy(
-                childUsage = usage,
-                parentUsageLoading = if (it.selectedChild?.id == child.id) {
-                    false
-                } else {
-                    it.parentUsageLoading
-                },
-                childLocation = location,
-                locationHistory = locationHistory,
-                locationHistoryPausedByConsent = locationHistoryPausedByConsent,
-                sosPinStatus = sosPinStatus,
-                policies = policies,
-                childApps = childApps,
-                usagePausedByConsent = usagePausedByConsent,
-                locationPausedByConsent = locationPausedByConsent,
-                parentHabitInsight = parentHabitInsight,
-                parentDigitalBiomarkers = parentDigitalBiomarkers,
-                parentAiRecommendations = parentAiRecommendations,
-                parentAiDisabled = parentAiDisabled,
-                flaggedNotifications = flaggedNotifications,
-                parentHabitPausedByConsent = parentHabitPausedByConsent,
-                flaggedNotificationsPausedByConsent = flaggedNotificationsPausedByConsent,
-                selectedChildGeofences = geofences,
-                selectedChildSosEvents = sosEvents,
-                parentFocusSummary = parentFocusSummary,
-                contractRules = parentContractRules,
-                weeklyGoals = parentWeeklyGoals,
-                parentAutonomyScore = parentAutonomyScore,
-                parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
-                parentPaymentSummary = parentPaymentSummary,
-                parentHabitForecast = parentHabitForecast,
-                setupLockEnabled = parentSetupLockEnabled,
-                parentChildConsents = parentChildConsents,
-                message = if (preserveMessage) it.message else null,
-            )
+            if (it.selectedChild?.id != child.id) {
+                it
+            } else {
+                it.copy(
+                    childUsage = usage,
+                    parentUsageLoading = false,
+                    childLocation = location,
+                    locationHistory = locationHistory,
+                    locationHistoryPausedByConsent = locationHistoryPausedByConsent,
+                    sosPinStatus = sosPinStatus,
+                    policies = coreReads.policies,
+                    childApps = coreReads.childApps,
+                    usagePausedByConsent = usagePausedByConsent,
+                    locationPausedByConsent = locationPausedByConsent,
+                    parentHabitInsight = parentHabitInsight,
+                    parentDigitalBiomarkers = parentDigitalBiomarkers,
+                    parentAiRecommendations = parentAiRecommendations,
+                    parentAiDisabled = parentAiDisabled,
+                    flaggedNotifications = flaggedNotifications,
+                    parentHabitPausedByConsent = parentHabitPausedByConsent,
+                    flaggedNotificationsPausedByConsent = flaggedNotificationsPausedByConsent,
+                    selectedChildGeofences = coreReads.geofences,
+                    selectedChildSosEvents = coreReads.sosEvents,
+                    parentFocusSummary = parentFocusSummary,
+                    contractRules = parentContractRules,
+                    weeklyGoals = parentWeeklyGoals,
+                    parentAutonomyScore = parentAutonomyScore,
+                    parentAutonomyPausedByConsent = parentAutonomyPausedByConsent,
+                    parentPaymentSummary = parentPaymentSummary,
+                    parentHabitForecast = parentHabitForecast,
+                    setupLockEnabled = parentSetupLockEnabled,
+                    parentChildConsents = parentChildConsents,
+                    message = if (preserveMessage) it.message else null,
+                )
+            }
         }
+        persistParentDashboardSnapshot()
 
         usageError?.let { throw it }
         locationError?.let { throw it }

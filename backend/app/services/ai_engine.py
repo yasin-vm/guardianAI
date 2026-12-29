@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -26,6 +27,23 @@ from app.db.models import (
 )
 
 logger = logging.getLogger(__name__)
+_notification_dedupe_lock = threading.Lock()
+_NOTIFICATION_DEDUPE_WINDOW = timedelta(seconds=20)
+
+SHORT_GREETING_MESSAGES = {
+    "hi": "Hi, I’m here to help.",
+    "hii": "Hi, I’m here to help.",
+    "hello": "Hello, I’m here to help.",
+    "hey": "Hey, I’m here to help.",
+    "yo": "Hey, I’m here to help.",
+    "good morning": "Good morning, I’m here to help.",
+    "good afternoon": "Good afternoon, I’m here to help.",
+    "good evening": "Good evening, I’m here to help.",
+    "thanks": "You’re welcome, happy to help.",
+    "thank you": "You’re welcome, happy to help.",
+    "ok": "Sounds good, I’m here if you need me.",
+    "okay": "Sounds good, I’m here if you need me.",
+}
 
 
 EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\w.-])", re.I)
@@ -117,6 +135,16 @@ def scrub_pii(text: str, names: Iterable[str] = ()) -> str:
             flags=re.IGNORECASE,
         )
     return re.sub(r"\s+", " ", scrubbed).strip()
+
+
+def short_greeting_reply(message: str, *, child: bool = False) -> str | None:
+    """Return a short deterministic response for an exact greeting or acknowledgement."""
+    normalized = re.sub(r"[^\w]+", " ", message.casefold()).strip()
+    if normalized not in SHORT_GREETING_MESSAGES:
+        return None
+    if child and normalized in {"hi", "hii", "hello", "hey", "yo"}:
+        return "Hi, what would you like to study today?"
+    return SHORT_GREETING_MESSAGES[normalized]
 
 
 def screen_notification_preview(
@@ -460,11 +488,8 @@ def _gemini_study_chat(
             "You are a private, supportive study tutor for a child.",
             _study_chat_age_instruction(age_group),
             _study_chat_mode_instruction(tutor_mode),
-            "Match your reply length to the message: for greetings or casual "
-            "check-ins (such as 'hi', 'hello', 'thanks'), respond warmly and "
-            "naturally in 1-2 short sentences; for study questions, keep the "
-            "reply concise and helpful in 3-6 lines max unless the student asks "
-            "for step-by-step detail. Keep every reply under about 150 words. "
+            "Reply concisely in 2–4 short sentences unless the user explicitly "
+            "asks for detailed steps. Keep the reply under about 150 words. "
             "Refuse unsafe or inappropriate requests kindly. Do not ask for or "
             "reveal private personal information.",
             "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, or "
@@ -482,7 +507,7 @@ def _gemini_study_chat(
     gemini_payload: dict[str, Any] = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
         "contents": contents,
-        "generationConfig": {"maxOutputTokens": 512, "temperature": 0.4},
+        "generationConfig": {"maxOutputTokens": 256, "temperature": 0.4},
     }
     metadata = {
         "task": "child_study_chat",
@@ -558,6 +583,16 @@ def study_chat_reply(
             ),
             ai_source="safety_support",
             safety_flagged=True,
+            tutor_mode="direct_chat",
+            next_hint_level=1,
+        )
+
+    greeting = short_greeting_reply(scrubbed_message, child=True)
+    if greeting is not None:
+        return StudyChatReply(
+            reply=greeting,
+            ai_source="rule_fallback",
+            safety_flagged=False,
             tutor_mode="direct_chat",
             next_hint_level=1,
         )
@@ -955,10 +990,17 @@ def screen_and_store_notification(
     raw_text: str,
     family_names: Iterable[str] = (),
     allow_gemini: bool = True,
-) -> tuple[FlaggedNotificationAlert | None, str]:
+) -> tuple[FlaggedNotificationAlert | None, str, bool]:
     """Screen an already-consented preview; persist only the scrubbed excerpt."""
+    names = tuple(family_names)
+    excerpt = scrub_pii(raw_text, names)[:500]
+    if child.id is not None:
+        existing = _find_recent_notification_alert(session, child.id, excerpt)
+        if existing is not None:
+            return existing, "duplicate", False
+
     flagged, severity, category, confidence, excerpt = screen_notification_preview(
-        source_app, raw_text, family_names
+        source_app, raw_text, names
     )
     screening_layer = "keyword_rules"
     if not flagged and child.id is not None and allow_gemini:
@@ -979,19 +1021,51 @@ def screen_and_store_notification(
                 flagged = True
                 screening_layer = "gemini_layer2"
     if not flagged or severity is None or category is None or child.id is None:
-        return None, screening_layer
-    cleaned_source = scrub_pii(source_app, family_names)[:120] or "Unknown app"
-    alert = FlaggedNotificationAlert(
-        child_user_id=child.id,
-        source_app=cleaned_source,
-        scrubbed_excerpt=excerpt,
-        severity=severity,
-        category=category,
-        confidence=confidence,
-        parent_ack=False,
-        created_at=utcnow(),
+        return None, screening_layer, False
+    cleaned_source = scrub_pii(source_app, names)[:120] or "Unknown app"
+    with _notification_dedupe_lock:
+        existing = _find_recent_notification_alert(session, child.id, excerpt)
+        if existing is not None:
+            return existing, "duplicate", False
+        alert = FlaggedNotificationAlert(
+            child_user_id=child.id,
+            source_app=cleaned_source,
+            scrubbed_excerpt=excerpt,
+            severity=severity,
+            category=category,
+            confidence=confidence,
+            parent_ack=False,
+            created_at=utcnow(),
+        )
+        session.add(alert)
+        session.commit()
+        session.refresh(alert)
+    return alert, screening_layer, True
+
+
+def _find_recent_notification_alert(
+    session: Session,
+    child_user_id: int,
+    excerpt: str,
+) -> FlaggedNotificationAlert | None:
+    normalized_excerpt = " ".join(excerpt.casefold().split())
+    if not normalized_excerpt:
+        return None
+    cutoff = utcnow() - _NOTIFICATION_DEDUPE_WINDOW
+    recent = session.exec(
+        select(FlaggedNotificationAlert)
+        .where(
+            FlaggedNotificationAlert.child_user_id == child_user_id,
+            FlaggedNotificationAlert.created_at >= cutoff,
+        )
+        .order_by(FlaggedNotificationAlert.created_at.desc())
+    ).all()
+    return next(
+        (
+            alert
+            for alert in recent
+            if " ".join(alert.scrubbed_excerpt.casefold().split())
+            == normalized_excerpt
+        ),
+        None,
     )
-    session.add(alert)
-    session.commit()
-    session.refresh(alert)
-    return alert, screening_layer

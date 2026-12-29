@@ -116,6 +116,29 @@ def _install_gemini_mock(
     monkeypatch.setattr(ai_engine.httpx, "Client", FakeClient)
 
 
+@pytest.mark.parametrize("message", ["hi", "hello"])
+def test_study_chat_greetings_return_one_short_sentence_without_gemini(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+) -> None:
+    family = _family(client, f"greeting-{message}")
+    captured_payloads: list[dict[str, Any]] = []
+    _install_gemini_mock(monkeypatch, captured_payloads)
+
+    response = client.post(
+        "/ai/study-chat/my",
+        json={"message": message},
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert sum(result["reply"].count(mark) for mark in ".!?") == 1
+    assert result["ai_source"] == "rule_fallback"
+    assert captured_payloads == []
+
+
 def test_study_chat_is_child_only_for_parent_and_admin(
     client: TestClient,
     session: Session,
@@ -230,7 +253,8 @@ def test_study_chat_socratic_progression(
     assert result["next_hint_level"] == next_hint_level
     system_instruction = captured_payloads[0]["systemInstruction"]["parts"][0]["text"]
     assert prompt_fragment in system_instruction
-    assert captured_payloads[0]["generationConfig"]["maxOutputTokens"] == 512
+    assert captured_payloads[0]["generationConfig"]["maxOutputTokens"] == 256
+    assert "Reply concisely in 2–4 short sentences unless the user explicitly asks for detailed steps." in system_instruction
     assert (
         "Reply in plain text only. Do NOT use LaTeX ($...$), backticks, or "
         "Markdown bold/italic symbols (** or *)."
@@ -598,13 +622,13 @@ def test_study_chat_rejects_invalid_request_shapes(
     assert response.status_code == 422
 
 
-def test_study_chat_accepts_short_greeting_with_long_history_and_sets_length_prompt(
+def test_study_chat_greeting_with_long_history_still_skips_gemini(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     family = _family(client, "greetinglong")
     captured_payloads: list[dict[str, Any]] = []
-    _install_gemini_mock(monkeypatch, captured_payloads, reply="Hi! What would you like to study today?")
+    _install_gemini_mock(monkeypatch, captured_payloads)
 
     response = client.post(
         "/ai/study-chat/my",
@@ -619,7 +643,6 @@ def test_study_chat_accepts_short_greeting_with_long_history_and_sets_length_pro
         headers=family["child_headers"],
     )
     assert response.status_code == 200, response.text
-    assert response.json()["reply"] == "Hi! What would you like to study today?"
-    system_text = captured_payloads[0]["systemInstruction"]["parts"][0]["text"]
-    assert "1-2 short sentences" in system_text
-    assert "3-6 lines max" in system_text
+    assert response.json()["reply"] == "Hi, what would you like to study today?"
+    assert response.json()["ai_source"] == "rule_fallback"
+    assert captured_payloads == []
