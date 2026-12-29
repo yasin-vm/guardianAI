@@ -50,12 +50,12 @@ class PaymentGuardActivity : ComponentActivity() {
         val mode = intent.getStringExtra(EXTRA_MODE).orEmpty().ifBlank { "APPROVAL_REQUIRED" }
         val limitReached = intent.getBooleanExtra(EXTRA_LIMIT_REACHED, false)
         if (PaymentGuardStore.isTemporarilyApproved(this, sourceApp)) {
-            finish()
+            returnToApprovedApp(sourceApp)
             return
         }
         lifecycleScope.launch {
             PaymentGuardStore.approvalFlow.collect { approvedPackage ->
-                if (approvedPackage == sourceApp) finish()
+                if (approvedPackage == sourceApp) returnToApprovedApp(sourceApp)
             }
         }
 
@@ -100,6 +100,17 @@ class PaymentGuardActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private fun returnToApprovedApp(packageName: String) {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+        } else {
+            moveTaskToBack(true)
+        }
+        finish()
     }
 
     companion object {

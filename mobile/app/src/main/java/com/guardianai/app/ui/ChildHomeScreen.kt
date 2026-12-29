@@ -51,7 +51,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -108,6 +107,7 @@ import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.studyPlanSourceLabel
 import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
+import com.guardianai.app.sync.DeviceWatchdog
 import com.guardianai.app.sync.PhysicalWellbeingMonitor
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
@@ -132,7 +132,7 @@ private val childDestinations = listOf(
     ChildDestination("Setup", Icons.Default.Settings),
 )
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChildHomeScreen(
     state: GuardianUiState,
@@ -150,6 +150,8 @@ fun ChildHomeScreen(
         onDispose { physicalWellbeingMonitor?.stop() }
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var isInStudyBuddy by rememberSaveable { mutableStateOf(false) }
+    var usageAccessWasGranted by remember(context) { mutableStateOf(UsageAccess.isGranted(context)) }
     LaunchedEffect(openFocusNonce) {
         if (openFocusNonce > 0L) {
             selectedTab = 1
@@ -180,6 +182,14 @@ fun ChildHomeScreen(
         )
     }
     val activeTab = selectedTab.coerceIn(0, destinations.lastIndex)
+    LaunchedEffect(activeTab) {
+        if (activeTab != 1) isInStudyBuddy = false
+    }
+    val checkUsageAccessRevoked = {
+        val usageAccessGranted = UsageAccess.isGranted(context)
+        if (usageAccessWasGranted && !usageAccessGranted) DeviceWatchdog.checkNow(context)
+        usageAccessWasGranted = usageAccessGranted
+    }
     val sosLocationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
@@ -219,9 +229,11 @@ fun ChildHomeScreen(
     }
     LaunchedEffect(lifecycleOwner, viewModel) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            checkUsageAccessRevoked()
             viewModel.refreshWatchdogStatus()
             while (true) {
                 delay(15_000L)
+                checkUsageAccessRevoked()
                 viewModel.refreshWatchdogStatus()
             }
         }
@@ -325,7 +337,7 @@ fun ChildHomeScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            if (!isInStudyBuddy) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 destinations.forEachIndexed { index, destination ->
                     NavigationBarItem(
                         selected = activeTab == index,
@@ -365,7 +377,9 @@ fun ChildHomeScreen(
                         onRefresh = onRefreshChild,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        StudyHubScreen(state, viewModel, physicalWellbeingMonitor)
+                        StudyHubScreen(state, viewModel, physicalWellbeingMonitor) {
+                            isInStudyBuddy = it
+                        }
                     }
                     !isKidsTier && tab == 2 ->
                         PrivacyConsentScreen(state, viewModel, batteryExempt)
@@ -806,8 +820,12 @@ private fun MyUsageScreen(
 private fun StudyHubScreen(
     state: GuardianUiState, viewModel: GuardianViewModel,
     physicalWellbeingMonitor: PhysicalWellbeingMonitor?,
+    onStudyBuddyOpenChange: (Boolean) -> Unit,
 ) {
     var activeSection by rememberSaveable { mutableStateOf(StudyHubSection.MENU) }
+    LaunchedEffect(activeSection) {
+        onStudyBuddyOpenChange(activeSection == StudyHubSection.STUDY_BUDDY)
+    }
     val activeFocus = state.childFocusSummary?.active_session
     val goalsCount = state.weeklyGoals.size
     val rulesCount = state.contractRules.size

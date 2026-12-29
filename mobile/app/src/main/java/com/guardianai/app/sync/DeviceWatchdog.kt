@@ -20,6 +20,12 @@ object DeviceWatchdog {
     private const val PREFERENCES = "guardian_device_watchdog"
     private const val CLOCK_TAMPER_THRESHOLD_MS = 120_000L
 
+    fun checkNow(context: Context) {
+        val appContext = context.applicationContext
+        inspect(appContext)
+        TelemetryWork.syncNow(appContext)
+    }
+
     fun inspect(context: Context): List<PendingWatchdogEvent> {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val usageEnabled = UsageAccess.isGranted(context)

@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.guardianai.app.GuardianApplication
 import com.guardianai.app.sync.UsageSyncRepository
+import com.guardianai.app.sync.DeviceWatchdog
 import com.guardianai.app.ui.BlockedAppActivity
 import com.guardianai.app.ui.GuidedSetupLockActivity
 import com.guardianai.app.ui.MainActivity
@@ -45,6 +46,13 @@ class GuardianAccessibilityService : AccessibilityService() {
         Log.d(BLOCK_LOG_TAG, "AccessibilityService connected; starting rule observer.")
         ensureRuleObserver()
         ensurePolicySignalObserver()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (!AccessibilityMonitor.isEnabled(applicationContext)) {
+            DeviceWatchdog.checkNow(applicationContext)
+        }
+        return super.onUnbind(intent)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
