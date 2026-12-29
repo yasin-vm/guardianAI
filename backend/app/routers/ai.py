@@ -1385,7 +1385,8 @@ def ask_parent_ai(
             "Use ONLY the anonymized consent-bounded summary below. "
             "Never invent personal details, never reference GPS locations or phone numbers, "
             "Reply concisely in 2–4 short sentences unless the user explicitly asks "
-            "for detailed steps."
+            "for detailed steps. Answer off-topic or short follow-ups casually and briefly; "
+            "cite screen-time or alert numbers only when relevant to the parent's question."
         )
         envelope = {
             "contents": [

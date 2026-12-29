@@ -1,0 +1,139 @@
+package com.guardianai.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.guardianai.app.data.PhysicalWellbeingGuard
+import com.guardianai.app.sync.PhysicalWellbeingMonitor
+import com.guardianai.app.sync.PhysicalWellbeingMonitorState
+import com.guardianai.app.ui.theme.GuardianCard
+import java.util.Locale
+
+@Composable
+fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
+    if (monitor == null) return
+    val state by monitor.state.collectAsState()
+
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                "Physical Wellbeing",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                batteryStatus(state),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                lightStatus(state),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Walking sensor: ${
+                    if (state.stepSensorAvailable) "Ready" else "Not available on this device"
+                }",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PhysicalWellbeingToggle(
+                "Charging / overheat",
+                state.enabledGuards.contains(PhysicalWellbeingGuard.CHARGING_OVERHEAT),
+            ) {
+                monitor.setEnabled(PhysicalWellbeingGuard.CHARGING_OVERHEAT, it)
+            }
+            PhysicalWellbeingToggle(
+                "Walking detection",
+                state.enabledGuards.contains(PhysicalWellbeingGuard.WALKING),
+            ) {
+                monitor.setEnabled(PhysicalWellbeingGuard.WALKING, it)
+            }
+            PhysicalWellbeingToggle(
+                "Dark-room light",
+                state.enabledGuards.contains(PhysicalWellbeingGuard.DARK_ROOM),
+            ) {
+                monitor.setEnabled(PhysicalWellbeingGuard.DARK_ROOM, it)
+            }
+            val remindersEnabled = REMINDER_GUARDS.all(state.enabledGuards::contains)
+            PhysicalWellbeingToggle(
+                "Eye / water / breathing reminders",
+                remindersEnabled,
+                monitor::setReminderGroupEnabled,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(onClick = { monitor.testNudge() }) {
+                    Text("Test nudge")
+                }
+                state.testNudgeStatus?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhysicalWellbeingToggle(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun batteryStatus(state: PhysicalWellbeingMonitorState): String {
+    val temperature = state.batteryTempCelsius?.let {
+        String.format(Locale.ROOT, "%.1f°C", it)
+    } ?: "Not available"
+    val charging = when (state.isCharging) {
+        true -> "Charging"
+        false -> "Not charging"
+        null -> "Checking"
+    }
+    return "Battery: $temperature · $charging"
+}
+
+private fun lightStatus(state: PhysicalWellbeingMonitorState): String {
+    if (!state.lightSensorAvailable) return "Light sensor: Not available on this device"
+    val reading = state.ambientLux?.let {
+        String.format(Locale.ROOT, "%.1f lux", it)
+    } ?: "Waiting for reading"
+    return "Light: $reading"
+}
+
+private val REMINDER_GUARDS = listOf(
+    PhysicalWellbeingGuard.EYE_REST,
+    PhysicalWellbeingGuard.WATER,
+    PhysicalWellbeingGuard.BREATHING,
+)

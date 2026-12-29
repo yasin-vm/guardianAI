@@ -214,6 +214,7 @@ data class GuardianUiState(
     val selectedChild: FamilyMemberDto? = null,
     val childUsage: UsageSummaryDto? = null,
     val parentUsageLoading: Boolean = false,
+    val parentDashboardStale: Boolean = false,
     val appDetailState: AppUsageDetailState? = null,
     val childLocation: LiveLocationDto? = null,
     val policies: List<AppPolicyDto> = emptyList(),
@@ -332,6 +333,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                         childUsage = snapshot.childUsage?.takeIf {
                             it.child_user_id == selectedChild?.id
                         },
+                        parentDashboardStale = snapshot.childUsage?.child_user_id == selectedChild?.id,
                         alerts = snapshot.alerts,
                     )
                 }
@@ -606,6 +608,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         skipConsentPausedReads: Boolean,
         preserveMessage: Boolean,
     ) {
+        _state.update { it.copy(parentDashboardStale = it.childUsage != null) }
         val family = container.api.getFamily()
         val children = family.members.filter { it.role == UserRole.CHILD }
         val selected = _state.value.selectedChild
@@ -620,6 +623,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 family = family,
                 selectedChild = selected,
+                parentDashboardStale = it.parentDashboardStale && !selectedChildChanged,
                 selectedChildAgeGroup = selected?.age_group ?: "PRETEEN_11_14",
                 selectedChildInstantLocked = selected?.instant_locked ?: false,
                 childUsage = if (selectedChildChanged) null else it.childUsage,
@@ -3169,6 +3173,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             } else {
                 it.copy(
                     childUsage = usage,
+                    parentDashboardStale = usageError != null || locationError != null || aiDataError != null,
                     parentUsageLoading = false,
                     childLocation = location,
                     locationHistory = locationHistory,

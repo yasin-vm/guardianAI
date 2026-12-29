@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -1589,9 +1591,14 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (!alert.is_read) {
-                                        TextButton(
+                                        FilledTonalButton(
+                                            modifier = Modifier.heightIn(min = 36.dp),
                                             onClick = { viewModel.markAlertRead(alert.id) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            colors = ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = Color(0xFFE6F7F2),
+                                                contentColor = Color(0xFF065F46),
+                                            ),
                                         ) {
                                             Text("Mark read", style = MaterialTheme.typography.labelMedium)
                                         }
@@ -1702,10 +1709,15 @@ private fun FlaggedNotificationCard(
                     modifier = Modifier.weight(1f),
                 )
                 if (!alert.parent_ack) {
-                    TextButton(
+                    FilledTonalButton(
+                        modifier = Modifier.heightIn(min = 36.dp),
                         onClick = { onAcknowledge(alert) },
                         enabled = !busy,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFFE6F7F2),
+                            contentColor = Color(0xFF065F46),
+                        ),
                     ) { Text("Acknowledge", style = MaterialTheme.typography.labelMedium) }
                 }
             }
@@ -2244,7 +2256,7 @@ private fun ParentFocusSummaryCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (activeApp != null) {
+                        if (activeApp != null && !state.parentDashboardStale) {
                             androidx.compose.material3.Surface(
                                 modifier = Modifier.size(7.dp),
                                 shape = CircleShape,
@@ -2254,14 +2266,18 @@ private fun ParentFocusSummaryCard(
                         Text(
                             activeApp?.let { app ->
                                 val label = app.app_name.ifBlank { app.package_name }
-                                "Using $label"
-                            } ?: "Idle / on Home",
+                                if (state.parentDashboardStale) "Last synced · $label" else "Using $label"
+                            } ?: if (state.parentDashboardStale) {
+                                "Last synced · Idle / on Home"
+                            } else {
+                                "Idle / on Home"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    activeApp?.let { app ->
+                    activeApp?.takeIf { !state.parentDashboardStale }?.let { app ->
                         val appDetail = formatActiveAppUsageDetail(
                             activePackage = app.package_name,
                             entries = state.childUsage?.entries.orEmpty(),

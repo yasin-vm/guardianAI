@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +53,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -107,6 +110,7 @@ import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.studyPlanSourceLabel
 import com.guardianai.app.sync.POLICY_SYNC_INTERVAL_MS
+import com.guardianai.app.sync.PhysicalWellbeingMonitor
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
@@ -130,7 +134,7 @@ private val childDestinations = listOf(
     ChildDestination("Setup", Icons.Default.Settings),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ChildHomeScreen(
     state: GuardianUiState,
@@ -139,6 +143,14 @@ fun ChildHomeScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val physicalWellbeingMonitor = remember(state.session?.userId, state.session?.role) {
+        state.session?.takeIf { it.role == UserRole.CHILD }
+            ?.let { PhysicalWellbeingMonitor(context.applicationContext, it.userId) }
+    }
+    DisposableEffect(physicalWellbeingMonitor) {
+        physicalWellbeingMonitor?.start()
+        onDispose { physicalWellbeingMonitor?.stop() }
+    }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openFocusNonce) {
         if (openFocusNonce > 0L) {
@@ -315,7 +327,7 @@ fun ChildHomeScreen(
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            if (!WindowInsets.isImeVisible) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 destinations.forEachIndexed { index, destination ->
                     NavigationBarItem(
                         selected = activeTab == index,
@@ -355,7 +367,7 @@ fun ChildHomeScreen(
                         onRefresh = onRefreshChild,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        StudyHubScreen(state, viewModel)
+                        StudyHubScreen(state, viewModel, physicalWellbeingMonitor)
                     }
                     !isKidsTier && tab == 2 ->
                         PrivacyConsentScreen(state, viewModel, batteryExempt)
@@ -793,7 +805,10 @@ private fun MyUsageScreen(
 }
 
 @Composable
-private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
+private fun StudyHubScreen(
+    state: GuardianUiState, viewModel: GuardianViewModel,
+    physicalWellbeingMonitor: PhysicalWellbeingMonitor?,
+) {
     var activeSection by rememberSaveable { mutableStateOf(StudyHubSection.MENU) }
     val activeFocus = state.childFocusSummary?.active_session
     val goalsCount = state.weeklyGoals.size
@@ -896,6 +911,7 @@ private fun StudyHubScreen(state: GuardianUiState, viewModel: GuardianViewModel)
                             onClick = { activeSection = StudyHubSection.STUDY_BUDDY },
                         )
                     }
+                    item { PhysicalWellbeingCard(physicalWellbeingMonitor) }
                 }
                 item {
                     StudyHubRowCard(
