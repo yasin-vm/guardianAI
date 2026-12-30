@@ -7,12 +7,17 @@ inference in pure Kotlin with zero heavy ML runtimes (< 2 ms CPU, < 300 KB asset
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    precision_recall_fscore_support,
+)
 from sklearn.model_selection import train_test_split
 
 CLASSES = [
@@ -160,6 +165,14 @@ DATASET: list[tuple[str, str]] = [
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--evaluate-only",
+        action="store_true",
+        help="evaluate the held-out split without writing the Android model asset",
+    )
+    args = parser.parse_args()
+
     texts = [t for t, _ in DATASET]
     labels = [y for _, y in DATASET]
 
@@ -188,8 +201,69 @@ def main() -> None:
     )
     clf.fit(x_train_vec, y_train)
 
-    train_acc = accuracy_score(y_train, clf.predict(x_train_vec))
-    test_acc = accuracy_score(y_test, clf.predict(x_test_vec))
+    train_predictions = clf.predict(x_train_vec)
+    test_predictions = clf.predict(x_test_vec)
+    train_acc = accuracy_score(y_train, train_predictions)
+    test_acc = accuracy_score(y_test, test_predictions)
+    per_class_precision, per_class_recall, per_class_f1, per_class_support = (
+        precision_recall_fscore_support(
+            y_test,
+            test_predictions,
+            labels=CLASSES,
+            average=None,
+            zero_division=0,
+        )
+    )
+    macro_precision, macro_recall, macro_f1, _ = precision_recall_fscore_support(
+        y_test,
+        test_predictions,
+        labels=CLASSES,
+        average="macro",
+        zero_division=0,
+    )
+    metrics_payload = {
+        "dataset_note": (
+            "Evaluation uses this script's curated, synthetic examples. "
+            "It is not a representative real-world dataset and these scores "
+            "must not be presented as production performance."
+        ),
+        "split": {
+            "method": "stratified train_test_split",
+            "test_size": 0.2,
+            "random_state": 42,
+            "train_samples": len(y_train),
+            "test_samples": len(y_test),
+        },
+        "class_order": CLASSES,
+        "accuracy": round(float(test_acc), 6),
+        "per_class": {
+            label: {
+                "precision": round(float(per_class_precision[index]), 6),
+                "recall": round(float(per_class_recall[index]), 6),
+                "f1_score": round(float(per_class_f1[index]), 6),
+                "support": int(per_class_support[index]),
+            }
+            for index, label in enumerate(CLASSES)
+        },
+        "macro_average": {
+            "precision": round(float(macro_precision), 6),
+            "recall": round(float(macro_recall), 6),
+            "f1_score": round(float(macro_f1), 6),
+        },
+        "confusion_matrix": {
+            "rows_actual_columns_predicted": True,
+            "values": confusion_matrix(
+                y_test,
+                test_predictions,
+                labels=CLASSES,
+            ).tolist(),
+        },
+    }
+    metrics_path = Path(__file__).with_name("harm_text_model_metrics.json")
+    metrics_path.write_text(
+        json.dumps(metrics_payload, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
     # Align exported class order with clf.classes_
     exported_classes = list(clf.classes_)
@@ -222,16 +296,32 @@ def main() -> None:
         / "assets"
         / "harm_text_model.json"
     )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(model_payload, separators=(",", ":"))
-    output_path.write_text(raw, encoding="utf-8")
-
-    size_kb = output_path.stat().st_size / 1024.0
+    if not args.evaluate_only:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(model_payload, separators=(",", ":"))
+        output_path.write_text(raw, encoding="utf-8")
+        size_kb = output_path.stat().st_size / 1024.0
     print(f"Classes: {exported_classes}")
     print(f"Vocab size: {len(vocab)}")
     print(f"Train accuracy: {train_acc:.3f}")
     print(f"Test accuracy:  {test_acc:.3f}")
-    print(f"Exported: {output_path} ({size_kb:.1f} KB)")
+    print(f"Evaluation metrics: {metrics_path}")
+    print(f"Macro precision: {macro_precision:.3f}")
+    print(f"Macro recall:    {macro_recall:.3f}")
+    print(f"Macro F1-score:  {macro_f1:.3f}")
+    print("Per-class precision / recall / F1-score:")
+    for index, label in enumerate(CLASSES):
+        print(
+            f"  {label}: {per_class_precision[index]:.3f} / "
+            f"{per_class_recall[index]:.3f} / {per_class_f1[index]:.3f}"
+        )
+    print("Confusion matrix (rows actual, columns predicted):")
+    for label, row in zip(CLASSES, metrics_payload["confusion_matrix"]["values"]):
+        print(f"  {label}: {row}")
+    if args.evaluate_only:
+        print("Evaluation-only mode: Android model asset was not written.")
+    else:
+        print(f"Exported: {output_path} ({size_kb:.1f} KB)")
 
 
 if __name__ == "__main__":

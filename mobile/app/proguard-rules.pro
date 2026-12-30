@@ -1,0 +1,6 @@
+-keepattributes Signature, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations, AnnotationDefault
+
+-keep @kotlinx.serialization.Serializable class com.guardianai.app.** { *; }
+-keep class com.guardianai.app.**$$serializer { *; }
+
+-keep class com.guardianai.app.sync.GuardianMessagingService { *; }

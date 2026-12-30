@@ -9,6 +9,9 @@ venv/
 # Secrets and local config
 .env
 *.key
+*.jks
+*.keystore
+keystore.properties
 
 # Databases
 *.db

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,6 +10,35 @@ plugins {
 
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
+}
+
+val releaseSigningProperties = Properties()
+val releaseSigningPropertiesFile = rootProject.file("keystore.properties")
+if (releaseSigningPropertiesFile.exists()) {
+    releaseSigningPropertiesFile.inputStream().use { releaseSigningProperties.load(it) }
+}
+
+fun releaseSigningValue(property: String, environmentVariable: String): String? =
+    providers.environmentVariable(environmentVariable).orNull
+        ?.takeIf(String::isNotBlank)
+        ?: releaseSigningProperties.getProperty(property)?.takeIf(String::isNotBlank)
+
+val releaseStoreFile = releaseSigningValue("storeFile", "GUARDIAN_KEYSTORE_FILE")
+val releaseStorePassword = releaseSigningValue("storePassword", "GUARDIAN_KEYSTORE_PASSWORD")
+val releaseKeyAlias = releaseSigningValue("keyAlias", "GUARDIAN_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningValue("keyPassword", "GUARDIAN_KEY_PASSWORD")
+val releaseSigningConfigured = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { it != null }
+
+if (!releaseSigningConfigured) {
+    logger.warn(
+        "Release signing is not configured; assembleRelease will produce an unsigned APK. " +
+            "Provide keystore.properties or GUARDIAN_KEYSTORE_* / GUARDIAN_KEY_* environment variables.",
+    )
 }
 
 val apiBaseUrl = providers.gradleProperty("guardianApiBaseUrl")
@@ -39,13 +70,36 @@ android {
         compose = true
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseStoreFile != null &&
+                releaseStorePassword != null &&
+                releaseKeyAlias != null &&
+                releaseKeyPassword != null
+            ) {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["cleartextTrafficPermitted"] = "true"
         }
         release {
             manifestPlaceholders["cleartextTrafficPermitted"] = "false"
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
