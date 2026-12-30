@@ -2,6 +2,8 @@
 
 import json
 import re
+import base64
+import binascii
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Literal
@@ -50,6 +52,7 @@ from app.services.ai_engine import (
     screen_and_store_notification,
     short_greeting_reply,
     scrub_pii,
+    study_buddy_image_reply,
     study_chat_reply,
 )
 from app.services.biomarkers import calculate_digital_biomarkers
@@ -199,6 +202,17 @@ class StudyChatResponse(BaseModel):
     safety_flagged: bool = False
     tutor_mode: str = "hint_first"
     next_hint_level: int = 1
+
+
+class StudyBuddyImageWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    mime_type: Literal["image/jpeg"]
+    image_base64: str = Field(min_length=1, max_length=2_800_000)
+
+
+class StudyBuddyImageRead(BaseModel):
+    reply: str
 
 
 @dataclass(frozen=True)
@@ -590,6 +604,74 @@ def post_my_study_chat(
         tutor_mode=result.tutor_mode,
         next_hint_level=result.next_hint_level,
     )
+
+
+@router.post("/study-buddy/image", response_model=StudyBuddyImageRead)
+@limiter.limit("6/minute")
+def post_study_buddy_image(
+    request: Request,
+    payload: StudyBuddyImageWrite,
+    current_user: User = Depends(require_roles(UserRole.CHILD)),
+    session: Session = Depends(get_session),
+) -> StudyBuddyImageRead:
+    assert current_user.id is not None
+    if not is_ai_engine_enabled(session):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI disabled",
+        )
+    if not settings.gemini_api_key.strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI is unavailable",
+        )
+    try:
+        image_bytes = base64.b64decode(payload.image_base64, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Image must be valid base64-encoded JPEG data",
+        ) from error
+    if not image_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Image cannot be empty",
+        )
+    if len(image_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Image must be at most 2 MB",
+        )
+    if not image_bytes.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Image must contain JPEG data",
+        )
+    try:
+        reply = study_buddy_image_reply(
+            session,
+            child_user_id=current_user.id,
+            age_group=current_user.age_group,
+            image_bytes=image_bytes,
+            mime_type=payload.mime_type,
+            family_names=_family_names(session, current_user),
+        )
+    except ValueError as error:
+        if str(error) == "AI is disabled":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="AI disabled",
+            ) from error
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Study Buddy could not read that image",
+        ) from error
+    except httpx.HTTPError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Study Buddy could not read that image",
+        ) from error
+    return StudyBuddyImageRead(reply=reply)
 
 
 @router.get("/study-plan/my", response_model=StudyPlanRead)

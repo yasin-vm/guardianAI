@@ -82,7 +82,7 @@ fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButton(onClick = { monitor.testNudge() }) {
-                    Text("Test nudge")
+                    Text("Preview reminder")
                 }
                 state.testNudgeStatus?.let {
                     Text(

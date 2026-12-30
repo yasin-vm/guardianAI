@@ -69,6 +69,8 @@ import com.guardianai.app.data.GlassboxRequestDto
 import com.guardianai.app.data.StudyPlanDto
 import com.guardianai.app.data.StudyChatRequest
 import com.guardianai.app.data.StudyChatResponse
+import com.guardianai.app.data.StudyBuddyImageRequest
+import com.guardianai.app.data.StudyBuddyImageResponse
 import com.guardianai.app.data.AiRecommendationDto
 import com.guardianai.app.data.NotificationScreenRequest
 import com.guardianai.app.data.NotificationScreenResponse
@@ -214,6 +216,11 @@ interface ApiService {
     suspend fun sendStudyChat(
         @Body request: StudyChatRequest,
     ): StudyChatResponse
+
+    @POST("ai/study-buddy/image")
+    suspend fun sendStudyBuddyImage(
+        @Body request: StudyBuddyImageRequest,
+    ): StudyBuddyImageResponse
 
     @GET("ai/recommendations/{childUserId}")
     suspend fun getChildAiRecommendations(

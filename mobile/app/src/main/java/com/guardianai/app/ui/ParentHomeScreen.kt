@@ -123,6 +123,7 @@ import com.guardianai.app.data.geofenceDiameterDraftError
 import com.guardianai.app.data.isValidGeofence
 import com.guardianai.app.data.detectionMethodLabel
 import com.guardianai.app.data.isValidSosPin
+import com.guardianai.app.data.PolygonGeofenceHelper
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
@@ -2232,6 +2233,17 @@ private fun ParentFocusSummaryCard(
     } else {
         state.childLocation?.devices?.firstOrNull()
     }
+    val currentZone = locationDevice?.let { device ->
+        val lat = device.latest_lat
+        val lng = device.latest_lng
+        if (lat == null || lng == null) {
+            null
+        } else {
+            state.selectedChildGeofences.firstOrNull {
+                PolygonGeofenceHelper.containsPoint(lat, lng, it)
+            }?.name
+        }
+    }
     val unreviewedCount = if (
         state.flaggedNotificationsPausedByConsent || state.selectedChild == null
     ) {
@@ -2317,7 +2329,8 @@ private fun ParentFocusSummaryCard(
                     val lastSeen = device.last_seen_at?.let(::formatLocalTimestamp)
                         ?: "not available"
                     Text(
-                        "$battery · Last seen $lastSeen",
+                        "$battery · Last seen $lastSeen" +
+                            (currentZone?.let { " · In $it" } ?: ""),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -2401,7 +2414,7 @@ private fun FocusScoreRing(score: Int?, selectedChildId: Int?) {
                 ),
                 fontWeight = FontWeight.SemiBold,
             )
-            Text("Focus", style = MaterialTheme.typography.labelSmall)
+            Text("Study Balance", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

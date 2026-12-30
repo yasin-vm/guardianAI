@@ -54,6 +54,7 @@ import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.SosTriggerState
 import com.guardianai.app.data.StudyPlanDto
+import com.guardianai.app.data.StudyBuddyImageRequest
 import com.guardianai.app.data.StudyChatRequest
 import com.guardianai.app.data.StudyChatTurnDto
 import com.guardianai.app.data.canSubmit
@@ -2420,6 +2421,116 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 studyChatNudge = null,
             )
         }
+    }
+
+    fun sendStudyBuddyImage(imageBase64: String) {
+            val current = _state.value
+            val session = current.session?.takeIf { it.role == UserRole.CHILD } ?: return
+            if (current.studyChatLoading) return
+            if (imageBase64.isBlank() || imageBase64.length > 2_800_000) {
+                _state.update { it.copy(studyChatError = "Choose a JPEG image smaller than 2 MB.") }
+                return
+            }
+
+            val sessionUserId = session.userId
+            val generation = studyChatGeneration
+            val userMessage = StudyChatMessage(
+                id = nextStudyChatMessageId++,
+                role = "user",
+                text = "Photo homework",
+            )
+            _state.update {
+                it.copy(
+                    studyChatMessages = (it.studyChatMessages + userMessage).takeLast(20),
+                    studyChatLoading = true,
+                    studyChatError = null,
+                    studyChatNudge = null,
+                )
+            }
+
+            studyChatJob = viewModelScope.launch {
+                try {
+                    val response = container.api.sendStudyBuddyImage(
+                        StudyBuddyImageRequest(image_base64 = imageBase64),
+                    )
+                    val assistantMessage = StudyChatMessage(
+                        id = nextStudyChatMessageId++,
+                        role = "assistant",
+                        text = response.reply,
+                        aiSource = response.ai_source,
+                    )
+                    _state.update { state ->
+                        if (
+                            state.session?.userId != sessionUserId ||
+                            generation != studyChatGeneration
+                        ) {
+                            state
+                        } else {
+                            state.copy(
+                                studyChatMessages =
+                                    (state.studyChatMessages + assistantMessage).takeLast(20),
+                                studyChatError = null,
+                            )
+                        }
+                    }
+                } catch (error: HttpException) {
+                    _state.update { state ->
+                        if (
+                            state.session?.userId != sessionUserId ||
+                            generation != studyChatGeneration
+                        ) {
+                            state
+                        } else {
+                            state.copy(
+                                studyChatError =
+                                    "Study Buddy couldn't review the photo (HTTP ${error.code()}). Try again.",
+                            )
+                        }
+                    }
+                } catch (_: IOException) {
+                    _state.update { state ->
+                        if (
+                            state.session?.userId != sessionUserId ||
+                            generation != studyChatGeneration
+                        ) {
+                            state
+                        } else {
+                            state.copy(
+                                studyChatError =
+                                    "Couldn't reach Study Buddy. Check your connection and try again.",
+                            )
+                        }
+                    }
+                } catch (_: SerializationException) {
+                    _state.update { state ->
+                        if (
+                            state.session?.userId != sessionUserId ||
+                            generation != studyChatGeneration
+                        ) {
+                            state
+                        } else {
+                            state.copy(
+                                studyChatError =
+                                    "Study Buddy returned an unexpected response. Try again.",
+                            )
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } finally {
+                    _state.update { state ->
+                        if (generation == studyChatGeneration) {
+                            state.copy(studyChatLoading = false)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+        }
+
+    fun reportStudyChatError(message: String) {
+        _state.update { it.copy(studyChatError = message) }
     }
 
     fun showMessage(message: String) {

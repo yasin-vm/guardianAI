@@ -1,5 +1,6 @@
 """Consent-bounded habit summaries and notification-preview screening."""
 
+import base64
 import json
 import logging
 import re
@@ -637,6 +638,95 @@ def study_chat_reply(
             tutor_mode=tutor_mode,
             next_hint_level=next_hint_level,
         )
+
+
+def study_buddy_image_reply(
+    session: Session,
+    *,
+    child_user_id: int,
+    age_group: AgeGroup,
+    image_bytes: bytes,
+    mime_type: str,
+    family_names: Iterable[str] = (),
+) -> str:
+    """Ask Gemini for hint-first homework guidance without persisting the image."""
+    api_key = settings.gemini_api_key.strip()
+    if not api_key or not is_ai_engine_enabled(session):
+        raise ValueError("AI is disabled")
+    image_base64 = base64.b64encode(image_bytes).decode("ascii")
+    _log_gemini_payload(
+        session,
+        {
+            "task": "study_buddy_image",
+            "age_group": age_group.value,
+            "mime_type": mime_type,
+            "image_size_bucket": (
+                "0-512kb" if len(image_bytes) <= 512 * 1024 else "512kb-2mb"
+            ),
+            "image_stored": False,
+            "model": settings.gemini_model,
+        },
+        child_user_id=child_user_id,
+    )
+    prompt = (
+        "You are a kind, age-appropriate study tutor. Help the student understand "
+        "the homework or diagram in this image. Explain the approach in a few clear "
+        "steps and give a useful first hint. Do not provide a complete answer dump "
+        "or simply do graded work for them. If text is unclear, ask one short "
+        "clarifying question. Do not identify people or infer personal details."
+    )
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            response = client.post(
+                url,
+                headers={"x-goog-api-key": api_key},
+                json={
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [
+                                {"text": prompt},
+                                {
+                                    "inline_data": {
+                                        "mime_type": mime_type,
+                                        "data": image_base64,
+                                    }
+                                },
+                            ],
+                        }
+                    ],
+                    "generationConfig": {
+                        "maxOutputTokens": 300,
+                        "temperature": 0.3,
+                    },
+                },
+            )
+            response.raise_for_status()
+            generated = _gemini_study_chat_text(response.json())
+        reply = _strip_latex_and_markdown(scrub_pii(generated, family_names))
+        if not reply:
+            raise ValueError("Gemini returned no usable image-study guidance")
+        return " ".join(reply.split()[:180])
+    except httpx.HTTPStatusError as error:
+        logger.warning(
+            "task=%s status_code=%s model=%s",
+            "study_buddy_image",
+            error.response.status_code,
+            settings.gemini_model,
+        )
+        raise
+    except (httpx.HTTPError, ValueError) as error:
+        logger.warning(
+            "task=%s exception=%s model=%s",
+            "study_buddy_image",
+            type(error).__name__,
+            settings.gemini_model,
+        )
+        raise
 
 
 def _gemini_study_plan(

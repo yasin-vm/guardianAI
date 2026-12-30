@@ -26,7 +26,9 @@ import com.guardianai.app.data.PhysicalWellbeingPolicy
 import com.guardianai.app.data.PhysicalWellbeingPolicyStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 data class PhysicalWellbeingMonitorState(
     val batteryTempCelsius: Float? = null,
@@ -64,6 +66,10 @@ class PhysicalWellbeingMonitor(
         ),
     )
     val state: StateFlow<PhysicalWellbeingMonitorState> = _state.asStateFlow()
+    private val _companionNudges = MutableSharedFlow<PhysicalWellbeingNudge>(
+        extraBufferCapacity = 1,
+    )
+    val companionNudges = _companionNudges.asSharedFlow()
     private val handler = Handler(Looper.getMainLooper())
     private var screenReceiverRegistered = false
     private var started = false
@@ -151,9 +157,9 @@ class PhysicalWellbeingMonitor(
         )
         _state.value = _state.value.copy(
             testNudgeStatus = if (posted) {
-                "Test nudge sent."
+                "Preview reminder sent."
             } else {
-                "Allow notifications to show the test nudge."
+                "Allow notifications to show the preview reminder."
             },
         )
         return posted
@@ -222,6 +228,7 @@ class PhysicalWellbeingMonitor(
     }
 
     private fun postNudge(nudge: PhysicalWellbeingNudge): Boolean {
+        _companionNudges.tryEmit(nudge)
         if (!canPostNotifications()) return false
         return try {
             notificationManager.notify(

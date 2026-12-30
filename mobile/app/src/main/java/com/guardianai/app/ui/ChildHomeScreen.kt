@@ -4,18 +4,26 @@ import androidx.compose.ui.draw.clip
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import android.app.Activity
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -76,6 +84,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -99,6 +108,7 @@ import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.ConsentType
 import com.guardianai.app.data.AccessibilityMonitor
 import com.guardianai.app.data.FamilyRuleEnforcement
+import com.guardianai.app.data.PhysicalWellbeingNudge
 import com.guardianai.app.data.UsageAccess
 import com.guardianai.app.data.UserRole
 import com.guardianai.app.data.hasGrantedConsent
@@ -114,6 +124,12 @@ import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
 import com.guardianai.app.ui.theme.StatusPill
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.time.LocalDateTime
 import java.util.Locale
 
@@ -149,6 +165,12 @@ fun ChildHomeScreen(
     DisposableEffect(physicalWellbeingMonitor) {
         physicalWellbeingMonitor?.start()
         onDispose { physicalWellbeingMonitor?.stop() }
+    }
+    var wellbeingCompanionNudge by remember { mutableStateOf<PhysicalWellbeingNudge?>(null) }
+    LaunchedEffect(physicalWellbeingMonitor) {
+        physicalWellbeingMonitor?.companionNudges?.collect { nudge ->
+            wellbeingCompanionNudge = nudge
+        }
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var isInStudyBuddy by rememberSaveable { mutableStateOf(false) }
@@ -390,6 +412,11 @@ fun ChildHomeScreen(
             }
         }
     }
+    wellbeingCompanionNudge?.let { nudge ->
+        GuardianWellbeingCompanion(nudge = nudge) {
+            if (wellbeingCompanionNudge == nudge) wellbeingCompanionNudge = null
+        }
+    }
     SosEmergencyDialogs(
         showConfirmation = showSosConfirmation,
         showDetails = showSosDetails,
@@ -415,6 +442,83 @@ fun ChildHomeScreen(
             onShiftWeek = viewModel::shiftAppDetailWeek,
             onRetry = viewModel::retryAppUsageDetail,
         )
+    }
+}
+
+private const val MAX_HOMEWORK_IMAGE_BYTES = 2 * 1024 * 1024
+private const val MAX_HOMEWORK_IMAGE_EDGE = 1024
+
+private fun compressHomeworkImage(
+    contentResolver: ContentResolver,
+    uri: Uri,
+): String {
+    val mimeType = contentResolver.getType(uri)
+    require(mimeType == null || mimeType.startsWith("image/")) {
+        "Choose an image file."
+    }
+
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bounds)
+    } ?: throw IOException("Couldn't open that homework image.")
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        throw IOException("Couldn't decode that homework image.")
+    }
+
+    val sampleSize = generateSequence(1) { it * 2 }
+        .takeWhile { bounds.outWidth / it > MAX_HOMEWORK_IMAGE_EDGE ||
+            bounds.outHeight / it > MAX_HOMEWORK_IMAGE_EDGE }
+        .lastOrNull() ?: 1
+    val bitmapOptions = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    var bitmap = contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bitmapOptions)
+    } ?: throw IOException("Couldn't decode that homework image.")
+
+    try {
+        val longestEdge = maxOf(bitmap.width, bitmap.height)
+        if (longestEdge > MAX_HOMEWORK_IMAGE_EDGE) {
+            val scale = MAX_HOMEWORK_IMAGE_EDGE.toFloat() / longestEdge
+            val resized = Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (resized !== bitmap) bitmap.recycle()
+            bitmap = resized
+        }
+
+        var quality = 88
+        while (true) {
+            val output = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            val jpeg = output.toByteArray()
+            if (jpeg.size <= MAX_HOMEWORK_IMAGE_BYTES) {
+                return Base64.encodeToString(jpeg, Base64.NO_WRAP)
+            }
+            if (quality > 48) {
+                quality -= 10
+                continue
+            }
+            if (maxOf(bitmap.width, bitmap.height) <= 256) {
+                throw IOException("That image could not be compressed below 2 MB.")
+            }
+
+            val resized = Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * 0.8f).toInt().coerceAtLeast(1),
+                (bitmap.height * 0.8f).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (resized !== bitmap) bitmap.recycle()
+            bitmap = resized
+            quality = 88
+        }
+    } finally {
+        bitmap.recycle()
     }
 }
 
@@ -781,6 +885,55 @@ private fun StudyHubScreen(
 
     if (activeSection == StudyHubSection.STUDY_BUDDY) {
         var studyDraft by rememberSaveable { mutableStateOf("") }
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
+        DisposableEffect(context) {
+            var engine: TextToSpeech? = null
+            engine = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    engine?.language = Locale.getDefault()
+                }
+                textToSpeech = engine
+            }
+            onDispose {
+                textToSpeech?.stop()
+                textToSpeech?.shutdown()
+                textToSpeech = null
+            }
+        }
+        val voiceInputLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                result.data
+                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+                    ?.let { studyDraft = it.take(500) }
+            }
+        }
+        val homeworkPhotoPicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.PickVisualMedia(),
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    try {
+                        val encodedImage = withContext(Dispatchers.IO) {
+                            compressHomeworkImage(context.contentResolver, uri)
+                        }
+                        viewModel.sendStudyBuddyImage(encodedImage)
+                    } catch (error: IOException) {
+                        viewModel.reportStudyChatError(
+                            error.message ?: "Couldn't read that homework image.",
+                        )
+                    } catch (error: IllegalArgumentException) {
+                        viewModel.reportStudyChatError(
+                            error.message ?: "Choose a supported image.",
+                        )
+                    }
+                }
+            }
+        }
         val chatMessages = state.studyChatMessages.map { msg ->
             ChatUiMessage(
                 id = "s-${msg.id}",
@@ -845,6 +998,31 @@ private fun StudyHubScreen(
                 emptySubtitle = "Private hints & step-by-step help. Never shown to parents.",
                 quickPrompts = quickPrompts,
                 errorText = state.studyChatError,
+                onVoiceInput = {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(
+                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                        )
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask Study Buddy")
+                    }
+                    try {
+                        voiceInputLauncher.launch(intent)
+                    } catch (_: ActivityNotFoundException) {
+                        viewModel.reportStudyChatError(
+                            "Voice input isn't available on this device.",
+                        )
+                    }
+                },
+                onPickImage = {
+                    homeworkPhotoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+                onReadAloud = { text ->
+                    textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "study-buddy-reply")
+                },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -1569,10 +1747,10 @@ private fun PrivateStudyPlanCard(state: GuardianUiState) {
                         active = plan.ai_source == "gemini",
                     )
                 }
-                Text(
-                    "${plan.focus_block_mins} min focus · ${plan.break_mins} min break",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusPill(label = "${plan.focus_block_mins} min focus", active = true)
+                    StatusPill(label = "${plan.break_mins} min break", active = false)
+                }
                 plan.coaching_note?.trim()?.takeIf(String::isNotBlank)?.let { note ->
                     Text(
                         note,
@@ -1581,11 +1759,54 @@ private fun PrivateStudyPlanCard(state: GuardianUiState) {
                     )
                 }
                 plan.blocks.forEach { block ->
-                    Text(
-                        "${formatClockTime12h(block.start_time)}–" +
-                            "${formatClockTime12h(block.end_time)} · ${block.focus}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = block.block_number.toString(),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    "${formatClockTime12h(block.start_time)}–" +
+                                        formatClockTime12h(block.end_time),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    block.focus,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            StatusPill(
+                                label = "${plan.focus_block_mins} min",
+                                active = true,
+                            )
+                        }
+                    }
                 }
                 Text(
                     plan.encouraging_tip,

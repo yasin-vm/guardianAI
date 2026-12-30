@@ -25,7 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -66,6 +70,9 @@ fun GuardianChatView(
     emptySubtitle: String,
     quickPrompts: List<Pair<String, () -> Unit>> = emptyList(),
     errorText: String? = null,
+    onVoiceInput: (() -> Unit)? = null,
+    onPickImage: (() -> Unit)? = null,
+    onReadAloud: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -138,7 +145,7 @@ fun GuardianChatView(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(messages, key = ChatUiMessage::id) { message ->
-                        ChatMessageBubble(message)
+                        ChatMessageBubble(message, onReadAloud)
                     }
                     if (loading) {
                         item(key = "guardian-chat-thinking") {
@@ -220,6 +227,30 @@ fun GuardianChatView(
                         }
                     }
                 }
+                if (onPickImage != null || onVoiceInput != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (onPickImage != null) {
+                            TextButton(onClick = onPickImage, enabled = !loading) {
+                                Icon(
+                                    Icons.Default.PhotoCamera,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(" Photo")
+                            }
+                        }
+                        if (onVoiceInput != null) {
+                            TextButton(onClick = onVoiceInput, enabled = !loading) {
+                                Icon(
+                                    Icons.Default.Mic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(" Voice")
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Bottom,
@@ -275,7 +306,10 @@ fun GuardianChatView(
 }
 
 @Composable
-private fun ChatMessageBubble(message: ChatUiMessage) {
+private fun ChatMessageBubble(
+    message: ChatUiMessage,
+    onReadAloud: ((String) -> Unit)?,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
@@ -300,23 +334,34 @@ private fun ChatMessageBubble(message: ChatUiMessage) {
                 )
             }
         } else {
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 4.dp,
-                    topEnd = 18.dp,
-                    bottomStart = 18.dp,
-                    bottomEnd = 18.dp,
-                ),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.widthIn(max = 310.dp),
-            ) {
-                SelectionContainer {
-                    Text(
-                        text = message.text,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(
+                        topStart = 4.dp,
+                        topEnd = 18.dp,
+                        bottomStart = 18.dp,
+                        bottomEnd = 18.dp,
+                    ),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.widthIn(max = 310.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+                if (onReadAloud != null) {
+                    IconButton(onClick = { onReadAloud(message.text) }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Read aloud",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
             if (!message.badge.isNullOrBlank()) {

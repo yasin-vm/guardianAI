@@ -843,6 +843,18 @@ data class StudyChatResponse(
 )
 
 @Serializable
+data class StudyBuddyImageRequest(
+    val mime_type: String = "image/jpeg",
+    val image_base64: String,
+)
+
+@Serializable
+data class StudyBuddyImageResponse(
+    val reply: String,
+    val ai_source: String = "gemini",
+)
+
+@Serializable
 data class AiRecommendationDto(
     val action_type: String,
     val label: String,
