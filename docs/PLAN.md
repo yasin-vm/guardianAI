@@ -260,6 +260,9 @@ Milestone 8: Safety Features
   works even when location sharing is OFF.
 * Phase 2 extras, only after core deliverables pass: Restricted / Off-Limits
   Zones (`zone_type: RESTRICTED`) and Mock-GPS / fake-location detection.
+* Implemented: one-tap external `Directions` from the Parent Map uses the
+  child's latest valid coordinates, preferring Google Maps and falling back to
+  another installed map app.
 
 Milestone 9: Wellbeing & Family Features
 * Focus Mode, Reward system, Family Digital Contract, weekly goals,
@@ -415,6 +418,9 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 
 * Gemini Live API: real-time, streaming two-way voice AI, accessed through a
   backend proxy.
+* Bidirectional Parent ↔ Child Live Location & Shortest Road Path: show the
+  Parent's pin in the Child app when the child is alone, plus in-app OSRM /
+  road-snapped routing behind an explicit consent toggle.
 
 ### Pending / Optional
 

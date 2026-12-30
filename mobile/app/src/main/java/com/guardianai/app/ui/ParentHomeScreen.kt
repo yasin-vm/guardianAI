@@ -1,7 +1,11 @@
 package com.guardianai.app.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.location.Geocoder
 import android.location.Location
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
@@ -2808,6 +2812,30 @@ private fun PendingRequestsSummaryCard(
     }
 }
 
+private fun launchMapDirections(
+    context: Context,
+    latitude: Double,
+    longitude: Double,
+    label: String,
+): Boolean {
+    val coordinates = "$latitude,$longitude"
+    val mapUri = Uri.parse("geo:$coordinates?q=$coordinates(${Uri.encode(label)})")
+    val googleMapsIntent = Intent(Intent.ACTION_VIEW, mapUri)
+        .setPackage("com.google.android.apps.maps")
+    try {
+        context.startActivity(googleMapsIntent)
+        return true
+    } catch (_: ActivityNotFoundException) {
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, mapUri)
+        return try {
+            context.startActivity(fallbackIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+}
+
 @Composable
 private fun ParentAiInsightsTabs(
     state: GuardianUiState,
@@ -3940,11 +3968,20 @@ private fun UsageDashboardCard(
 private fun LocationDashboardCard(
     state: GuardianUiState,
 ) {
+    val context = LocalContext.current
     var showHistory by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
+    var directionsError by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val devices = if (state.locationPausedByConsent) {
         emptyList()
     } else {
         state.childLocation?.devices.orEmpty()
+    }
+    val directionsDevice = devices.firstOrNull { device ->
+        val latitude = device.latest_lat
+        val longitude = device.latest_lng
+        latitude != null && longitude != null &&
+            latitude.isFinite() && longitude.isFinite() &&
+            latitude in -90.0..90.0 && longitude in -180.0..180.0
     }
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -3996,10 +4033,40 @@ private fun LocationDashboardCard(
                 historyPaused = !state.locationPausedByConsent && state.locationHistoryPausedByConsent,
             )
             if (!state.locationPausedByConsent) {
-                if (!state.locationHistoryPausedByConsent) {
-                    TextButton(onClick = { showHistory = !showHistory }) {
-                        Text(if (showHistory) "Hide 24h route" else "Show 24h route")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!state.locationHistoryPausedByConsent) {
+                        TextButton(onClick = { showHistory = !showHistory }) {
+                            Text(if (showHistory) "Hide 24h route" else "Show 24h route")
+                        }
                     }
+                    directionsDevice?.let { device ->
+                        val latitude = requireNotNull(device.latest_lat)
+                        val longitude = requireNotNull(device.latest_lng)
+                        TextButton(
+                            onClick = {
+                                val label = state.selectedChild?.name
+                                    ?.takeIf(String::isNotBlank)
+                                    ?: device.device_name
+                                directionsError = !launchMapDirections(
+                                    context = context,
+                                    latitude = latitude,
+                                    longitude = longitude,
+                                    label = label,
+                                )
+                            },
+                        ) {
+                            Text("Directions")
+                        }
+                    }
+                }
+                if (directionsError) {
+                    Text(
+                        "No maps app available.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (!state.locationHistoryPausedByConsent) {
                     if (showHistory) {
                         val mockCount = state.locationHistory?.entries.orEmpty().count { it.is_mock }
                         if (mockCount > 0) {
