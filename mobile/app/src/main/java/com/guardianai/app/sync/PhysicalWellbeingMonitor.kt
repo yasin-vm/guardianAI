@@ -148,11 +148,13 @@ class PhysicalWellbeingMonitor(
         REMINDER_GUARDS.forEach { setEnabled(it, enabled) }
     }
 
-    fun testNudge(): Boolean {
+    fun testNudge(
+        guard: PhysicalWellbeingGuard = PhysicalWellbeingGuard.EYE_REST,
+    ): Boolean {
         val posted = postNudge(
             PhysicalWellbeingNudge(
-                PhysicalWellbeingGuard.EYE_REST,
-                "Demo reminder: look at something 20 feet away for 20 seconds.",
+                guard,
+                previewMessage(guard),
             ),
         )
         _state.value = _state.value.copy(
@@ -163,6 +165,15 @@ class PhysicalWellbeingMonitor(
             },
         )
         return posted
+    }
+
+    private fun previewMessage(guard: PhysicalWellbeingGuard): String = when (guard) {
+        PhysicalWellbeingGuard.WATER -> "Drink some water—you've been busy!"
+        PhysicalWellbeingGuard.EYE_REST -> "Give your eyes a quick 20-second break!"
+        PhysicalWellbeingGuard.DARK_ROOM -> "It's a bit dark—turn on a light!"
+        PhysicalWellbeingGuard.WALKING -> "Heads up while walking!"
+        PhysicalWellbeingGuard.CHARGING_OVERHEAT ->
+            "Your phone is getting warm—take a short pause!"
     }
 
     override fun onSensorChanged(event: SensorEvent) {

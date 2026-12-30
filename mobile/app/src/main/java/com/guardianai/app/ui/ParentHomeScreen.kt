@@ -738,58 +738,6 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                 title = { Text("Bedtime and school schedules") },
                 text = { Text("These schedules block non-essential apps while active. Phone, emergency access, and apps you explicitly allow for study stay available.") },
             )
-            if (expanded) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(scheduleType == "BEDTIME", { scheduleType = "BEDTIME" }, label = { Text("Bedtime") })
-                    FilterChip(scheduleType == "SCHOOL", { scheduleType = "SCHOOL" }, label = { Text("School") })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(start, { start = it }, label = { Text("Start HH:mm") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(end, { end = it }, label = { Text("End HH:mm") }, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    days.forEachIndexed { index, day ->
-                        FilterChip(index in selectedDays, {
-                            selectedDays = if (index in selectedDays) selectedDays - index else selectedDays + index
-                        }, label = { Text(day) })
-                    }
-                }
-                val normalizedStart = if (start.length == 5) "$start:00" else start
-                val normalizedEnd = if (end.length == 5) "$end:00" else end
-                val isDuplicate = isDuplicateSchedule(
-                    schedules = state.childSchedules,
-                    scheduleType = scheduleType,
-                    daysOfWeek = selectedDays.toList(),
-                    startTime = normalizedStart,
-                    endTime = normalizedEnd,
-                )
-                if (isDuplicate) {
-                    Text(
-                        "This exact schedule already exists.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Text("Allowed apps")
-                state.childApps.forEach { app ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(app.package_name in allowed, {
-                            allowed = if (app.package_name in allowed) allowed - app.package_name else allowed + app.package_name
-                        })
-                        Text(app.app_name)
-                    }
-                }
-                Button(onClick = {
-                    viewModel.createChildSchedule(com.guardianai.app.data.ScheduleWriteRequest(
-                        schedule_type = scheduleType, days_of_week = selectedDays.sorted(),
-                        start_time = if (start.length == 5) "$start:00" else start,
-                        end_time = if (end.length == 5) "$end:00" else end,
-                        enabled = true, allowed_packages = allowed.toList(),
-                    ))
-                }, enabled = state.selectedChild != null && selectedDays.isNotEmpty() &&
-                    start.matches(Regex("\\d{2}:\\d{2}")) &&
-                    end.matches(Regex("\\d{2}:\\d{2}")) && !isDuplicate) { Text("Create schedule") }
-            }
             Text("Saved schedules", style = MaterialTheme.typography.titleSmall)
             if (state.childSchedules.isEmpty()) {
                 Text(
@@ -829,6 +777,143 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                     ) { Text("Delete") }
                 }
             }
+        }
+        if (expanded) {
+            val normalizedStart = if (start.length == 5) "$start:00" else start
+            val normalizedEnd = if (end.length == 5) "$end:00" else end
+            val isDuplicate = isDuplicateSchedule(
+                schedules = state.childSchedules,
+                scheduleType = scheduleType,
+                daysOfWeek = selectedDays.toList(),
+                startTime = normalizedStart,
+                endTime = normalizedEnd,
+            )
+            AlertDialog(
+                onDismissRequest = { expanded = false },
+                shape = RoundedCornerShape(24.dp),
+                icon = {
+                    Surface(
+                        shape = CircleShape,
+                        color = GuardianPalette.Teal.copy(alpha = 0.12f),
+                    ) {
+                        Icon(
+                            Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = Color(0xFF0F766E),
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                },
+                title = { Text("Create a schedule") },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 480.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Choose when non-essential apps pause. Phone, emergency access, and allowed study apps remain available.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                scheduleType == "BEDTIME",
+                                { scheduleType = "BEDTIME" },
+                                label = { Text("Bedtime") },
+                            )
+                            FilterChip(
+                                scheduleType == "SCHOOL",
+                                { scheduleType = "SCHOOL" },
+                                label = { Text("School") },
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                start,
+                                { start = it },
+                                label = { Text("Start HH:mm") },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                end,
+                                { end = it },
+                                label = { Text("End HH:mm") },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            days.forEachIndexed { index, day ->
+                                FilterChip(
+                                    index in selectedDays,
+                                    {
+                                        selectedDays = if (index in selectedDays) {
+                                            selectedDays - index
+                                        } else {
+                                            selectedDays + index
+                                        }
+                                    },
+                                    label = { Text(day) },
+                                )
+                            }
+                        }
+                        if (isDuplicate) {
+                            Text(
+                                "This exact schedule already exists.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Text("Allowed apps", style = MaterialTheme.typography.labelLarge)
+                        state.childApps.forEach { app ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    app.package_name in allowed,
+                                    {
+                                        allowed = if (app.package_name in allowed) {
+                                            allowed - app.package_name
+                                        } else {
+                                            allowed + app.package_name
+                                        }
+                                    },
+                                )
+                                Text(app.app_name)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.createChildSchedule(
+                                com.guardianai.app.data.ScheduleWriteRequest(
+                                    schedule_type = scheduleType,
+                                    days_of_week = selectedDays.sorted(),
+                                    start_time = normalizedStart,
+                                    end_time = normalizedEnd,
+                                    enabled = true,
+                                    allowed_packages = allowed.toList(),
+                                ),
+                            )
+                            expanded = false
+                        },
+                        enabled = state.selectedChild != null &&
+                            selectedDays.isNotEmpty() &&
+                            start.matches(Regex("\\d{2}:\\d{2}")) &&
+                            end.matches(Regex("\\d{2}:\\d{2}")) &&
+                            !isDuplicate,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0F766E),
+                        ),
+                    ) {
+                        Text("Create schedule")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { expanded = false }) { Text("Cancel") }
+                },
+            )
         }
     }
 }
@@ -1265,12 +1350,36 @@ private fun ParentRulesScreen(
         val parsedTimeLimit = timeLimitText.toIntOrNull()
         AlertDialog(
             onDismissRequest = { editorApp = null },
-            title = { Text("Rule for ${app.app_name}") },
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = GuardianPalette.Teal.copy(alpha = 0.12f),
+                    ) {
+                        Icon(
+                            Icons.Default.Apps,
+                            contentDescription = null,
+                            tint = Color(0xFF0F766E),
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                    Text("Rule for ${app.app_name}")
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Text(
+                        "Choose a clear boundary that fits your family's agreement.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     RuleEditorChoice.entries.forEach { choice ->
                         Row(
                             modifier = Modifier
@@ -1344,17 +1453,9 @@ private fun ParentRulesScreen(
                     },
                     enabled = selectedChild != null &&
                         (editorChoice != RuleEditorChoice.DAILY_LIMIT || parsedTimeLimit != null),
-                    colors = when (editorChoice) {
-                        RuleEditorChoice.ALLOWED -> ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                        )
-                        RuleEditorChoice.BLOCKED -> ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError,
-                        )
-                        RuleEditorChoice.DAILY_LIMIT -> ButtonDefaults.buttonColors()
-                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0F766E),
+                    ),
                 ) {
                     Text("Save")
                 }
@@ -3868,6 +3969,7 @@ private fun SafetyNetDashboardCard(
     var latitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var longitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var advancedCoordinates by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
+    var notifyOnExit by rememberSaveable(state.selectedChild?.id) { mutableStateOf(true) }
     var draftPolygonPoints by remember(state.selectedChild?.id) { mutableStateOf<List<List<Double>>?>(null) }
     var showZoneMapPicker by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val childLastLocation = if (state.locationPausedByConsent) {
@@ -3897,6 +3999,7 @@ private fun SafetyNetDashboardCard(
         latitude = ""
         longitude = ""
         advancedCoordinates = false
+        notifyOnExit = true
         draftPolygonPoints = null
         onZoneTypeChange("SAFE")
         onDiameterTextChange("400")
@@ -3935,7 +4038,9 @@ private fun SafetyNetDashboardCard(
                     val subtitle = if (isRestricted) {
                         "$shapeLabel · Immediate alert on entry"
                     } else {
-                        "$shapeLabel · Arrival & departure alerts"
+                        "$shapeLabel · Arrival alert · Stay-in alert ${
+                            if (zone.notify_on_exit) "on" else "off"
+                        }"
                     }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -4023,9 +4128,44 @@ private fun SafetyNetDashboardCard(
                         Text("+ Add Zone")
                     }
                 } else {
-                    Text("New Safe / Restricted Zone", style = MaterialTheme.typography.titleSmall)
+                    Dialog(onDismissRequest = resetDraftAndClose) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 6.dp,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 720.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(24.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = GuardianPalette.Teal.copy(alpha = 0.12f),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color(0xFF0F766E),
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                    Text(
+                                        "Create a Safe or Restricted Zone",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                     Text(
-                        "Choose a spot on the map, then review it before saving the zone.",
+                        "Choose a place and shape. Zone alerts are sent to both the Parent and Child.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -4033,7 +4173,7 @@ private fun SafetyNetDashboardCard(
                         FilterChip(
                             selected = zoneType == "SAFE",
                             onClick = { onZoneTypeChange("SAFE") },
-                            label = { Text("SAFE") },
+                            label = { Text("Green · Safe Zone") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GuardianPalette.Teal.copy(alpha = 0.16f),
                                 selectedLabelColor = GuardianPalette.Teal,
@@ -4042,12 +4182,43 @@ private fun SafetyNetDashboardCard(
                         FilterChip(
                             selected = zoneType == "RESTRICTED",
                             onClick = { onZoneTypeChange("RESTRICTED") },
-                            label = { Text("RESTRICTED") },
+                            label = { Text("Red · Restricted Zone") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = GuardianPalette.Error.copy(alpha = 0.16f),
                                 selectedLabelColor = GuardianPalette.Error,
                             ),
                         )
+                    }
+                    Text(
+                        if (zoneType == "SAFE") {
+                            "Home, College — stay-in alert warns both phones if child leaves."
+                        } else {
+                            "No-go area — warns both phones if child enters."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (zoneType == "SAFE") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "Stay-in alert (warn if child leaves)",
+                                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Switch(
+                                checked = notifyOnExit,
+                                onCheckedChange = { notifyOnExit = it },
+                                colors = androidx.compose.material3.SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF0F766E),
+                                    checkedBorderColor = Color(0xFF0F766E),
+                                ),
+                            )
+                        }
                     }
                     Button(
                         onClick = {
@@ -4180,6 +4351,7 @@ private fun SafetyNetDashboardCard(
                         latitude = state.selectedGeofenceLocation?.latitude ?: Double.NaN,
                         longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
                         radius_meters = radiusMeters,
+                        notify_on_exit = if (zoneType == "SAFE") notifyOnExit else true,
                         zone_type = zoneType,
                         polygon_points = draftPolygonPoints,
                     )
@@ -4202,6 +4374,9 @@ private fun SafetyNetDashboardCard(
                                 }
                             },
                             enabled = !state.busy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF0F766E),
+                            ),
                         ) {
                             Text("Save Zone")
                         }
@@ -4214,6 +4389,9 @@ private fun SafetyNetDashboardCard(
                     }
                     validationError?.let { error ->
                         Text(error, color = MaterialTheme.colorScheme.error)
+                    }
+                            }
+                        }
                     }
                 }
             }

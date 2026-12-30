@@ -422,6 +422,18 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
   Parent's pin in the Child app when the child is alone, plus in-app OSRM /
   road-snapped routing behind an explicit consent toggle.
 
+### Planned / Polish
+
+* Green Safe Zone `Stay-in Alert` toggle with a Child-side warning and a red
+  `HIGH` Parent push when leaving a Stay-in Safe Zone or entering a Red
+  Restricted Zone; notify both Child and Parent.
+* Attractive rule-creation and edit dialogs: Sanctuary Shield rounded modals
+  with icons, clear helper text, and an emerald `#0F766E` call-to-action.
+* Child `Map` live own-location and own safe zones: use a read-only
+  child-scoped zone endpoint for saved zones or local GPS for the Child's own
+  position. Render only real Child-owned data; never show a Parent pin. Parent
+  live location remains Post-Submission Future Work.
+
 ### Pending / Optional
 
 * Produce a signed Release APK using external signing credentials.

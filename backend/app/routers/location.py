@@ -29,7 +29,7 @@ from app.db.session import get_session
 from app.services.device_telemetry import get_owned_device, require_child_consent
 from app.services.consent_gatekeeper import require_consent
 from app.services.audit_service import record_audit_event
-from app.services.fcm_service import send_family_notification
+from app.services.fcm_service import send_child_notification, send_family_notification
 from app.services.polygon_geofence import (
     is_point_in_geofence,
     parse_polygon_points,
@@ -431,6 +431,7 @@ def update_child_location(
             )
 
     notifications: list[tuple[str, str, str]] = []
+    child_notifications: list[tuple[str, str, str]] = []
     if (
         previous_latitude is not None
         and previous_longitude is not None
@@ -467,8 +468,32 @@ def update_child_location(
                 if entered and geofence.zone_type == "RESTRICTED":
                     data_type = "RESTRICTED_ZONE_ENTRY"
                     severity = AlertSeverity.CRITICAL
-                    alert_message = "A child entered a restricted off-limits zone."
+                    alert_message = (
+                        f"A child entered a restricted area ({geofence.name})."
+                    )
                     push_title = "Restricted zone alert"
+                    push_body = f"Entered restricted area ({geofence.name})."
+                    child_notifications.append(
+                        (
+                            push_title,
+                            f"You entered a restricted area ({geofence.name}) — "
+                            "please leave and head to a safe zone.",
+                            data_type,
+                        )
+                    )
+                elif not entered and geofence.zone_type == "SAFE":
+                    data_type = "GEOFENCE_EXIT"
+                    severity = AlertSeverity.CRITICAL
+                    alert_message = f"Left {geofence.name} (Stay-in zone)."
+                    push_title = "Stay-in zone alert"
+                    push_body = alert_message
+                    child_notifications.append(
+                        (
+                            push_title,
+                            f"You left {geofence.name} — please return to a safe zone.",
+                            data_type,
+                        )
+                    )
                 else:
                     data_type = "GEOFENCE_ENTRY" if entered else "GEOFENCE_EXIT"
                     severity = AlertSeverity.WARNING
@@ -478,6 +503,7 @@ def update_child_location(
                         else "A child exited a configured geofence."
                     )
                     push_title = "Safe zone entered" if entered else "Safe zone exited"
+                    push_body = geofence.name
                 session.add(
                     Alert(
                         family_id=current_user.family_id,
@@ -492,7 +518,7 @@ def update_child_location(
                     (
                         data_type,
                         push_title,
-                        geofence.name,
+                        push_body,
                     )
                 )
 
@@ -547,6 +573,15 @@ def update_child_location(
                 body=body,
                 data_type=data_type,
             )
+        if current_user.id is not None:
+            for title, body, data_type in child_notifications:
+                send_child_notification(
+                    session,
+                    current_user.id,
+                    title=title,
+                    body=body,
+                    data_type=data_type,
+                )
     return LocationUpdateResponse(
         device_id=payload.device_id,
         latest_lat=payload.latitude,

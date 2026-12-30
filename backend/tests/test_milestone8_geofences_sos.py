@@ -246,6 +246,7 @@ def test_geofence_transitions_alert_once_and_require_live_location_consent(
 ) -> None:
     family = _family(client, "geofencetransitions")
     notifications: list[tuple[int, str, str, str]] = []
+    child_notifications: list[tuple[int, str, str, str]] = []
 
     def capture_notification(
         _session: Session,
@@ -260,6 +261,21 @@ def test_geofence_transitions_alert_once_and_require_live_location_consent(
     monkeypatch.setattr(
         "app.routers.location.send_family_notification",
         capture_notification,
+    )
+
+    def capture_child_notification(
+        _session: Session,
+        child_user_id: int,
+        *,
+        title: str,
+        body: str,
+        data_type: str,
+    ) -> None:
+        child_notifications.append((child_user_id, data_type, title, body))
+
+    monkeypatch.setattr(
+        "app.routers.location.send_child_notification",
+        capture_child_notification,
     )
     created = client.post(
         f"/location/geofences/{family['child_id']}",
@@ -281,22 +297,63 @@ def test_geofence_transitions_alert_once_and_require_live_location_consent(
     assert _location_update(client, family, 0, 0).status_code == 200
     assert _location_update(client, family, 0, 0).status_code == 200
     assert _location_update(client, family, 0, 0.003).status_code == 200
+    restricted = client.post(
+        f"/location/geofences/{family['child_id']}",
+        json={
+            "name": "No-go",
+            "latitude": 0,
+            "longitude": 0.006,
+            "radius_meters": 100,
+            "notify_on_entry": True,
+            "notify_on_exit": False,
+            "zone_type": "RESTRICTED",
+        },
+        headers=family["parent_headers"],
+    )
+    assert restricted.status_code == 201, restricted.text
+    assert _location_update(client, family, 0, 0.006).status_code == 200
 
     # Assert by child/type rather than depending on unrelated family alerts.
     transitions = session.exec(
         select(Alert).where(
             Alert.child_user_id == family["child_id"],
-            Alert.alert_type.in_(["GEOFENCE_ENTRY", "GEOFENCE_EXIT"]),
+            Alert.alert_type.in_(
+                ["GEOFENCE_ENTRY", "GEOFENCE_EXIT", "RESTRICTED_ZONE_ENTRY"]
+            ),
         )
+        .order_by(Alert.id)
     ).all()
     assert [alert.alert_type for alert in transitions] == [
         "GEOFENCE_ENTRY",
         "GEOFENCE_EXIT",
+        "RESTRICTED_ZONE_ENTRY",
     ]
-    assert all(alert.severity == AlertSeverity.WARNING for alert in transitions)
+    assert [alert.severity for alert in transitions] == [
+        AlertSeverity.WARNING,
+        AlertSeverity.CRITICAL,
+        AlertSeverity.CRITICAL,
+    ]
     assert [(item[1], item[2], item[3]) for item in notifications] == [
         ("GEOFENCE_ENTRY", "Safe zone entered", "School"),
-        ("GEOFENCE_EXIT", "Safe zone exited", "School"),
+        ("GEOFENCE_EXIT", "Stay-in zone alert", "Left School (Stay-in zone)."),
+        (
+            "RESTRICTED_ZONE_ENTRY",
+            "Restricted zone alert",
+            "Entered restricted area (No-go).",
+        ),
+    ]
+    assert [(item[1], item[2], item[3]) for item in child_notifications] == [
+        (
+            "GEOFENCE_EXIT",
+            "Stay-in zone alert",
+            "You left School — please return to a safe zone.",
+        ),
+        (
+            "RESTRICTED_ZONE_ENTRY",
+            "Restricted zone alert",
+            "You entered a restricted area (No-go) — "
+            "please leave and head to a safe zone.",
+        ),
     ]
 
     revoked = client.put(
@@ -311,10 +368,12 @@ def test_geofence_transitions_alert_once_and_require_live_location_consent(
         session.exec(
             select(Alert).where(
                 Alert.child_user_id == family["child_id"],
-                Alert.alert_type.in_(["GEOFENCE_ENTRY", "GEOFENCE_EXIT"]),
+                Alert.alert_type.in_(
+                    ["GEOFENCE_ENTRY", "GEOFENCE_EXIT", "RESTRICTED_ZONE_ENTRY"]
+                ),
             )
         ).all()
-    ) == 2
+    ) == 3
 
 
 def test_sos_works_without_location_consent_and_is_auditable(

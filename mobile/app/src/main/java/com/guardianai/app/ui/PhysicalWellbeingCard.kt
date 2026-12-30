@@ -13,6 +13,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +30,7 @@ import java.util.Locale
 fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
     if (monitor == null) return
     val state by monitor.state.collectAsState()
+    var previewIndex by remember { mutableIntStateOf(-1) }
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -87,8 +91,20 @@ fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(onClick = { monitor.testNudge() }) {
-                    Text("Preview reminder")
+                TextButton(
+                    onClick = {
+                        val nextIndex = (previewIndex + 1) % PREVIEW_GUARDS.size
+                        previewIndex = nextIndex
+                        monitor.testNudge(PREVIEW_GUARDS[nextIndex])
+                    },
+                ) {
+                    Text(
+                        if (previewIndex < 0) {
+                            "Preview reminder"
+                        } else {
+                            "Preview · ${PREVIEW_GUARDS[previewIndex].previewLabel()}"
+                        },
+                    )
                 }
                 state.testNudgeStatus?.let {
                     Text(
@@ -162,3 +178,19 @@ private val REMINDER_GUARDS = listOf(
     PhysicalWellbeingGuard.EYE_REST,
     PhysicalWellbeingGuard.WATER,
 )
+
+private val PREVIEW_GUARDS = listOf(
+    PhysicalWellbeingGuard.WATER,
+    PhysicalWellbeingGuard.EYE_REST,
+    PhysicalWellbeingGuard.DARK_ROOM,
+    PhysicalWellbeingGuard.WALKING,
+    PhysicalWellbeingGuard.CHARGING_OVERHEAT,
+)
+
+private fun PhysicalWellbeingGuard.previewLabel(): String = when (this) {
+    PhysicalWellbeingGuard.WATER -> "Water"
+    PhysicalWellbeingGuard.EYE_REST -> "Eye-rest"
+    PhysicalWellbeingGuard.DARK_ROOM -> "Dark-room"
+    PhysicalWellbeingGuard.WALKING -> "Walking"
+    PhysicalWellbeingGuard.CHARGING_OVERHEAT -> "Charging"
+}
