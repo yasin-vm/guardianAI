@@ -205,7 +205,11 @@ fun GuardianMapCard(
                                     GeoPoint(entry.latitude, entry.longitude)
                                 },
                             )
-                            outlinePaint.strokeWidth = 5f
+                            outlinePaint.color = android.graphics.Color.parseColor("#0F766E")
+                            outlinePaint.strokeWidth = 4.5f
+                            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                            outlinePaint.isAntiAlias = true
                         }
                         view.overlays.add(route)
                         historyEntries.filter { it.is_mock }.forEach { entry ->

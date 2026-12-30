@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,6 +70,14 @@ data class ChatUiMessage(
     val rulePlanStatus: String? = null,
     val rulePlanError: String? = null,
 )
+
+internal fun cleanAssistantReplyMarkdown(text: String): String =
+    text.lines()
+        .joinToString("\n") { line ->
+            line.replaceFirst(Regex("""^\s*>\s?"""), "")
+                .replace("**", "")
+        }
+        .trim()
 
 /**
  * Reusable ChatGPT/Gemini-style full-height chat component.
@@ -391,6 +400,11 @@ private fun ChatMessageBubble(
     onApproveRulePlan: ((String, Int, List<ParentProposedRuleDto>) -> Unit)?,
     onDismissRulePlan: ((String) -> Unit)?,
 ) {
+    val displayText = if (message.isUser) {
+        message.text
+    } else {
+        cleanAssistantReplyMarkdown(message.text)
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
@@ -408,7 +422,7 @@ private fun ChatMessageBubble(
                 modifier = Modifier.widthIn(max = 280.dp),
             ) {
                 Text(
-                    text = message.text,
+                    text = displayText,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -428,34 +442,43 @@ private fun ChatMessageBubble(
                 ) {
                     SelectionContainer {
                         Text(
-                            text = message.text,
+                            text = displayText,
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         )
                     }
                 }
-                if (speakingMessageId == message.id && onStopReadAloud != null) {
-                    TextButton(onClick = onStopReadAloud) {
-                        Text("Stop")
-                    }
-                } else if (onReadAloud != null) {
-                    IconButton(onClick = { onReadAloud(message.id, message.text) }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Read aloud",
-                            tint = MaterialTheme.colorScheme.primary,
+            }
+            if (!message.badge.isNullOrBlank() || onReadAloud != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!message.badge.isNullOrBlank()) {
+                        Text(
+                            text = message.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    if (speakingMessageId == message.id && onStopReadAloud != null) {
+                        TextButton(onClick = onStopReadAloud) {
+                            Text("Stop")
+                        }
+                    } else if (onReadAloud != null) {
+                        IconButton(onClick = { onReadAloud(message.id, displayText) }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Read aloud",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
-            }
-            if (!message.badge.isNullOrBlank()) {
-                Text(
-                    text = message.badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 6.dp),
-                )
             }
             if (message.proposedRules.isNotEmpty() &&
                 message.rulePlanChildUserId != null &&

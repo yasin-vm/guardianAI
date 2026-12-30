@@ -113,3 +113,6 @@ def test_risky_query_flags_and_scrubs_pii(client: TestClient, session: Session):
         select(Alert).where(Alert.alert_type == "FLAGGED_SEARCH")
     ).all()
     assert len(alerts) == 1
+    assert "online casino" in alerts[0].message
+    assert "test@example.com" not in alerts[0].message
+    assert "9876543210" not in alerts[0].message

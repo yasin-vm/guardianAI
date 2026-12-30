@@ -1,5 +1,7 @@
 package com.guardianai.app.ui
 
+import android.location.Geocoder
+import android.location.Location
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
@@ -102,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
+import java.io.IOException
 import com.guardianai.app.data.AlertRefreshSignal
 import com.guardianai.app.sync.GuardianMessagingService
 import com.guardianai.app.sync.SosAlarmPlayer
@@ -133,6 +136,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -1433,12 +1438,57 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
     var reviewedExpanded by rememberSaveable { mutableStateOf(false) }
     var grayZoneExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedAlertFilter by rememberSaveable { mutableStateOf("All") }
-    val unreviewedNotifications = state.flaggedNotifications.filterNot { it.parent_ack }
+    val showFlaggedNotifications =
+        !state.flaggedNotificationsPausedByConsent && state.selectedChild != null
+    val safetyTypes = setOf(
+        "FLAGGED_SEARCH",
+        "FLAGGED_NOTIFICATION",
+        "PERMISSION_TAMPER",
+        "MOCK_GPS_DETECTED",
+    )
+    val paymentTypes = setOf("PURCHASE_ATTEMPT", "PAYMENT_LIMIT_REACHED")
+    val zoneTypes = setOf("GEOFENCE_ENTRY", "GEOFENCE_EXIT", "RESTRICTED_ZONE_ENTRY")
+    fun matchesSelectedAlertFilter(alertType: String): Boolean = when (selectedAlertFilter) {
+        "Safety" -> alertType in safetyTypes
+        "Payments" -> alertType in paymentTypes
+        "Zones" -> alertType in zoneTypes
+        "Requests" -> false
+        else -> true
+    }
+
+    val showDetailedSafety = showFlaggedNotifications &&
+        selectedAlertFilter in setOf("All", "Safety")
+    val allUnreviewedNotifications = state.flaggedNotifications.filterNot { it.parent_ack }
+    val unreviewedNotifications = if (showDetailedSafety) {
+        allUnreviewedNotifications
+    } else {
+        emptyList()
+    }
     val lowUnreviewedNotifications = unreviewedNotifications.filter { it.severity.name == "LOW" }
     val prominentUnreviewedNotifications = unreviewedNotifications.filter { it.severity.name != "LOW" }
-    val reviewedNotifications = state.flaggedNotifications.filter { it.parent_ack }
-    val hasMarkableUnread = state.alerts.any { !it.is_read && it.alert_type != "SOS" } ||
-        unreviewedNotifications.isNotEmpty()
+    val reviewedNotifications = if (showDetailedSafety) {
+        state.flaggedNotifications.filter { it.parent_ack }
+    } else {
+        emptyList()
+    }
+    val parseEpoch: (String) -> Long = ::alertTimestampEpoch
+    val detailedFlaggedEpochs = if (showFlaggedNotifications) {
+        state.flaggedNotifications.map { parseEpoch(it.created_at) }
+    } else {
+        emptyList()
+    }
+    val reviewedAlerts = state.alerts.filter { alert ->
+        alert.is_read &&
+            alert.alert_type != "SOS" &&
+            matchesSelectedAlertFilter(alert.alert_type) &&
+            !(alert.alert_type == "FLAGGED_NOTIFICATION" &&
+                detailedFlaggedEpochs.any { flaggedTs ->
+                    kotlin.math.abs(parseEpoch(alert.created_at) - flaggedTs) <= 90_000L
+                })
+    }
+    val hasMarkableUnread =
+        state.alerts.any { !it.is_read && it.alert_type != "SOS" } ||
+            (showFlaggedNotifications && allUnreviewedNotifications.isNotEmpty())
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1452,7 +1502,13 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
             ) {
                 Text("Safety & device alerts", style = MaterialTheme.typography.titleLarge)
                 if (hasMarkableUnread) {
-                    OutlinedButton(onClick = viewModel::markAllAlertsRead, enabled = !state.busy) {
+                    OutlinedButton(
+                        onClick = {
+                            reviewedExpanded = true
+                            viewModel.markAllAlertsRead()
+                        },
+                        enabled = !state.busy,
+                    ) {
                         Text("Mark all read")
                     }
                 }
@@ -1503,39 +1559,24 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 }
             }
         }
-        val showFlaggedNotifications =
-            !state.flaggedNotificationsPausedByConsent && state.selectedChild != null
-        val safetyTypes = setOf(
-            "FLAGGED_SEARCH",
-            "FLAGGED_NOTIFICATION",
-            "PERMISSION_TAMPER",
-            "MOCK_GPS_DETECTED",
-        )
-        val paymentTypes = setOf("PURCHASE_ATTEMPT", "PAYMENT_LIMIT_REACHED")
-        val zoneTypes = setOf("GEOFENCE_ENTRY", "GEOFENCE_EXIT", "RESTRICTED_ZONE_ENTRY")
         val unifiedAlerts = buildList<Pair<Long, @Composable () -> Unit>> {
-            val parseEpoch: (String) -> Long = ::alertTimestampEpoch
-            if (showFlaggedNotifications &&
-                (selectedAlertFilter == "All" || selectedAlertFilter == "Safety")
-            ) {
+            if (showDetailedSafety) {
                 prominentUnreviewedNotifications.forEach { flagged ->
                     add(
                         parseEpoch(flagged.created_at) to {
                             FlaggedNotificationCard(
                                 alert = flagged,
                                 busy = state.busy,
-                                onAcknowledge = viewModel::acknowledgeFlaggedNotification,
+                                onAcknowledge = {
+                                    reviewedExpanded = true
+                                    viewModel.acknowledgeFlaggedNotification(it)
+                                },
                             )
                         },
                     )
                 }
             }
             if (selectedAlertFilter != "Requests") {
-                val detailedFlaggedEpochs = if (showFlaggedNotifications) {
-                    state.flaggedNotifications.map { parseEpoch(it.created_at) }
-                } else {
-                    emptyList()
-                }
                 state.alerts.filter { alert ->
                     val isDuplicateGenericFlagged =
                         alert.alert_type == "FLAGGED_NOTIFICATION" &&
@@ -1543,12 +1584,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                 kotlin.math.abs(parseEpoch(alert.created_at) - flaggedTs) <= 90_000L
                             }
                     if (isDuplicateGenericFlagged) return@filter false
-                    when (selectedAlertFilter) {
-                        "Safety" -> alert.alert_type in safetyTypes
-                        "Payments" -> alert.alert_type in paymentTypes
-                        "Zones" -> alert.alert_type in zoneTypes
-                        else -> true
-                    }
+                    if (alert.is_read && alert.alert_type != "SOS") return@filter false
+                    matchesSelectedAlertFilter(alert.alert_type)
                 }.forEach { alert ->
                     add(
                         parseEpoch(alert.created_at) to {
@@ -1631,7 +1668,10 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                     if (!alert.is_read) {
                                         FilledTonalButton(
                                             modifier = Modifier.heightIn(min = 32.dp),
-                                            onClick = { viewModel.markAlertRead(alert.id) },
+                                            onClick = {
+                                                reviewedExpanded = true
+                                                viewModel.markAlertRead(alert.id)
+                                            },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                             colors = ButtonDefaults.filledTonalButtonColors(
                                                 containerColor = Color(0xFFE6F7F2),
@@ -1665,7 +1705,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         if (selectedAlertFilter != "Requests" &&
             unifiedAlerts.isEmpty() &&
             (!showFlaggedNotifications || lowUnreviewedNotifications.isEmpty()) &&
-            (!showFlaggedNotifications || reviewedNotifications.isEmpty())
+            reviewedNotifications.isEmpty() &&
+            reviewedAlerts.isEmpty()
         ) {
             item {
                 GuardianCard(modifier = Modifier.fillMaxWidth()) {
@@ -1701,31 +1742,96 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                     FlaggedNotificationCard(
                         alert = alert,
                         busy = state.busy,
-                        onAcknowledge = viewModel::acknowledgeFlaggedNotification,
+                        onAcknowledge = {
+                            reviewedExpanded = true
+                            viewModel.acknowledgeFlaggedNotification(it)
+                        },
                     )
                 }
             }
         }
-        if ((selectedAlertFilter == "All" || selectedAlertFilter == "Safety") &&
-            showFlaggedNotifications &&
-            reviewedNotifications.isNotEmpty()
-        ) {
+        val reviewedItems = buildList<Pair<Long, @Composable () -> Unit>> {
+            reviewedNotifications.forEach { alert ->
+                add(
+                    parseEpoch(alert.created_at) to {
+                        FlaggedNotificationCard(
+                            alert = alert,
+                            busy = true,
+                            onAcknowledge = {},
+                        )
+                    },
+                )
+            }
+            reviewedAlerts.forEach { alert ->
+                add(
+                    parseEpoch(alert.created_at) to {
+                        ReviewedParentAlertCard(alert)
+                    },
+                )
+            }
+        }.sortedByDescending { it.first }
+        if (selectedAlertFilter != "Requests" && reviewedItems.isNotEmpty()) {
             item {
                 TextButton(onClick = { reviewedExpanded = !reviewedExpanded }) {
                     Text(
                         if (reviewedExpanded) {
-                            "Hide reviewed (${reviewedNotifications.size})"
+                            "Hide reviewed (${reviewedItems.size})"
                         } else {
-                            "Reviewed (${reviewedNotifications.size})"
+                            "Reviewed (${reviewedItems.size})"
                         },
                     )
                 }
             }
             if (reviewedExpanded) {
-                items(reviewedNotifications, key = { "flagged-reviewed-${it.id}" }) { alert ->
-                    FlaggedNotificationCard(alert = alert, busy = true, onAcknowledge = {})
+                items(
+                    reviewedItems.size,
+                    key = { index -> "reviewed-alert-$selectedAlertFilter-$index" },
+                ) { index ->
+                    reviewedItems[index].second()
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ReviewedParentAlertCard(alert: com.guardianai.app.data.AlertDto) {
+    val title = when (alert.alert_type) {
+        "PURCHASE_ATTEMPT" -> "Purchase Attempt"
+        "PAYMENT_LIMIT_REACHED" -> "Allowance Limit Reached"
+        "FLAGGED_SEARCH" -> "Search Safety Alert"
+        "PERMISSION_TAMPER" -> "Safety Permission Off"
+        else -> alert.alert_type.replace('_', ' ').replaceFirstChar(Char::uppercase)
+    }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                StatusPill(label = "Read", active = true)
+            }
+            Text(
+                alert.message,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                formatLocalTimestamp(alert.created_at),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1738,7 +1844,6 @@ private fun FlaggedNotificationCard(
 ) {
     var expanded by rememberSaveable(alert.id) { mutableStateOf(false) }
     val severity = alert.severity.name
-    val confidencePercent = (alert.confidence.coerceIn(0f, 1f) * 100).toInt()
     val highRisk = severity == "HIGH" ||
         (severity == "MEDIUM" &&
             (alert.category.contains("harass", ignoreCase = true) ||
@@ -1784,12 +1889,11 @@ private fun FlaggedNotificationCard(
                     )
                 }
                 Text(
-                    "${if (alert.category.equals("on_device_ml_high_risk", ignoreCase = true)) {
+                    if (alert.category.equals("on_device_ml_high_risk", ignoreCase = true)) {
                         "Possible harmful message"
                     } else {
                         alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase)
-                    }} · " +
-                        "$confidencePercent% confidence",
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1824,7 +1928,7 @@ private fun FlaggedNotificationCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "${alert.source_app} · ${formatLocalTimestamp(alert.created_at)}",
+                    "${friendlyNotificationAppName(alert.source_app)} · ${formatLocalTimestamp(alert.created_at)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1845,6 +1949,22 @@ private fun FlaggedNotificationCard(
                 }
             }
         }
+    }
+}
+
+internal fun friendlyNotificationAppName(sourceApp: String): String {
+    return when (sourceApp.trim().lowercase(Locale.ROOT)) {
+        "com.whatsapp", "com.whatsapp.w4b", "whatsapp", "whatsapp messenger" -> "WhatsApp"
+        "com.instagram.android", "instagram" -> "Instagram"
+        "org.telegram.messenger", "telegram" -> "Telegram"
+        "com.snapchat.android", "snapchat" -> "Snapchat"
+        "com.google.android.chrome", "chrome" -> "Chrome"
+        "com.google.android.youtube", "youtube" -> "YouTube"
+        "com.google.android.googlequicksearchbox", "google" -> "Google"
+        "com.google.android.apps.messaging", "messages" -> "Messages"
+        "com.facebook.orca", "messenger" -> "Messenger"
+        "com.discord", "discord" -> "Discord"
+        else -> sourceApp
     }
 }
 
@@ -2087,35 +2207,39 @@ private fun ParentDashboard(
 
     var selectedAiTab by rememberSaveable(state.selectedChild?.id) { mutableStateOf("ASK") }
     var parentAiDraft by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+    var hiddenParentAiHistoryIds by remember(state.selectedChild?.id) {
+        mutableStateOf(emptySet<String>())
+    }
 
     if (activeSection == ParentHomeSection.AI_INSIGHTS && selectedAiTab == "ASK") {
         val selectedChild = state.selectedChild
-        val chatMessages = if (selectedChild != null) {
-            state.parentAiHistory
-                .filter { it.childUserId == selectedChild.id }
-                .reversed()
-                .flatMap { item ->
-                    listOf(
-                        ChatUiMessage(
-                            id = "p-u-${item.generatedAt}",
-                            isUser = true,
-                            text = item.question,
-                        ),
-                        ChatUiMessage(
-                            id = "p-a-${item.generatedAt}",
-                            isUser = false,
-                            text = item.answer.replace("**", ""),
-                            badge = if (item.source == "gemini") "Gemini AI" else "Fallback",
-                            rulePlanChildUserId = selectedChild.id,
-                            proposedRules = item.proposedRules,
-                            rulePlanStatus = item.rulePlanStatus,
-                            rulePlanError = item.rulePlanError,
-                        ),
-                    )
-                }
+        val childHistory = if (selectedChild != null) {
+            state.parentAiHistory.filter { it.childUserId == selectedChild.id }
         } else {
             emptyList()
         }
+        val chatMessages = childHistory
+            .filterNot { it.generatedAt in hiddenParentAiHistoryIds }
+            .reversed()
+            .flatMap { item ->
+                listOf(
+                    ChatUiMessage(
+                        id = "p-u-${item.generatedAt}",
+                        isUser = true,
+                        text = item.question,
+                    ),
+                    ChatUiMessage(
+                        id = "p-a-${item.generatedAt}",
+                        isUser = false,
+                        text = item.answer,
+                        badge = if (item.source == "gemini") "Gemini AI" else "Fallback",
+                        rulePlanChildUserId = item.childUserId,
+                        proposedRules = item.proposedRules,
+                        rulePlanStatus = item.rulePlanStatus,
+                        rulePlanError = item.rulePlanError,
+                    ),
+                )
+            }
         val quickPrompts = if (selectedChild != null) {
             listOf(
                 "AI Habit Insight" to {
@@ -2136,8 +2260,26 @@ private fun ParentDashboard(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StudyHubBackHeader("AI Habits & Insights") {
-                    activeSection = ParentHomeSection.OVERVIEW
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        StudyHubBackHeader("AI Habits & Insights") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    if (chatMessages.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                hiddenParentAiHistoryIds =
+                                    hiddenParentAiHistoryIds + childHistory.map { it.generatedAt }
+                                parentAiDraft = ""
+                            },
+                        ) {
+                            Text("New chat")
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -2352,6 +2494,7 @@ private fun ParentFocusSummaryCard(
     state: GuardianUiState,
     onViewAlerts: () -> Unit,
 ) {
+    val context = LocalContext.current
     val focusScore = if (state.parentHabitPausedByConsent) {
         null
     } else {
@@ -2364,9 +2507,11 @@ private fun ParentFocusSummaryCard(
     } else {
         state.childLocation?.devices?.firstOrNull()
     }
+    val locationLatitude = locationDevice?.latest_lat
+    val locationLongitude = locationDevice?.latest_lng
     val currentZone = locationDevice?.let { device ->
-        val lat = device.latest_lat
-        val lng = device.latest_lng
+        val lat = locationLatitude
+        val lng = locationLongitude
         if (lat == null || lng == null) {
             null
         } else {
@@ -2375,11 +2520,55 @@ private fun ParentFocusSummaryCard(
             }?.name
         }
     }
+    var outsideZonePlaceName by remember(state.selectedChild?.id) {
+        mutableStateOf<String?>(null)
+    }
+    var lastGeocodedLocation by remember(state.selectedChild?.id) {
+        mutableStateOf<Pair<Double, Double>?>(null)
+    }
+    LaunchedEffect(
+        state.selectedChild?.id,
+        locationLatitude,
+        locationLongitude,
+        currentZone,
+        state.selectedChildGeofences.isEmpty(),
+    ) {
+        val latitude = locationLatitude
+        val longitude = locationLongitude
+        if (
+            latitude == null ||
+            longitude == null ||
+            currentZone != null ||
+            state.selectedChildGeofences.isEmpty() ||
+            !latitude.isFinite() ||
+            !longitude.isFinite() ||
+            latitude !in -90.0..90.0 ||
+            longitude !in -180.0..180.0
+        ) {
+            return@LaunchedEffect
+        }
+        val previous = lastGeocodedLocation
+        if (previous != null) {
+            val distance = FloatArray(1)
+            Location.distanceBetween(
+                previous.first,
+                previous.second,
+                latitude,
+                longitude,
+                distance,
+            )
+            if (distance[0] < 200f) return@LaunchedEffect
+        }
+        outsideZonePlaceName = withContext(Dispatchers.IO) {
+            resolveShortPlaceName(context.applicationContext, latitude, longitude)
+        }
+        lastGeocodedLocation = latitude to longitude
+    }
     val locationStatus = when {
-        locationDevice?.latest_lat == null || locationDevice.latest_lng == null -> ""
+        locationLatitude == null || locationLongitude == null -> ""
         currentZone != null -> " · In $currentZone"
         state.selectedChildGeofences.isEmpty() -> " · No zones set"
-        else -> " · Outside zones"
+        else -> " · ${outsideZonePlaceName ?: "Outside zones"}"
     }
     val unreviewedCount = if (
         state.flaggedNotificationsPausedByConsent || state.selectedChild == null
@@ -2486,6 +2675,28 @@ private fun ParentFocusSummaryCard(
     }
 }
 
+@Suppress("DEPRECATION")
+private fun resolveShortPlaceName(
+    context: android.content.Context,
+    latitude: Double,
+    longitude: Double,
+): String? {
+    if (!Geocoder.isPresent()) return null
+    return try {
+        Geocoder(context, Locale.getDefault())
+            .getFromLocation(latitude, longitude, 1)
+            ?.firstOrNull()
+            ?.let { address ->
+                address.subLocality?.takeIf(String::isNotBlank)
+                    ?: address.locality?.takeIf(String::isNotBlank)
+            }
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
 @Composable
 private fun FocusScoreRing(score: Int?, selectedChildId: Int?) {
     val targetScore = score?.coerceIn(0, 100)
@@ -2510,39 +2721,42 @@ private fun FocusScoreRing(score: Int?, selectedChildId: Int?) {
         score >= 40 -> GuardianPalette.Amber
         else -> GuardianPalette.Error
     }
-    Box(
-        modifier = Modifier.size(84.dp),
-        contentAlignment = Alignment.Center,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = 8.dp.toPx()
-            val arcSize = androidx.compose.ui.geometry.Size(
-                width = size.width - strokeWidth,
-                height = size.height - strokeWidth,
-            )
-            val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
-            drawArc(
-                color = Color(0xFFE2E8F0),
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokeWidth),
-            )
-            if (score != null) {
+        Box(
+            modifier = Modifier.size(84.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidth = 8.dp.toPx()
+                val arcSize = androidx.compose.ui.geometry.Size(
+                    width = size.width - strokeWidth,
+                    height = size.height - strokeWidth,
+                )
+                val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
                 drawArc(
-                    color = scoreColor,
+                    color = Color(0xFFE2E8F0),
                     startAngle = -90f,
-                    sweepAngle = 360f * progress,
+                    sweepAngle = 360f,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    style = Stroke(width = strokeWidth),
                 )
+                if (score != null) {
+                    drawArc(
+                        color = scoreColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    )
+                }
             }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 if (targetScore == null) "—" else animatedScore.toString(),
                 style = MaterialTheme.typography.titleLarge.copy(
@@ -2550,8 +2764,8 @@ private fun FocusScoreRing(score: Int?, selectedChildId: Int?) {
                 ),
                 fontWeight = FontWeight.SemiBold,
             )
-            Text("Study Balance", style = MaterialTheme.typography.labelSmall)
         }
+        Text("Study Balance", style = MaterialTheme.typography.labelSmall)
     }
 }
 

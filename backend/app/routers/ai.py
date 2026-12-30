@@ -1214,6 +1214,7 @@ def screen_search_query(
 
     risk_label, severity = matched
     safe_label = risk_label.strip()[:80] or "risky_search"
+    scrubbed_query_preview = " ".join(scrubbed.split())[:180]
     log_entry = FlaggedContentLog(
         device_id=device.id,
         source_type=FlaggedSourceType.search,
@@ -1231,7 +1232,7 @@ def screen_search_query(
             if severity == NotificationSeverity.HIGH
             else AlertSeverity.WARNING
         ),
-        message=f"Flagged search ({safe_label}) in {payload.source_app}.",
+        message=f'Flagged search: "{scrubbed_query_preview}"',
         is_read=False,
         created_at=utcnow(),
     )

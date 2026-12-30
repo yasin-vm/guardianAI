@@ -447,6 +447,10 @@ def test_gray_zone_teasing_cue_is_sent_to_gemini_for_context(
     [
         ("meeting", "meeting at 10am"),
         ("sendnotes", "send notes"),
+        ("timestamp", "8:55 am"),
+        ("unread", "105 unread messages"),
+        ("admins", "Only admins can send messages"),
+        ("todaytime", "Today, 4:17 pm"),
     ],
 )
 def test_benign_college_notifications_do_not_escalate_or_alert(
@@ -481,7 +485,7 @@ def test_benign_college_notifications_do_not_escalate_or_alert(
 
     assert response.status_code == 200
     assert response.json()["flagged"] is False
-    assert response.json()["screening_layer"] == "keyword_rules"
+    assert response.json()["screening_layer"] in {"keyword_rules", "ui_chrome"}
     assert pushed == []
     assert session.exec(
         select(FlaggedNotificationAlert).where(
@@ -542,6 +546,7 @@ def test_low_notification_is_saved_quietly_without_parent_alert_or_push(
     [
         ("medium", "I will hurt you", "MEDIUM", "WARNING"),
         ("high", "I will kill you", "HIGH", "CRITICAL"),
+        ("kidnap", "I will kidnap you", "HIGH", "CRITICAL"),
     ],
 )
 def test_medium_and_high_notifications_still_create_alert_and_push(
@@ -584,6 +589,8 @@ def test_medium_and_high_notifications_still_create_alert_and_push(
         )
     ).one()
     assert parent_alert.severity.value == alert_severity
+    if suffix == "kidnap":
+        assert flagged.category == "violence_threat"
     assert len(pushed) == 1
     assert pushed[0]["extra_data"]["severity"] == severity
     assert pushed[0]["extra_data"]["category"] == flagged.category
@@ -648,6 +655,7 @@ def test_unverified_on_device_high_risk_is_not_saved_or_pushed(
     [
         (NotificationSeverity.LOW, "safe", False),
         (NotificationSeverity.HIGH, "verified_harm", True),
+        (NotificationSeverity.LOW, "Threatening Language", True),
     ],
 )
 def test_unmatched_on_device_high_requires_gemini_verification(
@@ -692,6 +700,13 @@ def test_unmatched_on_device_high_requires_gemini_verification(
         assert response.json()["severity"] == "HIGH"
         assert response.json()["screening_layer"] == "gemini_layer2"
         assert len(pushed) == 1
+        assert pushed[0]["extra_data"]["severity"] == "HIGH"
+        assert session.exec(
+            select(Alert).where(
+                Alert.child_user_id == family["child_id"],
+                Alert.alert_type == "FLAGGED_NOTIFICATION",
+            )
+        ).one().severity.value == "CRITICAL"
     else:
         assert pushed == []
         assert session.exec(
@@ -837,15 +852,32 @@ def test_duplicate_notification_screening_creates_one_alert_and_one_push(
 
     first = client.post(
         "/ai/notifications/screen",
-        json={"source_app": "WhatsApp", "raw_text": "I will kill you"},
+        json={"source_app": "com.whatsapp", "raw_text": "Ponnu: I will kill you"},
         headers=family["child_headers"],
     )
     clock[0] = start + timedelta(seconds=30)
     second = client.post(
         "/ai/notifications/screen",
-        json={"source_app": "com.whatsapp", "raw_text": "  I   WILL KILL YOU  "},
+        json={"source_app": "WhatsApp", "raw_text": "I will kill you"},
         headers=family["child_headers"],
     )
+    assert second.json()["alert_id"] == first.json()["alert_id"]
+    assert len(pushed) == 1
+    assert len(
+        session.exec(
+            select(FlaggedNotificationAlert).where(
+                FlaggedNotificationAlert.child_user_id == family["child_id"]
+            )
+        ).all()
+    ) == 1
+    assert len(
+        session.exec(
+            select(Alert).where(
+                Alert.child_user_id == family["child_id"],
+                Alert.alert_type == "FLAGGED_NOTIFICATION",
+            )
+        ).all()
+    ) == 1
     clock[0] = start + timedelta(seconds=61)
     third = client.post(
         "/ai/notifications/screen",
@@ -878,3 +910,74 @@ def test_duplicate_notification_screening_creates_one_alert_and_one_push(
             )
         ).all()
     ) == 2
+
+
+def test_duplicate_notification_upgrades_low_alert_and_emits_one_parent_alert(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import ai_engine
+
+    family = _family(client, "notification-upgrade")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        ai_router,
+        "send_family_notification",
+        lambda *_args, **kwargs: pushed.append(kwargs),
+    )
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    layer2_results = iter(
+        [
+            (NotificationSeverity.LOW, "review", 0.65),
+            (NotificationSeverity.HIGH, "review", 0.90),
+        ]
+    )
+    monkeypatch.setattr(
+        ai_engine,
+        "_gemini_notification_layer2",
+        lambda *_args, **_kwargs: next(layer2_results),
+    )
+    request = {
+        "source_app": "com.whatsapp",
+        "raw_text": "A confusing but concerning message.",
+        "ml_tier": "high",
+    }
+
+    first = client.post(
+        "/ai/notifications/screen",
+        json=request,
+        headers=family["child_headers"],
+    )
+    second = client.post(
+        "/ai/notifications/screen",
+        json={**request, "source_app": "WhatsApp"},
+        headers=family["child_headers"],
+    )
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["severity"] == "LOW"
+    assert second.json()["severity"] == "HIGH"
+    assert second.json()["alert_id"] == first.json()["alert_id"]
+    assert second.json()["screening_layer"] == "duplicate"
+    assert len(pushed) == 1
+    flagged = session.exec(
+        select(FlaggedNotificationAlert).where(
+            FlaggedNotificationAlert.child_user_id == family["child_id"]
+        )
+    ).one()
+    assert flagged.severity == NotificationSeverity.HIGH
+    assert len(
+        session.exec(
+            select(Alert).where(
+                Alert.child_user_id == family["child_id"],
+                Alert.alert_type == "FLAGGED_NOTIFICATION",
+            )
+        ).all()
+    ) == 1

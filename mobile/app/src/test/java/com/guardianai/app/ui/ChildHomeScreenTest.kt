@@ -1,6 +1,10 @@
 package com.guardianai.app.ui
 
 import com.guardianai.app.data.AppPolicyDto
+import com.guardianai.app.data.AuditEntryDto
+import com.guardianai.app.data.AuditResult
+import com.guardianai.app.data.UserRole
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +12,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChildHomeScreenTest {
+    @Test
+    fun auditLogTimestampUsesReadableLocalTime() {
+        assertEquals(
+            "30 Dec, 10:51 pm",
+            formatAuditLogTimestamp(
+                "2026-12-30T17:21:38.044103Z",
+                ZoneId.of("Asia/Kolkata"),
+            ),
+        )
+    }
+
+    @Test
+    fun consecutiveAuditEntriesCollapseOnlyWithinSixtySeconds() {
+        fun entry(
+            id: Int,
+            action: String = "READ",
+            createdAt: String,
+        ) = AuditEntryDto(
+            id = id,
+            actor_user_id = 7,
+            actor_name = "Parent",
+            actor_role = UserRole.PARENT,
+            action = action,
+            resource = "usage summary",
+            result = AuditResult.ALLOWED,
+            created_at = createdAt,
+        )
+
+        val groups = groupAuditEntries(
+            listOf(
+                entry(1, createdAt = "2026-12-30T17:00:00Z"),
+                entry(2, createdAt = "2026-12-30T17:00:45Z"),
+                entry(3, createdAt = "2026-12-30T17:01:01Z"),
+                entry(4, action = "EXPORT", createdAt = "2026-12-30T17:01:10Z"),
+            ),
+        )
+
+        assertEquals(listOf(2, 1, 1), groups.map { it.count })
+    }
+
     @Test
     fun familyRulesCardIsHiddenWithoutAnActiveRuleOrInstantLock() {
         assertFalse(GuardianUiState().shouldShowFamilyRules())

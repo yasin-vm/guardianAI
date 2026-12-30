@@ -141,6 +141,10 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
 import java.util.Locale
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeParseException
 
 private data class ChildDestination(
     val label: String,
@@ -1032,7 +1036,7 @@ private fun StudyHubScreen(
             ChatUiMessage(
                 id = "s-${msg.id}",
                 isUser = msg.role.equals("user", ignoreCase = true),
-                text = msg.text.replace("**", ""),
+                text = msg.text,
                 badge = if (msg.role.equals("assistant", ignoreCase = true)) {
                     if (msg.aiSource == "gemini") "Gemini AI" else "Study Buddy"
                 } else {
@@ -1819,7 +1823,7 @@ private fun ChildDailyHeroCard(
                 )
                 DailyInsightPill(
                     modifier = Modifier.weight(1f),
-                    text = "Tomorrow · ${scoredBiomarkers?.let { "~${it.predicted_next_day_mins}m" } ?: "—"}",
+                    text = scoredBiomarkers?.let { "~${it.predicted_next_day_mins}m tmrw" } ?: "—",
                 )
             }
             if (biomarkers != null) {
@@ -1888,6 +1892,7 @@ private fun DailyInsightPill(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -2203,6 +2208,7 @@ private fun AuditHistoryScreen(
     state: GuardianUiState,
     batteryExempt: Boolean,
 ) {
+    val groupedEntries = groupAuditEntries(state.auditEntries)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
@@ -2225,7 +2231,8 @@ private fun AuditHistoryScreen(
                 }
             }
         }
-        items(state.auditEntries, key = { it.id }) { entry ->
+        items(groupedEntries, key = { it.entry.id }) { group ->
+            val entry = group.entry
             GuardianCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -2243,11 +2250,13 @@ private fun AuditHistoryScreen(
                         )
                     }
                     Text(
-                        "${entry.actor_role.name.lowercase().replaceFirstChar(Char::uppercase)} accessed ${entry.resource}.",
+                        "${entry.actor_role.name.lowercase().replaceFirstChar(Char::uppercase)} " +
+                            "accessed ${entry.resource}." +
+                            if (group.count > 1) " ×${group.count}" else "",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        entry.created_at,
+                        formatAuditLogTimestamp(entry.created_at),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2256,6 +2265,57 @@ private fun AuditHistoryScreen(
         }
     }
 }
+
+internal data class AuditEntryGroup(
+    val entry: com.guardianai.app.data.AuditEntryDto,
+    val count: Int,
+)
+
+internal fun groupAuditEntries(
+    entries: List<com.guardianai.app.data.AuditEntryDto>,
+): List<AuditEntryGroup> {
+    val groups = mutableListOf<AuditEntryGroup>()
+    for (entry in entries) {
+        val previousGroup = groups.lastOrNull()
+        val previous = previousGroup?.entry
+        val previousTime = previous?.let { parseAuditTimestamp(it.created_at) }
+        val currentTime = parseAuditTimestamp(entry.created_at)
+        if (
+            previousGroup != null &&
+            previous != null &&
+            previous.actor_user_id == entry.actor_user_id &&
+            previous.action == entry.action &&
+            previous.resource == entry.resource &&
+            previous.result == entry.result &&
+            previousTime != null &&
+            currentTime != null &&
+            kotlin.math.abs(currentTime - previousTime) <= 60_000L
+        ) {
+            groups[groups.lastIndex] = previousGroup.copy(count = previousGroup.count + 1)
+        } else {
+            groups += AuditEntryGroup(entry, 1)
+        }
+    }
+    return groups
+}
+
+internal fun formatAuditLogTimestamp(
+    timestamp: String,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String = formatLocalTimestamp(timestamp, zoneId, Locale.ENGLISH)
+    .replace(" AM", " am")
+    .replace(" PM", " pm")
+
+private fun parseAuditTimestamp(timestamp: String): Long? =
+    try {
+        Instant.parse(timestamp).toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        try {
+            OffsetDateTime.parse(timestamp).toInstant().toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
 
 @Composable
 private fun PermissionsOnboardingScreen(

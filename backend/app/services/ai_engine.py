@@ -164,6 +164,12 @@ def screen_notification_preview(
             ("kill yourself", "kill myself", "end your life", "hurt yourself", "hurt myself", "self-harm", "suicide", "want to die"),
         ),
         (
+            "grooming_pressure",
+            NotificationSeverity.HIGH,
+            0.97,
+            ("blackmail", "leak your", "expose your", "send nudes"),
+        ),
+        (
             "explicit_solicitation",
             NotificationSeverity.HIGH,
             0.97,
@@ -186,9 +192,17 @@ def screen_notification_preview(
                 "i will kill you",
                 "going to kill you",
                 "gonna kill you",
+                "kidnap",
+                "abduct",
+                "grab you",
+                "take you away",
+                "hurt your family",
+                "know where you live",
+                "beat you up",
                 "stab you",
                 "shoot you",
                 "murder you",
+                "find you and",
             ),
         ),
         (
@@ -199,7 +213,6 @@ def screen_notification_preview(
                 "i will hurt you",
                 "i will find you",
                 "threaten you",
-                "beat you up",
             ),
         ),
         (
@@ -1255,11 +1268,15 @@ def _gemini_notification_layer2(
                     {
                         "text": (
                             "Classify this already PII-scrubbed notification preview "
-                            "as JSON only. Decide whether it is harmless or friendly "
-                            "teasing versus targeted bullying, exclusion, passive-aggressive "
-                            "harassment, coercion, or grooming. Do not infer a repeated "
-                            "pattern from one message alone; use the wording and context "
-                            "available, and choose SAFE for benign joking or ordinary chat. "
+                            "as JSON only. Real threats involving kidnapping, abduction, "
+                            "violence, weapons, murder, stalking, intimidation, extortion, "
+                            "blackmail, sexual pressure, grooming, or self-harm MUST be HIGH, "
+                            "never LOW. Normal chats, emojis, news broadcasts, college notices, "
+                            "timestamps, and unread counters MUST be SAFE. Friendly joking "
+                            "and playful teasing are not automatically harmful. Distinguish "
+                            "targeted bullying, exclusion, passive-aggressive harassment, "
+                            "coercion, or grooming from ordinary conversation, and distinguish "
+                            "quoted text from a direct threat using the available context. "
                             "Return exactly "
                             '{"risk_level":"SAFE|LOW|MEDIUM|HIGH",'
                             '"risk_label":"short label"}. '
@@ -1314,6 +1331,33 @@ def _gemini_notification_layer2(
         return None
 
 
+_GEMINI_HIGH_SEVERITY_CATEGORY_CUES = (
+    "threat",
+    "violence",
+    "kidnap",
+    "abduct",
+    "danger",
+    "blackmail",
+    "extort",
+    "self_harm",
+    "self-harm",
+    "sexual",
+    "grooming",
+)
+
+
+def _apply_gemini_severity_floor(
+    severity: NotificationSeverity,
+    category: str,
+) -> NotificationSeverity:
+    normalized_category = category.casefold()
+    if severity == NotificationSeverity.LOW and any(
+        cue in normalized_category for cue in _GEMINI_HIGH_SEVERITY_CATEGORY_CUES
+    ):
+        return NotificationSeverity.HIGH
+    return severity
+
+
 def screen_and_store_notification(
     session: Session,
     child: User,
@@ -1329,10 +1373,6 @@ def screen_and_store_notification(
     excerpt = scrub_pii(raw_text, names)[:500]
     if is_notification_ui_chrome(excerpt):
         return None, "ui_chrome", False
-    if child.id is not None:
-        existing = _find_recent_notification_alert(session, child.id, excerpt)
-        if existing is not None:
-            return existing, "duplicate", False
 
     flagged, severity, category, confidence, excerpt = screen_notification_preview(
         source_app, raw_text, names
@@ -1359,6 +1399,7 @@ def screen_and_store_notification(
             severity, category, confidence = layer2
             if severity == NotificationSeverity.LOW and category == "safe":
                 return None, "gemini_layer2", False
+            severity = _apply_gemini_severity_floor(severity, category)
             flagged = True
             screening_layer = "gemini_layer2"
         elif not flagged:
@@ -1391,15 +1432,45 @@ def screen_and_store_notification(
                 severity, category, confidence = layer2
                 if severity == NotificationSeverity.LOW and category == "safe":
                     return None, "gemini_layer2", False
+                severity = _apply_gemini_severity_floor(severity, category)
                 flagged = True
                 screening_layer = "gemini_layer2"
     if not flagged or severity is None or category is None or child.id is None:
         return None, screening_layer, False
     cleaned_source = scrub_pii(source_app, names)[:120] or "Unknown app"
     with _notification_dedupe_lock:
-        existing = _find_recent_notification_alert(session, child.id, excerpt)
+        existing = _find_recent_notification_alert(
+            session,
+            child.id,
+            cleaned_source,
+            category,
+            excerpt,
+        )
         if existing is not None:
-            return existing, "duplicate", False
+            severity_rank = {
+                NotificationSeverity.LOW: 1,
+                NotificationSeverity.MEDIUM: 2,
+                NotificationSeverity.HIGH: 3,
+            }
+            upgraded_from_low = (
+                existing.severity == NotificationSeverity.LOW
+                and severity in {
+                    NotificationSeverity.MEDIUM,
+                    NotificationSeverity.HIGH,
+                }
+            )
+            if severity_rank[severity] > severity_rank[existing.severity]:
+                existing.severity = severity
+                existing.category = category
+                existing.confidence = max(existing.confidence, confidence)
+                if len(_normalize_notification_excerpt(excerpt)) > len(
+                    _normalize_notification_excerpt(existing.scrubbed_excerpt)
+                ):
+                    existing.scrubbed_excerpt = excerpt
+                session.add(existing)
+                session.commit()
+                session.refresh(existing)
+            return existing, "duplicate", upgraded_from_low
         alert = FlaggedNotificationAlert(
             child_user_id=child.id,
             source_app=cleaned_source,
@@ -1419,9 +1490,11 @@ def screen_and_store_notification(
 def _find_recent_notification_alert(
     session: Session,
     child_user_id: int,
+    source_app: str,
+    category: str,
     excerpt: str,
 ) -> FlaggedNotificationAlert | None:
-    normalized_excerpt = " ".join(excerpt.casefold().split())
+    normalized_excerpt = _normalize_notification_excerpt(excerpt)
     if not normalized_excerpt:
         return None
     cutoff = utcnow() - _NOTIFICATION_DEDUPE_WINDOW
@@ -1437,8 +1510,92 @@ def _find_recent_notification_alert(
         (
             alert
             for alert in recent
-            if " ".join(alert.scrubbed_excerpt.casefold().split())
-            == normalized_excerpt
+            if _canonical_notification_source_app(alert.source_app)
+            == _canonical_notification_source_app(source_app)
+            and _notification_categories_compatible(alert.category, category)
+            and _notification_excerpts_duplicate(
+                _normalize_notification_excerpt(alert.scrubbed_excerpt),
+                normalized_excerpt,
+            )
         ),
         None,
     )
+
+
+_NOTIFICATION_SOURCE_ALIASES = {
+    "com.whatsapp": "whatsapp",
+    "com.whatsapp.w4b": "whatsapp",
+    "whatsapp": "whatsapp",
+    "whatsapp messenger": "whatsapp",
+    "com.instagram.android": "instagram",
+    "instagram": "instagram",
+    "org.telegram.messenger": "telegram",
+    "telegram": "telegram",
+    "com.snapchat.android": "snapchat",
+    "snapchat": "snapchat",
+}
+
+
+def _canonical_notification_source_app(source_app: str) -> str:
+    normalized = " ".join(source_app.casefold().split())
+    return _NOTIFICATION_SOURCE_ALIASES.get(normalized, normalized)
+
+
+def _normalize_notification_excerpt(excerpt: str) -> str:
+    normalized = " ".join(excerpt.casefold().split())
+    normalized = re.sub(r"^[^:\n]{1,60}:\s+", "", normalized, count=1)
+    return " ".join(normalized.split())
+
+
+def _notification_excerpts_duplicate(first: str, second: str) -> bool:
+    if first == second:
+        return bool(first)
+    return min(len(first), len(second)) >= 8 and (
+        first in second or second in first
+    )
+
+
+def _notification_category_family(category: str) -> str:
+    normalized = re.sub(r"[\s-]+", "_", category.casefold())
+    if any(
+        cue in normalized
+        for cue in (
+            "threat",
+            "violence",
+            "kidnap",
+            "abduct",
+            "danger",
+            "murder",
+            "stalk",
+            "intimidat",
+            "weapon",
+        )
+    ):
+        return "violence_threat"
+    if any(
+        cue in normalized
+        for cue in (
+            "self_harm",
+            "selfharm",
+            "suicid",
+        )
+    ):
+        return "self_harm"
+    if any(
+        cue in normalized
+        for cue in (
+            "groom",
+            "sexual",
+            "blackmail",
+            "extort",
+            "explicit",
+        )
+    ):
+        return "grooming_pressure"
+    if any(cue in normalized for cue in ("harass", "bully", "bullying")):
+        return "harassment"
+    return normalized
+
+
+def _notification_categories_compatible(first: str, second: str) -> bool:
+    return _notification_category_family(first) == _notification_category_family(second)

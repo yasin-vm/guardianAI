@@ -37,6 +37,16 @@ class InChatSafetyScannerTest {
     }
 
     @Test
+    fun kidnappingThreatIsHighAndOrdinaryMessagesStaySafe() {
+        assertEquals(
+            "I will kidnap you",
+            InChatSafetyScanner.matchRiskSnippet(listOf("you are such a loser", "I will kidnap you")),
+        )
+        assertEquals(3, InChatSafetyScanner.matchRiskSeverity(listOf("I will kidnap you")))
+        assertEquals(0, InChatSafetyScanner.matchRiskSeverity(listOf("meeting at 10am", "send notes")))
+    }
+
+    @Test
     fun sha256DedupeSuppressesDuplicatesWithin60Seconds() {
         val cache = mutableMapOf<String, Long>()
         val t0 = 1_000_000L

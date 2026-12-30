@@ -51,6 +51,9 @@ object InChatSafetyScanner {
         "explicit photo",
         "explicit photos",
         "send explicit",
+        "blackmail",
+        "leak your",
+        "expose your",
         // harassment
         "i will hurt you",
         "i will find you",
@@ -61,7 +64,14 @@ object InChatSafetyScanner {
         "i will kill you",
         "going to kill you",
         "gonna kill you",
+        "kidnap",
+        "abduct",
+        "grab you",
+        "take you away",
+        "hurt your family",
+        "know where you live",
         "beat you up",
+        "find you and",
         "stab you",
         "shoot you",
         "murder you",
@@ -90,10 +100,21 @@ object InChatSafetyScanner {
             "explicit photo",
             "explicit photos",
             "send explicit",
+            "blackmail",
+            "leak your",
+            "expose your",
             "kill you",
             "i will kill you",
             "going to kill you",
             "gonna kill you",
+            "kidnap",
+            "abduct",
+            "grab you",
+            "take you away",
+            "hurt your family",
+            "know where you live",
+            "beat you up",
+            "find you and",
             "stab you",
             "shoot you",
             "murder you",
@@ -101,7 +122,6 @@ object InChatSafetyScanner {
             "i will hurt you",
             "i will find you",
             "threaten you",
-            "beat you up",
             "nobody likes you",
             "you are worthless",
             -> 2
@@ -127,12 +147,7 @@ object InChatSafetyScanner {
         for (raw in texts) {
             val cleaned = raw.trim()
             if (cleaned.length < 3) continue
-            var lineRank = 0
-            for ((pattern, rank) in KEYWORD_SEVERITY) {
-                if (rank > lineRank && pattern.containsMatchIn(cleaned)) {
-                    lineRank = rank
-                }
-            }
+            val lineRank = riskRank(cleaned)
             if (lineRank > bestRank) {
                 bestRank = lineRank
                 bestSnippet = cleaned.take(280)
@@ -140,6 +155,21 @@ object InChatSafetyScanner {
             }
         }
         return bestSnippet
+    }
+
+    internal fun matchRiskSeverity(texts: List<String>): Int =
+        texts.asSequence()
+            .map { riskRank(it.trim()) }
+            .maxOrNull() ?: 0
+
+    private fun riskRank(text: String): Int {
+        var bestRank = 0
+        for ((pattern, rank) in KEYWORD_SEVERITY) {
+            if (rank > bestRank && pattern.containsMatchIn(text)) {
+                bestRank = rank
+            }
+        }
+        return bestRank
     }
 
     internal fun sha256Key(packageName: String, snippet: String): String {
