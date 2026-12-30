@@ -16,11 +16,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.util.Base64
+import android.util.Log
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
@@ -99,6 +103,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -129,6 +134,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
 import java.util.Locale
@@ -888,11 +894,45 @@ private fun StudyHubScreen(
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
+        var speakingMessageId by remember { mutableStateOf<String?>(null) }
+        var requestedSpeechId by remember { mutableStateOf<String?>(null) }
+        var cameraTempPath by rememberSaveable { mutableStateOf<String?>(null) }
+        var cameraTempUri by rememberSaveable { mutableStateOf<String?>(null) }
+        val mainHandler = remember { Handler(Looper.getMainLooper()) }
         DisposableEffect(context) {
             var engine: TextToSpeech? = null
             engine = TextToSpeech(context) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     engine?.language = Locale.getDefault()
+                    engine?.setOnUtteranceProgressListener(
+                        object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                mainHandler.post {
+                                    if (requestedSpeechId == utteranceId) {
+                                        speakingMessageId = utteranceId
+                                    }
+                                }
+                            }
+
+                            override fun onDone(utteranceId: String?) {
+                                mainHandler.post {
+                                    if (requestedSpeechId == utteranceId) {
+                                        requestedSpeechId = null
+                                        speakingMessageId = null
+                                    }
+                                }
+                            }
+
+                            override fun onError(utteranceId: String?) {
+                                mainHandler.post {
+                                    if (requestedSpeechId == utteranceId) {
+                                        requestedSpeechId = null
+                                        speakingMessageId = null
+                                    }
+                                }
+                            }
+                        },
+                    )
                 }
                 textToSpeech = engine
             }
@@ -900,6 +940,8 @@ private fun StudyHubScreen(
                 textToSpeech?.stop()
                 textToSpeech?.shutdown()
                 textToSpeech = null
+                requestedSpeechId = null
+                speakingMessageId = null
             }
         }
         val voiceInputLauncher = rememberLauncherForActivityResult(
@@ -912,26 +954,52 @@ private fun StudyHubScreen(
                     ?.let { studyDraft = it.take(500) }
             }
         }
+        fun uploadHomeworkPhoto(uri: Uri, temporaryFile: File? = null) {
+            scope.launch {
+                try {
+                    val encodedImage = withContext(Dispatchers.IO) {
+                        compressHomeworkImage(context.contentResolver, uri)
+                    }
+                    viewModel.sendStudyBuddyImage(encodedImage)
+                } catch (error: IOException) {
+                    viewModel.reportStudyChatError(
+                        error.message ?: "Couldn't read that homework image.",
+                    )
+                } catch (error: IllegalArgumentException) {
+                    viewModel.reportStudyChatError(
+                        error.message ?: "Choose a supported image.",
+                    )
+                } catch (_: SecurityException) {
+                    viewModel.reportStudyChatError(
+                        "GuardianAI couldn't access that photo. Please try again.",
+                    )
+                } finally {
+                    if (temporaryFile?.exists() == true && !temporaryFile.delete()) {
+                        Log.w("StudyBuddyCamera", "Unable to delete temporary homework photo")
+                    }
+                }
+            }
+        }
         val homeworkPhotoPicker = rememberLauncherForActivityResult(
             ActivityResultContracts.PickVisualMedia(),
         ) { uri ->
-            if (uri != null) {
-                scope.launch {
-                    try {
-                        val encodedImage = withContext(Dispatchers.IO) {
-                            compressHomeworkImage(context.contentResolver, uri)
-                        }
-                        viewModel.sendStudyBuddyImage(encodedImage)
-                    } catch (error: IOException) {
-                        viewModel.reportStudyChatError(
-                            error.message ?: "Couldn't read that homework image.",
-                        )
-                    } catch (error: IllegalArgumentException) {
-                        viewModel.reportStudyChatError(
-                            error.message ?: "Choose a supported image.",
-                        )
-                    }
-                }
+            if (uri != null) uploadHomeworkPhoto(uri)
+        }
+        val cameraCapture = rememberLauncherForActivityResult(
+            ActivityResultContracts.TakePicture(),
+        ) { captured ->
+            val temporaryFile = cameraTempPath?.let(::File)
+            val uri = cameraTempUri?.let { Uri.parse(it) }
+            cameraTempPath = null
+            cameraTempUri = null
+            if (captured && uri != null && temporaryFile != null) {
+                uploadHomeworkPhoto(uri, temporaryFile)
+            } else {
+                temporaryFile?.delete()
+                viewModel.reportStudyChatError(
+                    if (captured) "Couldn't open the captured photo."
+                    else "Photo capture was cancelled.",
+                )
             }
         }
         val chatMessages = state.studyChatMessages.map { msg ->
@@ -973,6 +1041,9 @@ private fun StudyHubScreen(
                 if (state.studyChatMessages.isNotEmpty()) {
                     TextButton(
                         onClick = {
+                            textToSpeech?.stop()
+                            requestedSpeechId = null
+                            speakingMessageId = null
                             viewModel.clearStudyChat()
                             studyDraft = ""
                         },
@@ -1020,8 +1091,77 @@ private fun StudyHubScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
                 },
-                onReadAloud = { text ->
-                    textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "study-buddy-reply")
+                onTakePhoto = {
+                    try {
+                        val temporaryDirectory = File(context.cacheDir, "camera-tmp")
+                        if (!temporaryDirectory.exists() && !temporaryDirectory.mkdirs()) {
+                            throw IOException("Couldn't prepare temporary camera storage.")
+                        }
+                        val temporaryFile = File.createTempFile(
+                            "homework-",
+                            ".jpg",
+                            temporaryDirectory,
+                        )
+                        cameraTempPath = temporaryFile.absolutePath
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            temporaryFile,
+                        )
+                        cameraTempUri = uri.toString()
+                        cameraCapture.launch(uri)
+                    } catch (_: ActivityNotFoundException) {
+                        cameraTempPath?.let { File(it).delete() }
+                        cameraTempPath = null
+                        cameraTempUri = null
+                        viewModel.reportStudyChatError(
+                            "A camera app isn't available on this device. Choose Gallery instead.",
+                        )
+                    } catch (error: IOException) {
+                        cameraTempPath?.let { File(it).delete() }
+                        cameraTempPath = null
+                        cameraTempUri = null
+                        viewModel.reportStudyChatError(
+                            error.message ?: "Couldn't prepare the camera.",
+                        )
+                    } catch (_: SecurityException) {
+                        cameraTempPath?.let { File(it).delete() }
+                        cameraTempPath = null
+                        cameraTempUri = null
+                        viewModel.reportStudyChatError(
+                            "Camera access was denied. Choose Gallery or check camera permissions.",
+                        )
+                    } catch (error: IllegalArgumentException) {
+                        cameraTempPath?.let { File(it).delete() }
+                        cameraTempPath = null
+                        cameraTempUri = null
+                        viewModel.reportStudyChatError(
+                            error.message ?: "Couldn't open the camera.",
+                        )
+                    }
+                },
+                speakingMessageId = speakingMessageId,
+                onReadAloud = { messageId, text ->
+                    requestedSpeechId = messageId
+                    speakingMessageId = messageId
+                    if (textToSpeech?.speak(
+                            text,
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            messageId,
+                        ) == TextToSpeech.ERROR
+                    ) {
+                        requestedSpeechId = null
+                        speakingMessageId = null
+                        viewModel.reportStudyChatError(
+                            "Read Aloud couldn't start. Please try again.",
+                        )
+                    }
+                },
+                onStopReadAloud = {
+                    textToSpeech?.stop()
+                    requestedSpeechId = null
+                    speakingMessageId = null
                 },
                 modifier = Modifier.weight(1f),
             )

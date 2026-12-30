@@ -348,7 +348,7 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 
 ### Production Hardening Roadmap
 
-#### Batch 1 — Proper Core Fixes (Active Next)
+#### Batch 1 — Proper Core Fixes — Done
 
 1. Replace the `source_app` tier suffix hack with an optional
    `ml_tier: str | None = None` field in `NotificationScreenWrite`, the
@@ -366,7 +366,7 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
    Parent alert after 5 minutes while preserving Phone, Emergency, SOS, and
    Settings availability.
 
-#### Batch 2 — Features and UX Polish
+#### Batch 2 — Features and UX Polish — Done
 
 * Multimodal `AI Study Buddy`: Android `RecognizerIntent` voice input and
   optional `TextToSpeech` read-aloud, plus `PickVisualMedia` photo homework
@@ -377,17 +377,36 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
   `Test nudge` to `Preview reminder`; clean visual `Study Plan` cards; show
   Parent Home `Battery % · In <Zone>`; and relabel `Focus` as `Study Balance`.
 
-#### Batch 3 — Release, Metrics, and Security
+#### Notification Noise, Red High-Risk Styling, and Mark-All-Read — Done
 
-* Configure a signed R8-minified and resource-shrunk Release APK with
-  `isMinifyEnabled = true` and `isShrinkResources = true`.
-* Export real ML evaluation metrics for `harm_text_model.json`: Accuracy,
-  Precision, Recall, F1, and Confusion Matrix.
-* Clean temporary `.zip` clutter, update `THIRD_PARTY_NOTICES.md`, and prepare
-  final diagrams, screenshots, and a 2-minute demo video.
-* Use strong passwords for `sweyasaro@gmail.com` and `yasin@gmail.com`, then
-  last before final submission rotate all 4 exposed secrets: the Neon database
-  password, Render `SECRET_KEY`, `GEMINI_API_KEY`, and Firebase Admin key.
+* Contextualize broad Layer-2 safety cues so ordinary college notices do not
+  escalate; LOW findings remain stored for review without generic alerts or
+  pushes, while MEDIUM/HIGH findings still alert and push.
+* Add severity-aware red styling for high-risk alerts and pushes, keep LOW
+  findings in a collapsed gray-zone section outside the unread badge, and add
+  one-tap marking for routine alerts and flagged notifications while skipping
+  SOS alerts.
+
+#### Batch 3 — Release, Metrics, and Security — Implementation Done
+
+* Configure R8 minification and resource shrinking for Release APKs. Signing
+  reads only external `keystore.properties` or environment variables; the
+  verified local release build was unsigned because no signing credentials
+  were configured.
+* Save Accuracy, per-class and macro Precision/Recall/F1, and the Confusion
+  Matrix in `backend/scripts/harm_text_model_metrics.json`. The report clearly
+  identifies its curated/synthetic dataset.
+* Update `THIRD_PARTY_NOTICES.md`; any dependency license not verified from
+  package metadata is marked as unverified.
+
+Pending before final submission:
+
+* Device smoke testing (not run yet).
+* Record and back up the demo video.
+* Configure external release signing credentials and produce a signed APK.
+* Review strong passwords for `sweyasaro@gmail.com` and `yasin@gmail.com`;
+  perform the final rotation of all 4 exposed secrets: Neon database password,
+  Render `SECRET_KEY`, `GEMINI_API_KEY`, and Firebase Admin key.
 
 #### Optional Candidate Pool — Not Implemented
 

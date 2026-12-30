@@ -1530,28 +1530,21 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun markAllAlertsRead() = runAction {
-        val unreadRoutineAlerts = _state.value.alerts.filter {
-            !it.is_read && it.alert_type != "SOS"
+        val result = container.api.markAllAlertsRead()
+        _state.update { current ->
+            current.copy(
+                alerts = current.alerts.map {
+                    if (it.alert_type == "SOS") it else it.copy(is_read = true)
+                },
+                flaggedNotifications = current.flaggedNotifications.map {
+                    if (it.parent_ack) it else it.copy(parent_ack = true)
+                },
+                message = "Marked ${result.alerts_updated} alerts and " +
+                    "${result.flagged_notifications_updated} flagged notifications read.",
+            )
         }
-        unreadRoutineAlerts.forEach { alert ->
-            val updated = container.api.markAlertRead(alert.id)
-            _state.update { current ->
-                current.copy(
-                    alerts = current.alerts.map { if (it.id == updated.id) updated else it },
-                )
-            }
-        }
-        _state.value.flaggedNotifications.filterNot { it.parent_ack }.forEach { flagged ->
-            val updated = container.api.acknowledgeFlaggedNotification(flagged.id)
-            _state.update { current ->
-                current.copy(
-                    flaggedNotifications = current.flaggedNotifications.map {
-                        if (it.id == updated.id) updated else it
-                    },
-                )
-            }
-        }
-        _state.update { it.copy(message = "All alerts marked read.") }
+        val refreshedAlerts = container.api.getAlerts()
+        _state.update { it.copy(alerts = refreshedAlerts) }
     }
 
     fun acknowledgeFlaggedNotification(alert: FlaggedNotificationDto) = runAction {
@@ -2469,7 +2462,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             studyChatJob = viewModelScope.launch {
                 try {
                     val response = container.api.sendStudyBuddyImage(
-                        StudyBuddyImageRequest(image_base64 = imageBase64),
+                        StudyBuddyImageRequest(
+                            mime_type = "image/jpeg",
+                            image_base64 = imageBase64,
+                        ),
                     )
                     val assistantMessage = StudyChatMessage(
                         id = nextStudyChatMessageId++,

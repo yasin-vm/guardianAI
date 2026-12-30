@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,7 +73,10 @@ fun GuardianChatView(
     errorText: String? = null,
     onVoiceInput: (() -> Unit)? = null,
     onPickImage: (() -> Unit)? = null,
-    onReadAloud: ((String) -> Unit)? = null,
+    onTakePhoto: (() -> Unit)? = null,
+    speakingMessageId: String? = null,
+    onReadAloud: ((String, String) -> Unit)? = null,
+    onStopReadAloud: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -145,7 +149,12 @@ fun GuardianChatView(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(messages, key = ChatUiMessage::id) { message ->
-                        ChatMessageBubble(message, onReadAloud)
+                        ChatMessageBubble(
+                            message = message,
+                            speakingMessageId = speakingMessageId,
+                            onReadAloud = onReadAloud,
+                            onStopReadAloud = onStopReadAloud,
+                        )
                     }
                     if (loading) {
                         item(key = "guardian-chat-thinking") {
@@ -227,16 +236,26 @@ fun GuardianChatView(
                         }
                     }
                 }
-                if (onPickImage != null || onVoiceInput != null) {
+                if (onPickImage != null || onTakePhoto != null || onVoiceInput != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (onPickImage != null) {
                             TextButton(onClick = onPickImage, enabled = !loading) {
+                                Icon(
+                                    Icons.Default.PhotoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(" Gallery")
+                            }
+                        }
+                        if (onTakePhoto != null) {
+                            TextButton(onClick = onTakePhoto, enabled = !loading) {
                                 Icon(
                                     Icons.Default.PhotoCamera,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Text(" Photo")
+                                Text(" Camera")
                             }
                         }
                         if (onVoiceInput != null) {
@@ -308,7 +327,9 @@ fun GuardianChatView(
 @Composable
 private fun ChatMessageBubble(
     message: ChatUiMessage,
-    onReadAloud: ((String) -> Unit)?,
+    speakingMessageId: String?,
+    onReadAloud: ((String, String) -> Unit)?,
+    onStopReadAloud: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -354,8 +375,12 @@ private fun ChatMessageBubble(
                         )
                     }
                 }
-                if (onReadAloud != null) {
-                    IconButton(onClick = { onReadAloud(message.text) }) {
+                if (speakingMessageId == message.id && onStopReadAloud != null) {
+                    TextButton(onClick = onStopReadAloud) {
+                        Text("Stop")
+                    }
+                } else if (onReadAloud != null) {
+                    IconButton(onClick = { onReadAloud(message.id, message.text) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Read aloud",

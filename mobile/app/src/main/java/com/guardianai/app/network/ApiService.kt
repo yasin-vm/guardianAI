@@ -4,6 +4,7 @@ import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFact
 import com.guardianai.app.BuildConfig
 import com.guardianai.app.data.AuditEntryDto
 import com.guardianai.app.data.AlertDto
+import com.guardianai.app.data.MarkAllReadResponse
 import com.guardianai.app.data.AppPolicyDto
 import com.guardianai.app.data.AuthResponse
 import com.guardianai.app.data.ConsentPermissionDto
@@ -367,6 +368,9 @@ interface ApiService {
 
     @GET("alerts")
     suspend fun getAlerts(): List<AlertDto>
+
+    @POST("alerts/mark-all-read")
+    suspend fun markAllAlertsRead(): MarkAllReadResponse
 
     @POST("alerts/{alertId}/read")
     suspend fun markAlertRead(@Path("alertId") alertId: Int): AlertDto

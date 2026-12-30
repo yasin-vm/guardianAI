@@ -1,5 +1,13 @@
 import pytest
 
+from app.db.models import (
+    Alert,
+    AlertSeverity,
+    FlaggedNotificationAlert,
+    NotificationSeverity,
+    User,
+)
+
 
 def _create_family(client, suffix: str) -> dict[str, dict[str, object]]:
     parent_response = client.post(
@@ -459,6 +467,86 @@ def test_parent_lists_and_acknowledges_family_alerts(client):
         f"/alerts/{alert_id}/read",
         headers=family_b["parent_headers"],
     ).status_code == 404
+
+
+def test_parent_mark_all_read_preserves_sos_and_limits_history(client, session):
+    family = _create_family(client, "bulkread")
+    child_id = family["child"]["user"]["id"]
+    child = session.get(User, child_id)
+    assert child is not None and child.family_id is not None
+    session.add_all(
+        [
+            Alert(
+                family_id=child.family_id,
+                child_user_id=child_id,
+                alert_type="CLOCK_TAMPERED",
+                severity=AlertSeverity.WARNING,
+                message="Routine alert",
+            ),
+            Alert(
+                family_id=child.family_id,
+                child_user_id=child_id,
+                alert_type="SOS",
+                severity=AlertSeverity.CRITICAL,
+                message="Emergency",
+            ),
+            FlaggedNotificationAlert(
+                child_user_id=child_id,
+                source_app="Messages",
+                scrubbed_excerpt="A concerning message",
+                severity=NotificationSeverity.MEDIUM,
+                category="harassment",
+                confidence=0.8,
+            ),
+        ]
+    )
+    session.commit()
+
+    grant = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert grant.status_code == 200
+
+    marked = client.post(
+        "/alerts/mark-all-read",
+        headers=family["parent_headers"],
+    )
+    assert marked.status_code == 200
+    assert marked.json() == {
+        "alerts_updated": 1,
+        "flagged_notifications_updated": 1,
+    }
+
+    alerts = client.get("/alerts", headers=family["parent_headers"]).json()
+    by_type = {alert["alert_type"]: alert for alert in alerts}
+    assert by_type["CLOCK_TAMPERED"]["is_read"] is True
+    assert by_type["SOS"]["is_read"] is False
+    assert client.get(
+        f"/ai/flagged/{child_id}",
+        headers=family["parent_headers"],
+    ).json()[0]["parent_ack"] is True
+
+    assert len(
+        client.get("/alerts?limit=1", headers=family["parent_headers"]).json()
+    ) == 1
+    assert client.get(
+        "/alerts?limit=0",
+        headers=family["parent_headers"],
+    ).status_code == 422
+    assert client.get(
+        "/alerts?limit=201",
+        headers=family["parent_headers"],
+    ).status_code == 422
+    assert client.get(
+        f"/ai/flagged/{child_id}?limit=0",
+        headers=family["parent_headers"],
+    ).status_code == 422
+    assert client.get(
+        f"/ai/flagged/{child_id}?limit=201",
+        headers=family["parent_headers"],
+    ).status_code == 422
 
 
 @pytest.mark.parametrize(

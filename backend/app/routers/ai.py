@@ -965,6 +965,7 @@ def get_child_flagged_notifications(
     child: User = Depends(
         require_consent(PermissionType.notification_content, "flagged_content")
     ),
+    limit: int = Query(default=50, ge=1, le=200),
     session: Session = Depends(get_session),
 ) -> list[FlaggedNotificationRead]:
     _require_ai_enabled(session)
@@ -976,6 +977,7 @@ def get_child_flagged_notifications(
             FlaggedNotificationAlert.created_at.desc(),
             FlaggedNotificationAlert.id.desc(),
         )
+        .limit(limit)
     ).all()
     return [FlaggedNotificationRead.model_validate(alert) for alert in alerts]
 

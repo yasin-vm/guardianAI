@@ -99,6 +99,16 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
+## Evaluation & Release
+
+The curated/synthetic 26-sample held-out evaluation reports **65.4% accuracy**,
+**0.645 macro F1**, and **100% `violence_threat` recall**; it is not a
+representative production benchmark. The pipeline combines on-device screening
+for privacy and immediate handling with PII-scrubbed Gemini review for nuanced
+gray-zone messages. Release builds enable R8/resource shrinking and require
+external signing credentials for a signed APK. The live Web Admin Portal is
+available at https://guardianai-admin.onrender.com.
+
 ## Privacy and database changes
 
 Chat history stays in the child's app memory and is not stored in a backend

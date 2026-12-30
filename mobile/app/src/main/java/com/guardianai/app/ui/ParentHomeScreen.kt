@@ -169,10 +169,21 @@ fun ParentHomeScreen(
         "Family" to Icons.Default.People,
     )
     val selectedTabIndex = selectedTab.coerceIn(0, destinations.lastIndex)
+    val detailedFlaggedEpochs = if (
+        state.flaggedNotificationsPausedByConsent || state.selectedChild == null
+    ) {
+        emptyList()
+    } else {
+        state.flaggedNotifications.map { alertTimestampEpoch(it.created_at) }
+    }
     val unreadAlertsCount = state.alerts.count {
         !it.is_read &&
             !(it.alert_type == "FLAGGED_NOTIFICATION" &&
-                it.severity.equals("INFO", ignoreCase = true))
+                (it.severity.equals("INFO", ignoreCase = true) ||
+                    detailedFlaggedEpochs.any { flaggedTs ->
+                        kotlin.math.abs(alertTimestampEpoch(it.created_at) - flaggedTs) <=
+                            90_000L
+                    }))
     }
     val pendingRequestsCount = state.childRequests.count {
         it.status.equals("PENDING", ignoreCase = true)
@@ -1430,8 +1441,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         unreviewedNotifications.isNotEmpty()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Row(
@@ -1503,13 +1514,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         val paymentTypes = setOf("PURCHASE_ATTEMPT", "PAYMENT_LIMIT_REACHED")
         val zoneTypes = setOf("GEOFENCE_ENTRY", "GEOFENCE_EXIT", "RESTRICTED_ZONE_ENTRY")
         val unifiedAlerts = buildList<Pair<Long, @Composable () -> Unit>> {
-            val parseEpoch: (String) -> Long = { ts ->
-                runCatching { java.time.Instant.parse(ts).toEpochMilli() }
-                    .getOrElse {
-                        runCatching { java.time.OffsetDateTime.parse(ts).toInstant().toEpochMilli() }
-                            .getOrDefault(0L)
-                    }
-            }
+            val parseEpoch: (String) -> Long = ::alertTimestampEpoch
             if (showFlaggedNotifications &&
                 (selectedAlertFilter == "All" || selectedAlertFilter == "Safety")
             ) {
@@ -1578,8 +1583,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                 ),
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1625,9 +1630,9 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                     )
                                     if (!alert.is_read) {
                                         FilledTonalButton(
-                                            modifier = Modifier.heightIn(min = 36.dp),
+                                            modifier = Modifier.heightIn(min = 32.dp),
                                             onClick = { viewModel.markAlertRead(alert.id) },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                             colors = ButtonDefaults.filledTonalButtonColors(
                                                 containerColor = Color(0xFFE6F7F2),
                                                 contentColor = Color(0xFF065F46),
@@ -1760,7 +1765,7 @@ private fun FlaggedNotificationCard(
         ),
         tonalElevation = 0.5.dp,
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1819,10 +1824,10 @@ private fun FlaggedNotificationCard(
                 )
                 if (!alert.parent_ack) {
                     FilledTonalButton(
-                        modifier = Modifier.heightIn(min = 36.dp),
+                        modifier = Modifier.heightIn(min = 32.dp),
                         onClick = { onAcknowledge(alert) },
                         enabled = !busy,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = Color(0xFFE6F7F2),
                             contentColor = Color(0xFF065F46),
@@ -1833,6 +1838,14 @@ private fun FlaggedNotificationCard(
         }
     }
 }
+
+private fun alertTimestampEpoch(timestamp: String): Long =
+    runCatching { java.time.Instant.parse(timestamp).toEpochMilli() }
+        .getOrElse {
+            runCatching {
+                java.time.OffsetDateTime.parse(timestamp).toInstant().toEpochMilli()
+            }.getOrDefault(0L)
+        }
 
 @Composable
 private fun ExtraTimeRequestCard(

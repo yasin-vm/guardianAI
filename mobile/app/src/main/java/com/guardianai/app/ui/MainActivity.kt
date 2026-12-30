@@ -2,10 +2,13 @@ package com.guardianai.app.ui
 
 import android.app.Activity
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.activity.ComponentActivity
@@ -68,11 +71,32 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_OPEN_SOS_ALERT, false) == true) {
             openSosNonce.longValue = System.currentTimeMillis()
         }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_ACCESSIBILITY_SETTINGS, false) == true) {
+            Toast.makeText(
+                this,
+                "In Accessibility Settings, choose GuardianAI and turn on its service.",
+                Toast.LENGTH_LONG,
+            ).show()
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(
+                    this,
+                    "Open Settings, then Accessibility, to restore GuardianAI.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     companion object {
         const val EXTRA_OPEN_FOCUS_MODE = "com.guardianai.app.extra.OPEN_FOCUS_MODE"
         const val EXTRA_OPEN_SOS_ALERT = "com.guardianai.app.extra.OPEN_SOS_ALERT"
+        const val EXTRA_OPEN_ACCESSIBILITY_SETTINGS =
+            "com.guardianai.app.extra.OPEN_ACCESSIBILITY_SETTINGS"
     }
 }
 

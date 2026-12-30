@@ -730,6 +730,12 @@ data class AlertDto(
 )
 
 @Serializable
+data class MarkAllReadResponse(
+    val alerts_updated: Int,
+    val flagged_notifications_updated: Int,
+)
+
+@Serializable
 data class ChildHabitInsightDto(
     val summary_date: String,
     val study_mins: Int,
@@ -844,7 +850,7 @@ data class StudyChatResponse(
 
 @Serializable
 data class StudyBuddyImageRequest(
-    val mime_type: String = "image/jpeg",
+    val mime_type: String,
     val image_base64: String,
 )
 
