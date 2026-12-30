@@ -2180,6 +2180,10 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
 
 private enum class ParentHomeSection {
     OVERVIEW,
+    APP_ACTIVITY,
+    FORECAST,
+    WEEKLY_REPORT,
+    ASK_AI,
     AI_INSIGHTS,
     FOCUS_SESSIONS,
     WEEKLY_GOALS,
@@ -2215,7 +2219,10 @@ private fun ParentDashboard(
         mutableStateOf(emptySet<String>())
     }
 
-    if (activeSection == ParentHomeSection.AI_INSIGHTS && selectedAiTab == "ASK") {
+    val standaloneAskAi = activeSection == ParentHomeSection.ASK_AI
+    if (standaloneAskAi ||
+        (activeSection == ParentHomeSection.AI_INSIGHTS && selectedAiTab == "ASK")
+    ) {
         val selectedChild = state.selectedChild
         val childHistory = if (selectedChild != null) {
             state.parentAiHistory.filter { it.childUserId == selectedChild.id }
@@ -2269,7 +2276,9 @@ private fun ParentDashboard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        StudyHubBackHeader("AI Habits & Insights") {
+                        StudyHubBackHeader(
+                            if (standaloneAskAi) "Ask AI" else "AI Habits & Insights",
+                        ) {
                             activeSection = ParentHomeSection.OVERVIEW
                         }
                     }
@@ -2285,20 +2294,22 @@ private fun ParentDashboard(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        "ASK" to "Ask AI",
-                        "FORECAST" to "7-Day Forecast",
-                        "REPORT" to "Weekly Report",
-                    ).forEach { (key, label) ->
-                        FilterChip(
-                            selected = selectedAiTab == key,
-                            onClick = { selectedAiTab = key },
-                            label = { Text(label) },
-                        )
+                if (!standaloneAskAi) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            "ASK" to "Ask AI",
+                            "FORECAST" to "7-Day Forecast",
+                            "REPORT" to "Weekly Report",
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = selectedAiTab == key,
+                                onClick = { selectedAiTab = key },
+                                label = { Text(label) },
+                            )
+                        }
                     }
                 }
             }
@@ -2359,7 +2370,34 @@ private fun ParentDashboard(
                             onSelect = viewModel::selectChild,
                         )
                     }
-                    item { ParentFocusSummaryCard(state, onViewAlerts) }
+                    item {
+                        ParentAppUsageHeroCard(
+                            state = state,
+                            onOpenAppActivity = {
+                                activeSection = ParentHomeSection.APP_ACTIVITY
+                            },
+                            onViewAlerts = onViewAlerts,
+                        )
+                    }
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ParentQuickAccessCard(
+                                label = "App Activity",
+                                modifier = Modifier.weight(1f),
+                            ) { activeSection = ParentHomeSection.APP_ACTIVITY }
+                            ParentQuickAccessCard(
+                                label = "7-Day Forecast",
+                                modifier = Modifier.weight(1f),
+                            ) { activeSection = ParentHomeSection.FORECAST }
+                            ParentQuickAccessCard(
+                                label = "Weekly Report",
+                                modifier = Modifier.weight(1f),
+                            ) { activeSection = ParentHomeSection.WEEKLY_REPORT }
+                        }
+                    }
                     val pendingCount = state.childRequests.count {
                         it.status.equals("PENDING", ignoreCase = true)
                     }
@@ -2371,7 +2409,15 @@ private fun ParentDashboard(
                             )
                         }
                     }
-                    item { UsageDashboardCard(state, viewModel) }
+                    item {
+                        StudyHubRowCard(
+                            icon = Icons.Default.AutoAwesome,
+                            title = "Ask AI",
+                            subtitle = "Chat about habits, focus, sleep, and family rules",
+                            highlighted = true,
+                            onClick = { activeSection = ParentHomeSection.ASK_AI },
+                        )
+                    }
                     val aiSubtitle = when {
                         state.parentHabitPausedByConsent -> "Paused by child's privacy setting"
                         state.parentAiDisabled -> "AI insights currently disabled"
@@ -2427,6 +2473,7 @@ private fun ParentDashboard(
                             activeSection = ParentHomeSection.OVERVIEW
                         }
                     }
+                    item { ParentFocusScoreCard(state) }
                     item {
                         ParentAiInsightsTabs(
                             state = state,
@@ -2436,6 +2483,31 @@ private fun ParentDashboard(
                         )
                     }
                 }
+                ParentHomeSection.APP_ACTIVITY -> {
+                    item {
+                        StudyHubBackHeader("App Activity") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    item { UsageDashboardCard(state, viewModel) }
+                }
+                ParentHomeSection.FORECAST -> {
+                    item {
+                        StudyHubBackHeader("7-Day Forecast") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    item { ParentForecastContent(state, viewModel) }
+                }
+                ParentHomeSection.WEEKLY_REPORT -> {
+                    item {
+                        StudyHubBackHeader("Weekly Report") {
+                            activeSection = ParentHomeSection.OVERVIEW
+                        }
+                    }
+                    item { WeeklyReportCard(state, viewModel) }
+                }
+                ParentHomeSection.ASK_AI -> Unit
                 ParentHomeSection.FOCUS_SESSIONS -> {
                     item {
                         StudyHubBackHeader("Focus Sessions") {
@@ -2494,18 +2566,19 @@ internal fun formatActiveAppRecency(
 }
 
 @Composable
-private fun ParentFocusSummaryCard(
+private fun ParentAppUsageHeroCard(
     state: GuardianUiState,
+    onOpenAppActivity: () -> Unit,
     onViewAlerts: () -> Unit,
 ) {
     val context = LocalContext.current
-    val focusScore = if (state.parentHabitPausedByConsent) {
-        null
-    } else {
-        state.parentHabitInsight?.focus_score
+    val usage = state.childUsage.takeUnless { state.usagePausedByConsent }
+    val activeApp = usage?.active_app
+    val usageSlices = usage?.let { parentUsageDonutSlices(it.entries) }.orEmpty()
+    val totalMinutes = usage?.let { summary ->
+        summary.total_mins.takeIf { it > 0 }
+            ?: summary.entries.sumOf { it.duration_mins.coerceAtLeast(0) }
     }
-    val usageVisible = !state.usagePausedByConsent
-    val activeApp = state.childUsage?.active_app?.takeIf { usageVisible }
     val locationDevice = if (state.locationPausedByConsent) {
         null
     } else {
@@ -2513,16 +2586,12 @@ private fun ParentFocusSummaryCard(
     }
     val locationLatitude = locationDevice?.latest_lat
     val locationLongitude = locationDevice?.latest_lng
-    val currentZone = locationDevice?.let { device ->
-        val lat = locationLatitude
-        val lng = locationLongitude
-        if (lat == null || lng == null) {
-            null
-        } else {
-            state.selectedChildGeofences.firstOrNull {
-                PolygonGeofenceHelper.containsPoint(lat, lng, it)
-            }?.name
-        }
+    val currentZone = if (locationLatitude != null && locationLongitude != null) {
+        state.selectedChildGeofences.firstOrNull {
+            PolygonGeofenceHelper.containsPoint(locationLatitude, locationLongitude, it)
+        }?.name
+    } else {
+        null
     }
     var outsideZonePlaceName by remember(state.selectedChild?.id) {
         mutableStateOf<String?>(null)
@@ -2582,99 +2651,291 @@ private fun ParentFocusSummaryCard(
         state.flaggedNotifications.count { !it.parent_ack }
     }
 
-    GuardianCard(modifier = Modifier.fillMaxWidth(), tonal = false) {
-        Row(
+    GuardianCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenAppActivity),
+        tonal = false,
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (focusScore != null) {
-                FocusScoreRing(focusScore, state.selectedChild?.id)
+            Text("Today's App Usage", style = MaterialTheme.typography.titleMedium)
+            ParentUsageDonutChart(
+                totalMinutes = totalMinutes,
+                slices = usageSlices,
+            )
+            if (usageSlices.isNotEmpty()) {
+                ParentUsageDonutLegend(usageSlices)
+            } else {
+                Text(
+                    when {
+                        state.usagePausedByConsent ->
+                            "Usage hidden by child's privacy setting"
+                        state.parentUsageLoading -> "Loading app activity..."
+                        state.selectedChild == null ->
+                            "Select a child to view consented app usage."
+                        else -> "No app activity recorded today."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (focusScore == null) {
-                    Text(
-                        if (state.parentHabitPausedByConsent) {
-                            "Focus score hidden by child's privacy setting"
-                        } else {
-                            "Focus score unavailable"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (state.usagePausedByConsent) {
-                    Text(
-                        "Usage hidden by child's privacy setting",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text("— screen time", style = MaterialTheme.typography.titleSmall)
-                    Text("— unlocks today", style = MaterialTheme.typography.bodySmall)
+            val activeAppLabel = activeApp?.app_name?.ifBlank { activeApp.package_name }
+            val currentAppStatus = when {
+                state.usagePausedByConsent ->
+                    "Current app hidden by child's privacy setting"
+                state.parentDashboardStale ->
+                    "Last synced · ${activeAppLabel ?: "Idle / on Home"}"
+                activeAppLabel != null -> "Using $activeAppLabel"
+                else -> "Idle / on Home"
+            }
+            Text(
+                currentAppStatus,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (activeAppLabel != null && !state.parentDashboardStale) {
+                    GuardianPalette.Teal
                 } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (activeApp != null && !state.parentDashboardStale) {
+                Text(
+                    "${formatActiveAppRecency(activeApp.started_at)} · " +
+                        formatActiveAppUsageDetail(
+                            activePackage = activeApp.package_name,
+                            entries = usage?.entries.orEmpty(),
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            locationDevice?.let { device ->
+                val battery = device.battery_level?.let { "Battery $it%" } ?: "Battery unavailable"
+                val lastSeen = device.last_seen_at?.let(::formatLocalTimestamp)
+                    ?: "not available"
+                Text(
+                    "$battery · Last seen $lastSeen$locationStatus",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            if (unreviewedCount > 0) {
+                TextButton(
+                    onClick = onViewAlerts,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                ) {
+                    Text("View alerts · $unreviewedCount")
+                }
+            }
+        }
+    }
+}
+
+internal data class ParentUsageDonutSlice(
+    val label: String,
+    val minutes: Int,
+    val color: Color,
+)
+
+private val parentUsageDonutColors = listOf(
+    Color(0xFF0F766E),
+    Color(0xFF2563EB),
+    Color(0xFFD97706),
+    Color(0xFF7C3AED),
+)
+private val parentUsageDonutOtherColor = Color(0xFF94A3B8)
+
+internal fun parentUsageDonutSlices(
+    entries: List<com.guardianai.app.data.UsageEntryDto>,
+): List<ParentUsageDonutSlice> {
+    val ordered = entries
+        .filter { it.duration_mins > 0 }
+        .sortedByDescending { it.duration_mins }
+    val topApps = ordered.take(4)
+    return buildList {
+        topApps.forEachIndexed { index, entry ->
+            add(
+                ParentUsageDonutSlice(
+                    label = entry.app_name.ifBlank { entry.package_name },
+                    minutes = entry.duration_mins,
+                    color = parentUsageDonutColors[index],
+                ),
+            )
+        }
+        val otherMinutes = ordered.drop(4).sumOf { it.duration_mins }
+        if (otherMinutes > 0) {
+            add(ParentUsageDonutSlice("Other", otherMinutes, parentUsageDonutOtherColor))
+        }
+    }
+}
+
+@Composable
+private fun ParentUsageDonutChart(
+    totalMinutes: Int?,
+    slices: List<ParentUsageDonutSlice>,
+) {
+    val chartTotal = slices.sumOf { it.minutes }
+    Box(
+        modifier = Modifier.size(152.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 16.dp.toPx()
+            val arcSize = androidx.compose.ui.geometry.Size(
+                width = size.width - strokeWidth,
+                height = size.height - strokeWidth,
+            )
+            val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+            drawArc(
+                color = Color(0xFFE2E8F0),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokeWidth),
+            )
+            if (chartTotal > 0) {
+                var startAngle = -90f
+                slices.forEach { slice ->
+                    val sweepAngle = 360f * slice.minutes / chartTotal
+                    val gap = minOf(2.5f, sweepAngle * 0.2f)
+                    drawArc(
+                        color = slice.color,
+                        startAngle = startAngle + gap / 2f,
+                        sweepAngle = (sweepAngle - gap).coerceAtLeast(0.1f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                    )
+                    startAngle += sweepAngle
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                totalMinutes?.let(::formatMinutes) ?: "—",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                "today",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParentUsageDonutLegend(slices: List<ParentUsageDonutSlice>) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        slices.chunked(2).forEach { rowSlices ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowSlices.forEach { slice ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (activeApp != null && !state.parentDashboardStale) {
-                            androidx.compose.material3.Surface(
-                                modifier = Modifier.size(7.dp),
-                                shape = CircleShape,
-                                color = GuardianPalette.Teal,
-                            ) {}
-                        }
+                        Surface(
+                            modifier = Modifier.size(8.dp),
+                            shape = CircleShape,
+                            color = slice.color,
+                        ) {}
                         Text(
-                            activeApp?.let { app ->
-                                val label = app.app_name.ifBlank { app.package_name }
-                                if (state.parentDashboardStale) "Last synced · $label" else "Using $label"
-                            } ?: if (state.parentDashboardStale) {
-                                "Last synced · Idle / on Home"
-                            } else {
-                                "Idle / on Home"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
+                            "${slice.label} ${formatMinutes(slice.minutes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    activeApp?.takeIf { !state.parentDashboardStale }?.let { app ->
-                        val appDetail = formatActiveAppUsageDetail(
-                            activePackage = app.package_name,
-                            entries = state.childUsage?.entries.orEmpty(),
-                        )
-                        Text(
-                            "${formatActiveAppRecency(app.started_at)} · $appDetail",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GuardianPalette.Teal,
-                        )
-                    }
                 }
-                locationDevice?.let { device ->
-                    val battery = device.battery_level?.let { "Battery $it%" } ?: "Battery unavailable"
-                    val lastSeen = device.last_seen_at?.let(::formatLocalTimestamp)
-                        ?: "not available"
-                    Text(
-                        "$battery · Last seen $lastSeen$locationStatus",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (unreviewedCount > 0) {
-                    TextButton(
-                        onClick = onViewAlerts,
-                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
-                    ) {
-                        Text("View alerts · $unreviewedCount")
-                    }
+                if (rowSlices.size == 1) {
+                    Box(modifier = Modifier.weight(1f))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ParentQuickAccessCard(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ParentFocusScoreCard(state: GuardianUiState) {
+    val focusScore = if (state.parentHabitPausedByConsent) {
+        null
+    } else {
+        state.parentHabitInsight?.focus_score
+    }
+    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FocusScoreRing(focusScore, state.selectedChild?.id)
+            Text(
+                when {
+                    state.parentHabitPausedByConsent ->
+                        "Focus score hidden by child's privacy setting"
+                    focusScore != null -> "Focus score $focusScore/100"
+                    else -> "Focus score unavailable"
+                },
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -2861,24 +3122,32 @@ private fun ParentAiInsightsTabs(
             }
         }
         when (selectedAiTab) {
-            "FORECAST" -> {
-                if (state.parentHabitForecast != null) {
-                    HabitForecastCard(state)
-                } else {
-                    GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Forecast is available when usage sharing is enabled for your child.",
-                            modifier = Modifier.padding(16.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                ParentAiDetailedSummarySection(state, viewModel)
-            }
+            "FORECAST" -> ParentForecastContent(state, viewModel)
             "REPORT" -> WeeklyReportCard(state, viewModel)
             else -> ParentAiAssistantCard(state, viewModel)
         }
+    }
+}
+
+@Composable
+private fun ParentForecastContent(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (state.parentHabitForecast != null) {
+            HabitForecastCard(state)
+        } else {
+            GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Forecast is available when usage sharing is enabled for your child.",
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        ParentAiDetailedSummarySection(state, viewModel)
     }
 }
 
