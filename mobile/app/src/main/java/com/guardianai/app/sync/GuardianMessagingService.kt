@@ -43,8 +43,11 @@ class GuardianMessagingService : FirebaseMessagingService() {
         val type = message.data["type"].orEmpty()
         val childId = message.data["child_id"]
         val alertId = message.data["alert_id"]
+        val messageTitle = message.data["title"] ?: message.notification?.title
+        val messageBody = message.data["body"] ?: message.notification?.body
+        val notificationTag = message.data["notification_tag"]
         Log.d("GuardianFCM", "onMessageReceived type=$type hasNotification=${message.notification != null}")
-        if (type == "SOS_EMERGENCY" || type == "TIME_EXTENSION_REQUEST") {
+        if (type in ALERT_REFRESH_TYPES) {
             AlertRefreshSignal.notifyAlertReceived()
         }
         fun showAlert(title: String, body: String, urgent: Boolean = false) {
@@ -55,6 +58,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 type = type,
                 childId = childId,
                 alertId = alertId,
+                notificationTag = notificationTag,
             )
         }
         if (type == "SYNC_POLICIES" || type.contains("APPROVED") ||
@@ -84,55 +88,59 @@ class GuardianMessagingService : FirebaseMessagingService() {
             "SOS_EMERGENCY" -> {
                 SosAlarmPlayer.start(applicationContext)
                 showNotification(
-                    title = message.notification?.title ?: "Emergency SOS",
-                    body = message.notification?.body ?: "A child has sent an emergency SOS.",
+                    title = messageTitle ?: "Emergency SOS",
+                    body = messageBody ?: "A child has sent an emergency SOS.",
                     urgent = true,
                     sosAlarm = true,
+                    type = type,
+                    childId = childId,
+                    alertId = alertId,
+                    notificationTag = notificationTag,
                 )
             }
             "GEOFENCE_ENTRY" -> showAlert(
-                title = message.notification?.title ?: "Safe zone entered",
-                body = message.notification?.body ?: "A child entered a safe zone.",
+                title = messageTitle ?: "Safe zone entered",
+                body = messageBody ?: "A child entered a safe zone.",
                 urgent = true,
             )
             "GEOFENCE_EXIT" -> showAlert(
-                title = message.notification?.title ?: "Safe zone exited",
-                body = message.notification?.body ?: "A child left a safe zone.",
+                title = messageTitle ?: "Safe zone exited",
+                body = messageBody ?: "A child left a safe zone.",
                 urgent = true,
             )
             "RESTRICTED_ZONE_ENTRY" -> showAlert(
-                title = message.notification?.title ?: "Restricted zone entered",
-                body = message.notification?.body ?: "A child entered a restricted zone.",
+                title = messageTitle ?: "Restricted zone entered",
+                body = messageBody ?: "A child entered a restricted zone.",
                 urgent = true,
             )
             "MOCK_GPS_DETECTED" -> showAlert(
-                title = message.notification?.title ?: "Fake GPS detected",
-                body = message.notification?.body ?: "A device reported a mock location.",
+                title = messageTitle ?: "Fake GPS detected",
+                body = messageBody ?: "A device reported a mock location.",
                 urgent = true,
             )
             "FLAGGED_NOTIFICATION" -> showAlert(
-                title = message.notification?.title ?: "Safety alert",
-                body = message.notification?.body ?: "A notification was flagged for review.",
+                title = messageTitle ?: "Safety alert",
+                body = messageBody ?: "A notification was flagged for review.",
                 urgent = true,
             )
             "FLAGGED_SEARCH" -> showAlert(
-                title = message.notification?.title ?: "Search Safety Alert",
-                body = message.notification?.body ?: "A risky search was detected.",
+                title = messageTitle ?: "Search Safety Alert",
+                body = messageBody ?: "A risky search was detected.",
                 urgent = true,
             )
             "PERMISSION_TAMPER" -> showAlert(
-                title = message.notification?.title ?: "Safety Permission Off",
-                body = message.notification?.body ?: "A required safety permission was turned off.",
+                title = messageTitle ?: "Safety Permission Off",
+                body = messageBody ?: "A required safety permission was turned off.",
                 urgent = true,
             )
             "PURCHASE_ATTEMPT" -> showAlert(
-                title = message.notification?.title ?: "Purchase Attempt",
-                body = message.notification?.body ?: "A purchase screen was opened on the child device.",
+                title = messageTitle ?: "Purchase Attempt",
+                body = messageBody ?: "A purchase screen was opened on the child device.",
                 urgent = true,
             )
             "PAYMENT_LIMIT_REACHED" -> showAlert(
-                title = message.notification?.title ?: "Allowance Limit Reached",
-                body = message.notification?.body ?: "The child reached their agreed spending limit.",
+                title = messageTitle ?: "Allowance Limit Reached",
+                body = messageBody ?: "The child reached their agreed spending limit.",
                 urgent = true,
             )
             "PAYMENT_APPROVED" -> {
@@ -158,17 +166,18 @@ class GuardianMessagingService : FirebaseMessagingService() {
             )
             else -> when {
                 type.contains("APPROVED") || type.contains("DENIED") -> showAlert(
-                    title = "Request update",
-                    body = "Your parent responded to your extra-time request.",
+                    title = messageTitle ?: "Request update",
+                    body = messageBody ?: "Your parent responded to your extra-time request.",
                     urgent = type.startsWith("TIME_EXTENSION_"),
                 )
                 type.contains("REQUEST") -> showAlert(
-                    title = "New family request",
-                    body = "Your child sent a request for you to review.",
+                    title = messageTitle ?: "New family request",
+                    body = messageBody ?: "Your child sent a request for you to review.",
+                    urgent = type == "TIME_EXTENSION_REQUEST",
                 )
                 else -> showAlert(
-                    title = "Family rules updated",
-                    body = "Your device is syncing the latest family settings.",
+                    title = messageTitle ?: "Family rules updated",
+                    body = messageBody ?: "Your device is syncing the latest family settings.",
                 )
             }
         }
@@ -182,6 +191,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
         type: String = "FAMILY",
         childId: String? = null,
         alertId: String? = null,
+        notificationTag: String? = null,
     ) {
         if (!sosAlarm && shouldSuppressDuplicateNotification(type, childId, title, body)) {
             Log.d("GuardianFCM", "Suppressed duplicate notification type=$type")
@@ -211,7 +221,7 @@ class GuardianMessagingService : FirebaseMessagingService() {
             urgent -> notificationHash.take(8).toLong(16).toInt()
             else -> FAMILY_NOTIFICATION_ID
         }
-        val notificationTag = if (urgent && !sosAlarm) {
+        val resolvedNotificationTag = notificationTag ?: if (urgent && !sosAlarm) {
             "guardian-$type-${alertId ?: notificationHash.take(24)}"
         } else {
             null
@@ -248,7 +258,11 @@ class GuardianMessagingService : FirebaseMessagingService() {
         }
         val notification = builder.build()
         try {
-            NotificationManagerCompat.from(this).notify(notificationTag, notificationId, notification)
+            NotificationManagerCompat.from(this).notify(
+                resolvedNotificationTag,
+                notificationId,
+                notification,
+            )
             Log.d("GuardianFCM", "Posted notification id=$notificationId channel=$channelId title=$title")
         } catch (_: SecurityException) {
             Log.w("GuardianFCM", "Notification blocked by OS permission on channel=$channelId")
@@ -274,6 +288,19 @@ class GuardianMessagingService : FirebaseMessagingService() {
         private const val FAMILY_NOTIFICATION_ID = 5102
         private const val SOS_NOTIFICATION_ID_BASE = 0x53000000
         private const val NOTIFICATION_DEDUPE_WINDOW_MS = 20_000L
+        private val ALERT_REFRESH_TYPES = setOf(
+            "SOS_EMERGENCY",
+            "TIME_EXTENSION_REQUEST",
+            "PERMISSION_TAMPER",
+            "GEOFENCE_ENTRY",
+            "GEOFENCE_EXIT",
+            "RESTRICTED_ZONE_ENTRY",
+            "MOCK_GPS_DETECTED",
+            "FLAGGED_NOTIFICATION",
+            "FLAGGED_SEARCH",
+            "PURCHASE_ATTEMPT",
+            "PAYMENT_LIMIT_REACHED",
+        )
         private val recentNotificationKeys = HashMap<String, Long>()
         private val _liveAlertBannerFlow = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 4)
         val liveAlertBannerFlow = _liveAlertBannerFlow.asSharedFlow()

@@ -1,13 +1,19 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlmodel import Session, delete
 
 from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.core.security import validate_security_settings
+from app.db.models import Alert, AuditLog, LocationHistory
+from app.db.session import engine
 from app.routers import (
     admin,
     ai,
@@ -28,10 +34,59 @@ from app.routers import (
     wellbeing,
 )
 
+logger = logging.getLogger(__name__)
+_retention_task: asyncio.Task[None] | None = None
+
+
+def prune_expired_records(
+    session: Session,
+    *,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Delete only expired location pings and already-read alert/audit rows."""
+    current_time = now or datetime.now(timezone.utc)
+    location_cutoff = current_time - timedelta(days=30)
+    read_record_cutoff = current_time - timedelta(days=90)
+    deleted = {
+        "location_history": session.exec(
+            delete(LocationHistory).where(
+                LocationHistory.recorded_at < location_cutoff
+            )
+        ).rowcount
+        or 0,
+        "alerts": session.exec(
+            delete(Alert).where(
+                Alert.is_read.is_(True),
+                Alert.created_at < read_record_cutoff,
+            )
+        ).rowcount
+        or 0,
+        "audit_logs": session.exec(
+            delete(AuditLog).where(AuditLog.created_at < read_record_cutoff)
+        ).rowcount
+        or 0,
+    }
+    session.commit()
+    return deleted
+
+
+def _prune_expired_records_safely() -> None:
+    try:
+        with Session(engine) as session:
+            deleted = prune_expired_records(session)
+        logger.info("Startup retention pruning completed: %s", deleted)
+    except Exception:
+        logger.exception("Startup retention pruning failed; application startup continues.")
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _retention_task
     validate_security_settings()
+    if settings.environment != "test":
+        _retention_task = asyncio.create_task(
+            asyncio.to_thread(_prune_expired_records_safely)
+        )
     yield
 
 

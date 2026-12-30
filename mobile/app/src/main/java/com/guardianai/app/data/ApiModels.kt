@@ -862,6 +862,7 @@ enum class NotificationSeverityDto {
 data class NotificationScreenRequest(
     val source_app: String,
     val raw_text: String,
+    val ml_tier: String? = null,
 )
 
 @Serializable

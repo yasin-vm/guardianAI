@@ -43,6 +43,7 @@ class GuardianAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        DeviceWatchdog.checkNow(applicationContext)
         Log.d(BLOCK_LOG_TAG, "AccessibilityService connected; starting rule observer.")
         ensureRuleObserver()
         ensurePolicySignalObserver()

@@ -29,10 +29,6 @@ from app.db.models import (
 logger = logging.getLogger(__name__)
 _notification_dedupe_lock = threading.Lock()
 _NOTIFICATION_DEDUPE_WINDOW = timedelta(seconds=60)
-_ON_DEVICE_TIER_SUFFIX = re.compile(
-    r"\s+\[guardianai-tier=(gray|high)\]\s*$",
-    re.IGNORECASE,
-)
 
 SHORT_GREETING_MESSAGES = {
     "hi": "Hi, I’m here to help.",
@@ -921,13 +917,6 @@ def notification_layer2_is_eligible(scrubbed_preview: str) -> bool:
     )
 
 
-def _extract_on_device_tier(source_app: str) -> tuple[str, str | None]:
-    match = _ON_DEVICE_TIER_SUFFIX.search(source_app)
-    if match is None:
-        return source_app, None
-    return source_app[: match.start()].strip(), match.group(1).casefold()
-
-
 def _length_bucket(length: int) -> str:
     if length < 50:
         return "15-49"
@@ -1023,10 +1012,11 @@ def screen_and_store_notification(
     raw_text: str,
     family_names: Iterable[str] = (),
     allow_gemini: bool = True,
+    ml_tier: str | None = None,
 ) -> tuple[FlaggedNotificationAlert | None, str, bool]:
     """Screen an already-consented preview; persist only the scrubbed excerpt."""
     names = tuple(family_names)
-    source_app, on_device_tier = _extract_on_device_tier(source_app)
+    on_device_tier = ml_tier.casefold() if ml_tier else None
     excerpt = scrub_pii(raw_text, names)[:500]
     if child.id is not None:
         existing = _find_recent_notification_alert(session, child.id, excerpt)

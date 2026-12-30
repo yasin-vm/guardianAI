@@ -19,6 +19,14 @@ class TelemetrySyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        val reminderStage = inputData.getInt(
+            TelemetryWork.INPUT_ACCESSIBILITY_REMINDER_MINUTES,
+            0,
+        )
+        if (reminderStage > 0) {
+            DeviceWatchdog.handleAccessibilityReminder(applicationContext, reminderStage)
+            return Result.success()
+        }
         val container = (applicationContext as GuardianApplication).container
         val session = container.tokenStore.currentSession() ?: return Result.success()
         if (session.role != UserRole.CHILD || session.deviceId == null) {

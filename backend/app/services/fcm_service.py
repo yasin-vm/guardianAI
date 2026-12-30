@@ -55,10 +55,9 @@ def send_fcm(
     extra_data: dict[str, str] | None = None,
     title: str | None = None,
     body: str | None = None,
-    android_channel_id: str | None = None,
     notification_tag: str | None = None,
 ) -> None:
-    """Send an Android high-priority message; missing config is a safe no-op."""
+    """Send a data-only Android high-priority message; missing config is a safe no-op."""
     if not token:
         return
     app = _get_firebase_app()
@@ -67,28 +66,18 @@ def send_fcm(
     try:
         from firebase_admin import messaging
 
-        android_notification = (
-            messaging.AndroidNotification(
-                channel_id=android_channel_id,
-                priority="max",
-                default_sound=True,
-                default_vibrate_timings=True,
-                tag=notification_tag,
-            )
-            if android_channel_id is not None
-            else None
-        )
+        message_data = {**data, **(extra_data or {})}
+        if title is not None:
+            message_data["title"] = title
+        if body is not None:
+            message_data["body"] = body
+        if notification_tag is not None:
+            message_data["notification_tag"] = notification_tag
         message = messaging.Message(
             token=token,
-            data={**data, **(extra_data or {})},
+            data=message_data,
             android=messaging.AndroidConfig(
                 priority="high",
-                notification=android_notification,
-            ),
-            notification=(
-                messaging.Notification(title=title, body=body)
-                if title is not None and body is not None
-                else None
             ),
         )
         messaging.send(message, app=app)
@@ -127,23 +116,6 @@ def send_family_notification(
             extra_data=extra_data,
             title=title,
             body=body,
-            android_channel_id=(
-                "guardian_safety_alerts_v2"
-                if data_type
-                in {
-                    "SOS_EMERGENCY",
-                    "GEOFENCE_ENTRY",
-                    "GEOFENCE_EXIT",
-                    "RESTRICTED_ZONE_ENTRY",
-                    "MOCK_GPS_DETECTED",
-                    "FLAGGED_NOTIFICATION",
-                    "FLAGGED_SEARCH",
-                    "PERMISSION_TAMPER",
-                    "PURCHASE_ATTEMPT",
-                    "PAYMENT_LIMIT_REACHED",
-                }
-                else "guardian_safety_alerts_v2"
-            ),
             notification_tag=notification_tag,
         )
 
@@ -160,18 +132,9 @@ def send_child_notification(
         select(Device).where(Device.child_user_id == child_user_id)
     ).all()
     for device in devices:
-        decision_types = {
-            "PAYMENT_APPROVED",
-            "PAYMENT_DENIED",
-            "TIME_EXTENSION_APPROVED",
-            "TIME_EXTENSION_DENIED",
-        }
         send_fcm(
             device.fcm_token,
             data={"type": data_type},
             title=title,
             body=body,
-            android_channel_id=(
-                "guardian_safety_alerts_v2" if data_type in decision_types else None
-            ),
         )

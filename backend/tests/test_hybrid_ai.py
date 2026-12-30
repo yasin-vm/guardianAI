@@ -429,8 +429,9 @@ def test_gray_zone_teasing_cue_is_sent_to_gemini_for_context(
     response = client.post(
         "/ai/notifications/screen",
         json={
-            "source_app": "Chat [guardianai-tier=gray]",
+            "source_app": "Chat",
             "raw_text": "That was a normal message with no cue words.",
+            "ml_tier": "gray",
         },
         headers=family["child_headers"],
     )
@@ -465,8 +466,9 @@ def test_on_device_high_risk_alerts_without_gemini(
     response = client.post(
         "/ai/notifications/screen",
         json={
-            "source_app": "Chat [guardianai-tier=high]",
+            "source_app": "Chat",
             "raw_text": "An unseen high-confidence model match.",
+            "ml_tier": "high",
         },
         headers=family["child_headers"],
     )
@@ -483,6 +485,28 @@ def test_on_device_high_risk_alerts_without_gemini(
         )
     ).one()
     assert alert.source_app == "Chat"
+
+
+def test_notification_screen_rejects_unknown_ml_tier(
+    client: TestClient,
+) -> None:
+    family = _family(client, "invalidmltier")
+    client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    response = client.post(
+        "/ai/notifications/screen",
+        json={
+            "source_app": "Chat",
+            "raw_text": "ordinary preview text",
+            "ml_tier": "critical",
+        },
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 422
 
 
 def test_notification_layer2_falls_back_on_kill_switch_and_failure(

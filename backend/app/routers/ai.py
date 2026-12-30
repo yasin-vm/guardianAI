@@ -90,6 +90,7 @@ class NotificationScreenWrite(BaseModel):
 
     source_app: str = Field(min_length=1, max_length=200)
     raw_text: str = Field(min_length=1, max_length=4_000)
+    ml_tier: str | None = Field(default=None, pattern="^(gray|high)$")
 
 
 class NotificationScreenRead(BaseModel):
@@ -812,6 +813,7 @@ def screen_child_notification(
         _family_names(session, current_user),
         allow_gemini=is_ai_engine_enabled(session)
         and settings.gemini_api_key.strip() != "",
+        ml_tier=payload.ml_tier,
     )
     if flagged_alert is None:
         return NotificationScreenRead(

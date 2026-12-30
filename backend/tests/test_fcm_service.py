@@ -57,7 +57,6 @@ def test_family_notification_forwards_alert_metadata_and_collapse_tag(
             "extra_data": {"child_id": "2", "alert_id": "3"},
             "title": "Safety Alert",
             "body": "A flagged message needs review.",
-            "android_channel_id": "guardian_safety_alerts_v2",
             "notification_tag": "guardian-flagged-3",
         }
     ]
@@ -72,7 +71,7 @@ def test_family_notification_forwards_alert_metadata_and_collapse_tag(
         "TIME_EXTENSION_DENIED",
     ],
 )
-def test_child_decision_notifications_use_safety_channel(
+def test_child_decision_notifications_include_render_fields_as_data_only(
     monkeypatch: pytest.MonkeyPatch,
     data_type: str,
 ) -> None:
@@ -95,8 +94,61 @@ def test_child_decision_notifications_use_safety_channel(
         data_type=data_type,
     )
 
-    assert sent[0]["android_channel_id"] == "guardian_safety_alerts_v2"
     assert sent[0]["data"] == {"type": data_type}
+    assert sent[0]["title"] == "Decision"
+    assert sent[0]["body"] == "Parent decision"
+
+
+def test_send_fcm_builds_data_only_high_priority_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    class FakeAndroidConfig:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class FakeMessage:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    messaging = ModuleType("firebase_admin.messaging")
+    messaging.AndroidConfig = FakeAndroidConfig  # type: ignore[attr-defined]
+    messaging.Message = FakeMessage  # type: ignore[attr-defined]
+
+    def send(message: FakeMessage, *, app: object) -> str:
+        captured["message"] = message
+        captured["app"] = app
+        return "message-id"
+
+    messaging.send = send  # type: ignore[attr-defined]
+    firebase_admin = ModuleType("firebase_admin")
+    firebase_admin.__path__ = []  # type: ignore[attr-defined]
+    firebase_admin.messaging = messaging  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "firebase_admin", firebase_admin)
+    monkeypatch.setitem(sys.modules, "firebase_admin.messaging", messaging)
+    monkeypatch.setattr(fcm_service, "_get_firebase_app", lambda: "firebase-app")
+
+    fcm_service.send_fcm(
+        "child-token",
+        data={"type": "SOS_EMERGENCY"},
+        extra_data={"child_id": "4"},
+        title="Emergency SOS",
+        body="A child needs help.",
+        notification_tag="guardian-sos-9",
+    )
+
+    message = captured["message"].kwargs
+    assert message["token"] == "child-token"
+    assert message["data"] == {
+        "type": "SOS_EMERGENCY",
+        "child_id": "4",
+        "title": "Emergency SOS",
+        "body": "A child needs help.",
+        "notification_tag": "guardian-sos-9",
+    }
+    assert message["android"].kwargs == {"priority": "high"}
+    assert "notification" not in message
 
 
 def test_google_credentials_path_takes_precedence_and_uses_certificate_project(

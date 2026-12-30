@@ -346,6 +346,72 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * Report ML Accuracy, Precision, Recall, F1, and a Confusion Matrix.
 * Add `THIRD_PARTY_NOTICES.md` and rotate secrets before final submission.
 
+### Production Hardening Roadmap
+
+#### Batch 1 — Proper Core Fixes (Active Next)
+
+1. Replace the `source_app` tier suffix hack with an optional
+   `ml_tier: str | None = None` field in `NotificationScreenWrite`, the
+   Android Retrofit DTO, and the screening service.
+2. Convert alert pushes to data-only high-priority FCM so
+   `GuardianMessagingService.onMessageReceived` always owns Sanctuary Shield
+   icon/color rendering, notification dedupe, and live `AlertRefreshSignal`
+   updates in both foreground and background.
+3. Add automated Neon database retention pruning:
+   - raw location pings: 30 days;
+   - old read alerts and audit logs: 90 days.
+4. Replace the one-shot Accessibility-OFF Watchdog alert with a pinned,
+   ongoing `"Protection paused · Tap to restore"` banner. Add calm escalating
+   reminders at 2 minutes, 5 minutes, and 15 minutes, plus a second escalated
+   Parent alert after 5 minutes while preserving Phone, Emergency, SOS, and
+   Settings availability.
+
+#### Batch 2 — Features and UX Polish
+
+* Multimodal `AI Study Buddy`: Android `RecognizerIntent` voice input and
+  optional `TextToSpeech` read-aloud, plus `PickVisualMedia` photo homework
+  capture, maximum 1024px JPEG conversion, and
+  `POST /ai/study-buddy/image` Gemini Vision hints. No permanent image storage.
+* Companion and clarity polish: side-peek animated Guardian companion poster
+  for water, eye-rest, walking, and dark-room reminders; rename
+  `Test nudge` to `Preview reminder`; clean visual `Study Plan` cards; show
+  Parent Home `Battery % · In <Zone>`; and relabel `Focus` as `Study Balance`.
+
+#### Batch 3 — Release, Metrics, and Security
+
+* Configure a signed R8-minified and resource-shrunk Release APK with
+  `isMinifyEnabled = true` and `isShrinkResources = true`.
+* Export real ML evaluation metrics for `harm_text_model.json`: Accuracy,
+  Precision, Recall, F1, and Confusion Matrix.
+* Clean temporary `.zip` clutter, update `THIRD_PARTY_NOTICES.md`, and prepare
+  final diagrams, screenshots, and a 2-minute demo video.
+* Use strong passwords for `sweyasaro@gmail.com` and `yasin@gmail.com`, then
+  last before final submission rotate all 4 exposed secrets: the Neon database
+  password, Render `SECRET_KEY`, `GEMINI_API_KEY`, and Firebase Admin key.
+
+#### Optional Candidate Pool — Not Implemented
+
+* Manglish + English cyberbullying ML benchmark.
+* Photo/meme OCR safety.
+* On-device TFLite image safety.
+* Voice-note local STT safety.
+* Acoustic SOS distress trigger.
+* Explainable personal anomaly detection.
+* SHA-256 hash-chained audit log.
+* Parent ON/OFF toggle for Child `AI Study Buddy`.
+
+#### Known Platform and Free-Tier Limits
+
+* Render Free sleeps for about 15 minutes, producing roughly 30–50 second
+  cold wake-ups.
+* One Gemini API key is used with deterministic fallback mode.
+* Android Accessibility/App Info APIs cannot provide production-grade MDM
+  Device Owner enforcement; production requires Enterprise Device Owner.
+* GPay/UPI sideloaded builds can receive Accessibility warnings; production
+  requires the Play Store declaration and UPI Circle process.
+* Process-memory `slowapi` counters and in-process dedupe state reset on
+  application restart.
+
 ## 7. Definition of Done (every milestone)
 
 * All pytest tests pass; endpoints appear in /docs.

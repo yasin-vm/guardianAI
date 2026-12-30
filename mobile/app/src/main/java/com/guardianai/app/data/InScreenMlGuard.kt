@@ -152,8 +152,9 @@ object InScreenMlGuard {
             runCatching {
                 app.container.api.screenNotification(
                     NotificationScreenRequest(
-                        source_app = "$pkg [guardianai-tier=$tierMarker]",
+                        source_app = pkg,
                         raw_text = scrubbed,
+                        ml_tier = tierMarker,
                     ),
                 )
             }.onFailure {
