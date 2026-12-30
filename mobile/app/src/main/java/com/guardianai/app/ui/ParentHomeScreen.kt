@@ -1736,7 +1736,9 @@ private fun FlaggedNotificationCard(
     busy: Boolean,
     onAcknowledge: (com.guardianai.app.data.FlaggedNotificationDto) -> Unit,
 ) {
+    var expanded by rememberSaveable(alert.id) { mutableStateOf(false) }
     val severity = alert.severity.name
+    val confidencePercent = (alert.confidence.coerceIn(0f, 1f) * 100).toInt()
     val highRisk = severity == "HIGH" ||
         (severity == "MEDIUM" &&
             (alert.category.contains("harass", ignoreCase = true) ||
@@ -1752,7 +1754,9 @@ private fun FlaggedNotificationCard(
         else -> MaterialTheme.colorScheme.surface
     }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded },
         shape = RoundedCornerShape(16.dp),
         color = severitySurface,
         border = BorderStroke(
@@ -1780,7 +1784,8 @@ private fun FlaggedNotificationCard(
                     )
                 }
                 Text(
-                    alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase),
+                    "${alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase)} · " +
+                        "$confidencePercent% confidence",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1806,8 +1811,8 @@ private fun FlaggedNotificationCard(
             Text(
                 alert.scrubbed_excerpt,
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),

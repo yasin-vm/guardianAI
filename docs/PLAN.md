@@ -339,12 +339,15 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * Use data-only high-priority FCM messages.
 * Enable R8-minified Release APKs with `isMinifyEnabled` and
    `isShrinkResources`.
-* Add Neon database retention pruning with a 30–90 day retention window.
+* Add Neon database retention pruning: LocationHistory and read Alerts are
+  retained for 30 days; AuditLogs for 90 days; unread/active SOS is untouched.
 
 #### 12D. Final Evaluation and Submission Readiness
 
 * Report ML Accuracy, Precision, Recall, F1, and a Confusion Matrix.
-* Add `THIRD_PARTY_NOTICES.md` and rotate secrets before final submission.
+* Evaluation metrics and `THIRD_PARTY_NOTICES.md` are complete; final secret
+  and strong-password rotation remains pending and is deliberately scheduled
+  last.
 
 ### Production Hardening Roadmap
 
@@ -358,8 +361,8 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
    icon/color rendering, notification dedupe, and live `AlertRefreshSignal`
    updates in both foreground and background.
 3. Add automated Neon database retention pruning:
-   - raw location pings: 30 days;
-   - old read alerts and audit logs: 90 days.
+   - raw location pings and read alerts: 30 days;
+   - audit logs: 90 days; unread/active SOS alerts are never pruned.
 4. Replace the one-shot Accessibility-OFF Watchdog alert with a pinned,
    ongoing `"Protection paused · Tap to restore"` banner. Add calm escalating
    reminders at 2 minutes, 5 minutes, and 15 minutes, plus a second escalated
@@ -369,8 +372,8 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 #### Batch 2 — Features and UX Polish — Done
 
 * Multimodal `AI Study Buddy`: Android `RecognizerIntent` voice input and
-  optional `TextToSpeech` read-aloud, plus `PickVisualMedia` photo homework
-  capture, maximum 1024px JPEG conversion, and
+  optional `TextToSpeech` read-aloud, plus `PickVisualMedia` photo capture,
+  maximum 1024px JPEG conversion, and
   `POST /ai/study-buddy/image` Gemini Vision hints. No permanent image storage.
 * Companion and clarity polish: side-peek animated Guardian companion poster
   for water, eye-rest, walking, and dark-room reminders; rename
@@ -387,7 +390,7 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
   one-tap marking for routine alerts and flagged notifications while skipping
   SOS alerts.
 
-#### Batch 3 — Release, Metrics, and Security — Implementation Done
+#### Batch 3 — Release, Metrics, and Security — Done
 
 * Configure R8 minification and resource shrinking for Release APKs. Signing
   reads only external `keystore.properties` or environment variables; the
@@ -399,25 +402,40 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * Update `THIRD_PARTY_NOTICES.md`; any dependency license not verified from
   package metadata is marked as unverified.
 
-Pending before final submission:
+### Planned Next
 
-* Device smoke testing (not run yet).
-* Record and back up the demo video.
-* Configure external release signing credentials and produce a signed APK.
-* Review strong passwords for `sweyasaro@gmail.com` and `yasin@gmail.com`;
-  perform the final rotation of all 4 exposed secrets: Neon database password,
-  Render `SECRET_KEY`, `GEMINI_API_KEY`, and Firebase Admin key.
+* Conversational `Ask AI` Multi-Rule Proposals: an inline chat card reads the
+  Parent's intent and consent-appropriate child app/usage context, then suggests
+  a reviewable bundle (for example, block entertainment while keeping Calculator
+  and WhatsApp available, plus Focus, Bedtime, and app-limit rules). Show
+  checkboxes and explicit `Approve & Apply` / `Dismiss` actions. Never change
+  rules automatically; every application requires explicit Parent approval.
 
-#### Optional Candidate Pool — Not Implemented
+### Future Work (Post-Submission)
 
-* Manglish + English cyberbullying ML benchmark.
-* Photo/meme OCR safety.
-* On-device TFLite image safety.
+* Gemini Live API: real-time, streaming two-way voice AI, accessed through a
+  backend proxy.
+
+### Pending / Optional
+
+* Produce a signed Release APK using external signing credentials.
+* Run live device smoke tests, including SOS while at home.
+* Record and back up a 2-minute demo video with diagrams and screenshots.
+* LAST, rotate all 4 exposed secrets (Neon database password, Render
+  `SECRET_KEY`, `GEMINI_API_KEY`, Firebase Admin key) and update strong
+  passwords.
+
+#### Optional Milestone 13 Candidates — Not Implemented
+
+* Parent ON/OFF toggle for Child `AI Study Buddy`.
+* Manglish + English Cyberbullying ML benchmark.
+* Explainable Personal Behavioral Anomaly Detection.
+* On-Device Image/Meme OCR Safety.
+* SHA-256 hash-chained audit logs.
+
+Other unprioritized ideas retained for later consideration:
 * Voice-note local STT safety.
 * Acoustic SOS distress trigger.
-* Explainable personal anomaly detection.
-* SHA-256 hash-chained audit log.
-* Parent ON/OFF toggle for Child `AI Study Buddy`.
 
 #### Known Platform and Free-Tier Limits
 

@@ -2448,7 +2448,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             val userMessage = StudyChatMessage(
                 id = nextStudyChatMessageId++,
                 role = "user",
-                text = "Photo homework",
+                text = "Photo",
             )
             _state.update {
                 it.copy(

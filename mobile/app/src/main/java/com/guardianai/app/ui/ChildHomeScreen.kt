@@ -464,11 +464,13 @@ private fun compressHomeworkImage(
     }
 
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    contentResolver.openInputStream(uri)?.use { stream ->
+    val boundsStream = contentResolver.openInputStream(uri)
+        ?: throw IOException("Couldn't open that image.")
+    boundsStream.use { stream ->
         BitmapFactory.decodeStream(stream, null, bounds)
-    } ?: throw IOException("Couldn't open that homework image.")
+    }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-        throw IOException("Couldn't decode that homework image.")
+        throw IOException("Couldn't decode that image.")
     }
 
     val sampleSize = generateSequence(1) { it * 2 }
@@ -481,7 +483,7 @@ private fun compressHomeworkImage(
     }
     var bitmap = contentResolver.openInputStream(uri)?.use { stream ->
         BitmapFactory.decodeStream(stream, null, bitmapOptions)
-    } ?: throw IOException("Couldn't decode that homework image.")
+    } ?: throw IOException("Couldn't decode that image.")
 
     try {
         val longestEdge = maxOf(bitmap.width, bitmap.height)
@@ -963,7 +965,7 @@ private fun StudyHubScreen(
                     viewModel.sendStudyBuddyImage(encodedImage)
                 } catch (error: IOException) {
                     viewModel.reportStudyChatError(
-                        error.message ?: "Couldn't read that homework image.",
+                        error.message ?: "Couldn't read that image.",
                     )
                 } catch (error: IllegalArgumentException) {
                     viewModel.reportStudyChatError(
@@ -1098,7 +1100,7 @@ private fun StudyHubScreen(
                             throw IOException("Couldn't prepare temporary camera storage.")
                         }
                         val temporaryFile = File.createTempFile(
-                            "homework-",
+                            "photo-",
                             ".jpg",
                             temporaryDirectory,
                         )

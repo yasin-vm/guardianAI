@@ -649,7 +649,7 @@ def study_buddy_image_reply(
     mime_type: str,
     family_names: Iterable[str] = (),
 ) -> str:
-    """Ask Gemini for hint-first homework guidance without persisting the image."""
+    """Ask Gemini for safe learning and general information about an image."""
     api_key = settings.gemini_api_key.strip()
     if not api_key or not is_ai_engine_enabled(session):
         raise ValueError("AI is disabled")
@@ -669,11 +669,14 @@ def study_buddy_image_reply(
         child_user_id=child_user_id,
     )
     prompt = (
-        "You are a kind, age-appropriate study tutor. Help the student understand "
-        "the homework or diagram in this image. Explain the approach in a few clear "
-        "steps and give a useful first hint. Do not provide a complete answer dump "
-        "or simply do graded work for them. If text is unclear, ask one short "
-        "clarifying question. Do not identify people or infer personal details."
+        "You are a kind, age-appropriate learning assistant. Explain visible "
+        "learning materials, diagrams, notes, news, or general information in this "
+        "image clearly and safely. For schoolwork, guide the student with a useful "
+        "first hint instead of giving a complete answer dump or doing graded work. "
+        "If text is unclear, ask one short clarifying question. For medical or "
+        "health-related images, provide general educational information only, "
+        "clearly state that this is not a diagnosis, and recommend consulting a "
+        "parent or qualified doctor. Do not identify people or infer personal details."
     )
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
