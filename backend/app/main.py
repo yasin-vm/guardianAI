@@ -46,7 +46,8 @@ def prune_expired_records(
     """Delete only expired location pings and already-read alert/audit rows."""
     current_time = now or datetime.now(timezone.utc)
     location_cutoff = current_time - timedelta(days=30)
-    read_record_cutoff = current_time - timedelta(days=90)
+    alert_cutoff = current_time - timedelta(days=30)
+    audit_cutoff = current_time - timedelta(days=90)
     deleted = {
         "location_history": session.exec(
             delete(LocationHistory).where(
@@ -57,12 +58,12 @@ def prune_expired_records(
         "alerts": session.exec(
             delete(Alert).where(
                 Alert.is_read.is_(True),
-                Alert.created_at < read_record_cutoff,
+                Alert.created_at < alert_cutoff,
             )
         ).rowcount
         or 0,
         "audit_logs": session.exec(
-            delete(AuditLog).where(AuditLog.created_at < read_record_cutoff)
+            delete(AuditLog).where(AuditLog.created_at < audit_cutoff)
         ).rowcount
         or 0,
     }

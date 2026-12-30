@@ -66,18 +66,27 @@ def test_retention_pruning_deletes_only_expired_location_and_read_records(
             Alert(
                 family_id=family.id,
                 child_user_id=child.id,
-                alert_type="OLD_READ",
+                alert_type="EXPIRED_READ",
                 severity=AlertSeverity.INFO,
                 message="Expired read alert",
                 is_read=True,
-                created_at=now - timedelta(days=91),
+                created_at=now - timedelta(days=31),
             ),
             Alert(
                 family_id=family.id,
                 child_user_id=child.id,
-                alert_type="OLD_UNREAD",
-                severity=AlertSeverity.WARNING,
-                message="Keep unread alert",
+                alert_type="RECENT_READ",
+                severity=AlertSeverity.INFO,
+                message="Keep recent read alert",
+                is_read=True,
+                created_at=now - timedelta(days=29),
+            ),
+            Alert(
+                family_id=family.id,
+                child_user_id=child.id,
+                alert_type="SOS",
+                severity=AlertSeverity.CRITICAL,
+                message="Keep active SOS alert",
                 is_read=False,
                 created_at=now - timedelta(days=120),
             ),
@@ -108,8 +117,7 @@ def test_retention_pruning_deletes_only_expired_location_and_read_records(
     assert deleted == {"location_history": 1, "alerts": 1, "audit_logs": 1}
     assert len(session.exec(select(LocationHistory)).all()) == 1
     remaining_alerts = session.exec(select(Alert)).all()
-    assert len(remaining_alerts) == 1
-    assert remaining_alerts[0].alert_type == "OLD_UNREAD"
+    assert {alert.alert_type for alert in remaining_alerts} == {"RECENT_READ", "SOS"}
     remaining_audits = session.exec(select(AuditLog)).all()
     assert len(remaining_audits) == 1
     assert remaining_audits[0].action == "RECENT_AUDIT"
