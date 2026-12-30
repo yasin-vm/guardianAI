@@ -1530,10 +1530,28 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun markAllAlertsRead() = runAction {
-        val updated = _state.value.alerts.map { alert ->
-            if (alert.is_read) alert else container.api.markAlertRead(alert.id)
+        val unreadRoutineAlerts = _state.value.alerts.filter {
+            !it.is_read && it.alert_type != "SOS"
         }
-        _state.update { it.copy(alerts = updated) }
+        unreadRoutineAlerts.forEach { alert ->
+            val updated = container.api.markAlertRead(alert.id)
+            _state.update { current ->
+                current.copy(
+                    alerts = current.alerts.map { if (it.id == updated.id) updated else it },
+                )
+            }
+        }
+        _state.value.flaggedNotifications.filterNot { it.parent_ack }.forEach { flagged ->
+            val updated = container.api.acknowledgeFlaggedNotification(flagged.id)
+            _state.update { current ->
+                current.copy(
+                    flaggedNotifications = current.flaggedNotifications.map {
+                        if (it.id == updated.id) updated else it
+                    },
+                )
+            }
+        }
+        _state.update { it.copy(message = "All alerts marked read.") }
     }
 
     fun acknowledgeFlaggedNotification(alert: FlaggedNotificationDto) = runAction {

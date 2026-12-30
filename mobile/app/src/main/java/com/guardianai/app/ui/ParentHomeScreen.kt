@@ -1,6 +1,7 @@
 package com.guardianai.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -168,7 +169,11 @@ fun ParentHomeScreen(
         "Family" to Icons.Default.People,
     )
     val selectedTabIndex = selectedTab.coerceIn(0, destinations.lastIndex)
-    val unreadAlertsCount = state.alerts.count { !it.is_read }
+    val unreadAlertsCount = state.alerts.count {
+        !it.is_read &&
+            !(it.alert_type == "FLAGGED_NOTIFICATION" &&
+                it.severity.equals("INFO", ignoreCase = true))
+    }
     val pendingRequestsCount = state.childRequests.count {
         it.status.equals("PENDING", ignoreCase = true)
     }
@@ -177,7 +182,9 @@ fun ParentHomeScreen(
     ) {
         0
     } else {
-        state.flaggedNotifications.count { !it.parent_ack }
+        state.flaggedNotifications.count {
+            !it.parent_ack && it.severity.name != "LOW"
+        }
     }
     val alertsBadgeCount = unreadAlertsCount + pendingRequestsCount + unreviewedFlaggedCount
     LaunchedEffect(selectedTabIndex, showAlertsOverlay, lifecycleOwner) {
@@ -1413,9 +1420,14 @@ private fun ParentRulesScreen(
 @Composable
 private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewModel) {
     var reviewedExpanded by rememberSaveable { mutableStateOf(false) }
+    var grayZoneExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedAlertFilter by rememberSaveable { mutableStateOf("All") }
     val unreviewedNotifications = state.flaggedNotifications.filterNot { it.parent_ack }
+    val lowUnreviewedNotifications = unreviewedNotifications.filter { it.severity.name == "LOW" }
+    val prominentUnreviewedNotifications = unreviewedNotifications.filter { it.severity.name != "LOW" }
     val reviewedNotifications = state.flaggedNotifications.filter { it.parent_ack }
+    val hasMarkableUnread = state.alerts.any { !it.is_read && it.alert_type != "SOS" } ||
+        unreviewedNotifications.isNotEmpty()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
@@ -1428,7 +1440,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Safety & device alerts", style = MaterialTheme.typography.titleLarge)
-                if (state.alerts.any { !it.is_read }) {
+                if (hasMarkableUnread) {
                     OutlinedButton(onClick = viewModel::markAllAlertsRead, enabled = !state.busy) {
                         Text("Mark all read")
                     }
@@ -1501,7 +1513,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
             if (showFlaggedNotifications &&
                 (selectedAlertFilter == "All" || selectedAlertFilter == "Safety")
             ) {
-                unreviewedNotifications.forEach { flagged ->
+                prominentUnreviewedNotifications.forEach { flagged ->
                     add(
                         parseEpoch(flagged.created_at) to {
                             FlaggedNotificationCard(
@@ -1533,8 +1545,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                         else -> true
                     }
                 }.forEach { alert ->
-                add(
-                    parseEpoch(alert.created_at) to {
+                    add(
+                        parseEpoch(alert.created_at) to {
                         val urgentTypes = setOf(
                             "PURCHASE_ATTEMPT",
                             "PAYMENT_LIMIT_REACHED",
@@ -1542,6 +1554,8 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                             "PERMISSION_TAMPER",
                         )
                         val isUrgentType = alert.alert_type in urgentTypes
+                        val isHighRiskFlag = alert.severity.equals("CRITICAL", ignoreCase = true) &&
+                            alert.alert_type in setOf("FLAGGED_NOTIFICATION", "FLAGGED_SEARCH")
                         val alertTitle = when (alert.alert_type) {
                             "PURCHASE_ATTEMPT" -> "Purchase Attempt"
                             "PAYMENT_LIMIT_REACHED" -> "Allowance Limit Reached"
@@ -1549,7 +1563,20 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                             "PERMISSION_TAMPER" -> "Safety Permission Off"
                             else -> alert.alert_type.replace('_', ' ')
                         }
-                        GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                        GuardianCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isHighRiskFlag) {
+                                        Modifier.border(
+                                            BorderStroke(1.dp, Color(0xFFDC2626)),
+                                            RoundedCornerShape(16.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1566,7 +1593,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
-                                        color = if (isUrgentType && !alert.is_read) {
+                                        color = if ((isUrgentType || isHighRiskFlag) && !alert.is_read) {
                                             Color(0xFFDC2626)
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
@@ -1612,9 +1639,9 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
                                 }
                             }
                         }
-                    },
-                )
-            }
+                        },
+                    )
+                }
             }
         }.sortedByDescending { it.first }
 
@@ -1632,6 +1659,7 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         }
         if (selectedAlertFilter != "Requests" &&
             unifiedAlerts.isEmpty() &&
+            (!showFlaggedNotifications || lowUnreviewedNotifications.isEmpty()) &&
             (!showFlaggedNotifications || reviewedNotifications.isEmpty())
         ) {
             item {
@@ -1646,6 +1674,31 @@ private fun ParentAlertsScreen(state: GuardianUiState, viewModel: GuardianViewMo
         if (selectedAlertFilter != "Requests") {
             items(unifiedAlerts.size, key = { index -> "unified-alert-$selectedAlertFilter-$index" }) { index ->
                 unifiedAlerts[index].second()
+            }
+        }
+        if ((selectedAlertFilter == "All" || selectedAlertFilter == "Safety") &&
+            showFlaggedNotifications &&
+            lowUnreviewedNotifications.isNotEmpty()
+        ) {
+            item {
+                TextButton(onClick = { grayZoneExpanded = !grayZoneExpanded }) {
+                    Text(
+                        if (grayZoneExpanded) {
+                            "Hide Possible / gray-zone (${lowUnreviewedNotifications.size})"
+                        } else {
+                            "Possible / gray-zone (${lowUnreviewedNotifications.size})"
+                        },
+                    )
+                }
+            }
+            if (grayZoneExpanded) {
+                items(lowUnreviewedNotifications, key = { "flagged-low-${it.id}" }) { alert ->
+                    FlaggedNotificationCard(
+                        alert = alert,
+                        busy = state.busy,
+                        onAcknowledge = viewModel::acknowledgeFlaggedNotification,
+                    )
+                }
             }
         }
         if ((selectedAlertFilter == "All" || selectedAlertFilter == "Safety") &&
@@ -1678,13 +1731,49 @@ private fun FlaggedNotificationCard(
     busy: Boolean,
     onAcknowledge: (com.guardianai.app.data.FlaggedNotificationDto) -> Unit,
 ) {
-    GuardianCard(modifier = Modifier.fillMaxWidth()) {
+    val severity = alert.severity.name
+    val highRisk = severity == "HIGH" ||
+        (severity == "MEDIUM" &&
+            (alert.category.contains("harass", ignoreCase = true) ||
+                alert.category.contains("bully", ignoreCase = true)))
+    val severityColor = when {
+        highRisk -> Color(0xFFDC2626)
+        severity == "MEDIUM" -> Color(0xFFB45309)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val severitySurface = when {
+        highRisk -> Color(0xFFFFF1F2)
+        severity == "MEDIUM" -> Color(0xFFFFF7ED)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = severitySurface,
+        border = BorderStroke(
+            1.dp,
+            when {
+                highRisk -> Color(0xFFFECACA)
+                severity == "MEDIUM" -> Color(0xFFFED7AA)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        tonalElevation = 0.5.dp,
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (highRisk) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "High-risk notification",
+                        tint = Color(0xFFDC2626),
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
                 Text(
                     alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase),
                     style = MaterialTheme.typography.titleSmall,
@@ -1693,7 +1782,21 @@ private fun FlaggedNotificationCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                StatusPill(label = alert.severity.name, active = alert.severity.name == "LOW")
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = when {
+                        highRisk -> Color(0xFFFEE2E2)
+                        severity == "MEDIUM" -> Color(0xFFFFEDD5)
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = severityColor,
+                ) {
+                    Text(
+                        severity,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
             Text(
                 alert.scrubbed_excerpt,
@@ -1724,7 +1827,7 @@ private fun FlaggedNotificationCard(
                             containerColor = Color(0xFFE6F7F2),
                             contentColor = Color(0xFF065F46),
                         ),
-                    ) { Text("Acknowledge", style = MaterialTheme.typography.labelMedium) }
+                    ) { Text("Mark read", style = MaterialTheme.typography.labelMedium) }
                 }
             }
         }
@@ -3058,7 +3161,7 @@ private fun SosEmergencyBannerCard(
                             }
                         },
                         enabled = !busy,
-                    ) { Text("Acknowledge / Resolve") }
+                    ) { Text("Resolve") }
                 }
             }
         }

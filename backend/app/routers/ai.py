@@ -913,34 +913,39 @@ def screen_child_notification(
             confidence=flagged_alert.confidence,
             screening_layer=screening_layer,
         )
-    parent_alert = Alert(
-        family_id=current_user.family_id,
-        child_user_id=current_user.id,
-        alert_type="FLAGGED_NOTIFICATION",
-        severity={
-            NotificationSeverity.LOW: AlertSeverity.INFO,
-            NotificationSeverity.MEDIUM: AlertSeverity.WARNING,
-            NotificationSeverity.HIGH: AlertSeverity.CRITICAL,
-        }[flagged_alert.severity],
-        message="A safety notification needs review in GuardianAI.",
-        created_at=utcnow(),
-    )
-    session.add(parent_alert)
-    session.commit()
-    session.refresh(parent_alert)
-    category_label = flagged_alert.category.replace("_", " ").title()
-    send_family_notification(
-        session,
-        current_user.family_id,
-        title=f"Safety Alert: {category_label}",
-        body=f"Flagged content in {flagged_alert.source_app}. Tap to review.",
-        data_type="FLAGGED_NOTIFICATION",
-        extra_data={
-            "child_id": str(current_user.id),
-            "alert_id": str(flagged_alert.id),
-        },
-        notification_tag=f"guardian-flagged-{flagged_alert.id}",
-    )
+    if flagged_alert.severity in {
+        NotificationSeverity.MEDIUM,
+        NotificationSeverity.HIGH,
+    }:
+        parent_alert = Alert(
+            family_id=current_user.family_id,
+            child_user_id=current_user.id,
+            alert_type="FLAGGED_NOTIFICATION",
+            severity={
+                NotificationSeverity.MEDIUM: AlertSeverity.WARNING,
+                NotificationSeverity.HIGH: AlertSeverity.CRITICAL,
+            }[flagged_alert.severity],
+            message="A safety notification needs review in GuardianAI.",
+            created_at=utcnow(),
+        )
+        session.add(parent_alert)
+        session.commit()
+        session.refresh(parent_alert)
+        category_label = flagged_alert.category.replace("_", " ").title()
+        send_family_notification(
+            session,
+            current_user.family_id,
+            title=f"Safety Alert: {category_label}",
+            body=f"Flagged content in {flagged_alert.source_app}. Tap to review.",
+            data_type="FLAGGED_NOTIFICATION",
+            extra_data={
+                "child_id": str(current_user.id),
+                "alert_id": str(flagged_alert.id),
+                "severity": flagged_alert.severity.value,
+                "category": flagged_alert.category,
+            },
+            notification_tag=f"guardian-flagged-{flagged_alert.id}",
+        )
     return NotificationScreenRead(
         status="screened",
         flagged=True,

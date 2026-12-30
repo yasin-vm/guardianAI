@@ -46,6 +46,8 @@ class GuardianMessagingService : FirebaseMessagingService() {
         val messageTitle = message.data["title"] ?: message.notification?.title
         val messageBody = message.data["body"] ?: message.notification?.body
         val notificationTag = message.data["notification_tag"]
+        val severity = message.data["severity"]
+        val riskCategory = message.data["category"].orEmpty()
         Log.d("GuardianFCM", "onMessageReceived type=$type hasNotification=${message.notification != null}")
         if (type in ALERT_REFRESH_TYPES) {
             AlertRefreshSignal.notifyAlertReceived()
@@ -59,6 +61,8 @@ class GuardianMessagingService : FirebaseMessagingService() {
                 childId = childId,
                 alertId = alertId,
                 notificationTag = notificationTag,
+                severity = severity,
+                riskCategory = riskCategory,
             )
         }
         if (type == "SYNC_POLICIES" || type.contains("APPROVED") ||
@@ -192,6 +196,8 @@ class GuardianMessagingService : FirebaseMessagingService() {
         childId: String? = null,
         alertId: String? = null,
         notificationTag: String? = null,
+        severity: String? = null,
+        riskCategory: String = "",
     ) {
         if (!sosAlarm && shouldSuppressDuplicateNotification(type, childId, title, body)) {
             Log.d("GuardianFCM", "Suppressed duplicate notification type=$type")
@@ -240,9 +246,17 @@ class GuardianMessagingService : FirebaseMessagingService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val highRiskSafetyAlert = urgent && (
+            severity.equals("HIGH", ignoreCase = true) ||
+                severity.equals("CRITICAL", ignoreCase = true) ||
+                riskCategory.contains("harass", ignoreCase = true) ||
+                riskCategory.contains("bully", ignoreCase = true)
+            )
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_notification_shield)
-            .setColor(if (urgent || sosAlarm) 0xFFDC2626.toInt() else 0xFF0F766E.toInt())
+            .setColor(
+                if (sosAlarm || highRiskSafetyAlert) 0xFFDC2626.toInt() else 0xFF0F766E.toInt(),
+            )
             .setContentTitle(title)
             .setContentText(body)
             .setContentIntent(pendingIntent)

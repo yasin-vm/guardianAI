@@ -356,7 +356,7 @@ def test_notification_layer2_requires_scrubbing_and_respects_fallback(
         json={
             "source_app": "Chat",
             "raw_text": (
-                f"{family['child_name']} can we meet alone and send a photo "
+                f"{family['child_name']} can we meet alone after school and send a private photo "
                 f"at address {family['child_email']}"
             ),
         },
@@ -439,6 +439,153 @@ def test_gray_zone_teasing_cue_is_sent_to_gemini_for_context(
     assert response.json()["flagged"] is False
     assert response.json()["screening_layer"] == "gemini_layer2"
     assert payloads
+
+
+@pytest.mark.parametrize(
+    ("suffix", "message"),
+    [
+        ("meeting", "meeting at 10am"),
+        ("sendnotes", "send notes"),
+    ],
+)
+def test_benign_college_notifications_do_not_escalate_or_alert(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    message: str,
+) -> None:
+    from app.services import ai_engine
+
+    family = _family(client, f"college-{suffix}")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(ai_router, "send_family_notification", lambda *_args, **kwargs: pushed.append(kwargs))
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+
+    def unexpected_gemini(*_args: object, **_kwargs: object):
+        pytest.fail("Benign college messages must not escalate to Gemini")
+
+    monkeypatch.setattr(ai_engine, "_gemini_notification_layer2", unexpected_gemini)
+    response = client.post(
+        "/ai/notifications/screen",
+        json={"source_app": "College", "raw_text": message},
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["flagged"] is False
+    assert response.json()["screening_layer"] == "keyword_rules"
+    assert pushed == []
+    assert session.exec(
+        select(FlaggedNotificationAlert).where(
+            FlaggedNotificationAlert.child_user_id == family["child_id"]
+        )
+    ).all() == []
+    assert session.exec(
+        select(Alert).where(
+            Alert.child_user_id == family["child_id"],
+            Alert.alert_type == "FLAGGED_NOTIFICATION",
+        )
+    ).all() == []
+
+
+def test_low_notification_is_saved_quietly_without_parent_alert_or_push(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    family = _family(client, "quietlow")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(ai_router, "send_family_notification", lambda *_args, **kwargs: pushed.append(kwargs))
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    response = client.post(
+        "/ai/notifications/screen",
+        json={"source_app": "College", "raw_text": "shut up"},
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["flagged"] is True
+    assert response.json()["severity"] == "LOW"
+    flagged = session.exec(
+        select(FlaggedNotificationAlert).where(
+            FlaggedNotificationAlert.child_user_id == family["child_id"]
+        )
+    ).all()
+    assert len(flagged) == 1
+    assert flagged[0].severity.value == "LOW"
+    assert session.exec(
+        select(Alert).where(
+            Alert.child_user_id == family["child_id"],
+            Alert.alert_type == "FLAGGED_NOTIFICATION",
+        )
+    ).all() == []
+    assert pushed == []
+
+
+@pytest.mark.parametrize(
+    ("suffix", "message", "severity", "alert_severity"),
+    [
+        ("medium", "I will hurt you", "MEDIUM", "WARNING"),
+        ("high", "I will kill you", "HIGH", "CRITICAL"),
+    ],
+)
+def test_medium_and_high_notifications_still_create_alert_and_push(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    message: str,
+    severity: str,
+    alert_severity: str,
+) -> None:
+    family = _family(client, f"push-{suffix}")
+    consent = client.put(
+        "/consent/notification_content",
+        json={"status": "GRANTED"},
+        headers=family["child_headers"],
+    )
+    assert consent.status_code == 200
+    pushed: list[dict[str, Any]] = []
+    monkeypatch.setattr(ai_router, "send_family_notification", lambda *_args, **kwargs: pushed.append(kwargs))
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    response = client.post(
+        "/ai/notifications/screen",
+        json={"source_app": "College", "raw_text": message},
+        headers=family["child_headers"],
+    )
+
+    assert response.status_code == 200
+    assert response.json()["severity"] == severity
+    flagged = session.exec(
+        select(FlaggedNotificationAlert).where(
+            FlaggedNotificationAlert.child_user_id == family["child_id"]
+        )
+    ).one()
+    parent_alert = session.exec(
+        select(Alert).where(
+            Alert.child_user_id == family["child_id"],
+            Alert.alert_type == "FLAGGED_NOTIFICATION",
+        )
+    ).one()
+    assert parent_alert.severity.value == alert_severity
+    assert len(pushed) == 1
+    assert pushed[0]["extra_data"]["severity"] == severity
+    assert pushed[0]["extra_data"]["category"] == flagged.category
 
 
 def test_on_device_high_risk_alerts_without_gemini(
