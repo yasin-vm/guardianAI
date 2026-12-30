@@ -5,7 +5,7 @@ from sqlmodel import Session
 
 from app.core.security import create_access_token, hash_password
 from app.db.models import User, UserRole
-from app.routers.reports import _csv_safe
+from app.routers.reports import _csv_safe, _top_app_totals
 
 
 def _create_family(client: TestClient, suffix: str) -> dict[str, Any]:
@@ -102,6 +102,18 @@ def test_weekly_report_pdf_csv_consent_and_cross_family_404(client: TestClient):
     assert _csv_safe("-100") == "'-100"
     assert _csv_safe("+100") == "'+100"
     assert _csv_safe("normal") == "normal"
+
+
+def test_weekly_report_top_apps_are_aggregated_and_ranked():
+    assert _top_app_totals(
+        [
+            ("Reader", 10),
+            ("Video", 25),
+            ("Reader", 15),
+            ("Chat", 12),
+            ("Zero use", 0),
+        ]
+    ) == [("Reader", 25), ("Video", 25), ("Chat", 12)]
 
 
 def test_admin_endpoints_guards_aggregates_and_ai_toggle(

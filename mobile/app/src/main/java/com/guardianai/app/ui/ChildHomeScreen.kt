@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
@@ -157,10 +158,16 @@ internal fun GuardianUiState.shouldShowFamilyRules(): Boolean =
 private val childDestinations = listOf(
     ChildDestination("Usage", Icons.Default.BarChart),
     ChildDestination("Study", Icons.AutoMirrored.Filled.MenuBook),
-    ChildDestination("Privacy", Icons.Default.PrivacyTip),
-    ChildDestination("Logs", Icons.Default.History),
-    ChildDestination("Setup", Icons.Default.Settings),
+    ChildDestination("Map", Icons.Default.Map),
+    ChildDestination("Settings", Icons.Default.Settings),
 )
+
+private enum class ChildSettingsSection {
+    MENU,
+    PRIVACY,
+    SETUP,
+    LOGS,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -187,6 +194,9 @@ fun ChildHomeScreen(
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var isInStudyBuddy by rememberSaveable { mutableStateOf(false) }
+    var childSettingsSection by rememberSaveable {
+        mutableStateOf(ChildSettingsSection.MENU)
+    }
     var usageAccessWasGranted by remember(context) { mutableStateOf(UsageAccess.isGranted(context)) }
     LaunchedEffect(openFocusNonce) {
         if (openFocusNonce > 0L) {
@@ -207,19 +217,10 @@ fun ChildHomeScreen(
     val isKidsTier = state.ageGroup == "KIDS_6_10"
     val isTeenTier = state.ageGroup == "TEEN_15_17"
     val sharingEnabled = hasGrantedConsent(state.consents, ConsentType.USAGE_SUMMARY)
-    val destinations = when {
-        isKidsTier -> listOf(childDestinations[0], childDestinations[1], childDestinations[4])
-        isTeenTier -> childDestinations
-        else -> listOf(
-            childDestinations[0],
-            childDestinations[1],
-            childDestinations[2],
-            childDestinations[4],
-        )
-    }
-    val activeTab = selectedTab.coerceIn(0, destinations.lastIndex)
+    val activeTab = selectedTab.coerceIn(0, childDestinations.lastIndex)
     LaunchedEffect(activeTab) {
         if (activeTab != 1) isInStudyBuddy = false
+        if (activeTab != 3) childSettingsSection = ChildSettingsSection.MENU
     }
     val checkUsageAccessRevoked = {
         val usageAccessGranted = UsageAccess.isGranted(context)
@@ -374,7 +375,7 @@ fun ChildHomeScreen(
         },
         bottomBar = {
             if (!isInStudyBuddy) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                destinations.forEachIndexed { index, destination ->
+                childDestinations.forEachIndexed { index, destination ->
                     NavigationBarItem(
                         selected = activeTab == index,
                         onClick = { selectedTab = index },
@@ -424,10 +425,14 @@ fun ChildHomeScreen(
                             isInStudyBuddy = it
                         }
                     }
-                    !isKidsTier && tab == 2 ->
-                        PrivacyConsentScreen(state, viewModel, batteryExempt)
-                    isTeenTier && tab == 3 -> AuditHistoryScreen(state, batteryExempt)
-                    else -> PermissionsOnboardingScreen(state, viewModel, batteryExempt)
+                    tab == 2 -> ChildMapScreen(state)
+                    else -> ChildSettingsScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        batteryExempt = batteryExempt,
+                        section = childSettingsSection,
+                        onSectionChange = { childSettingsSection = it },
+                    )
                 }
             }
         }
@@ -462,6 +467,143 @@ fun ChildHomeScreen(
             onShiftWeek = viewModel::shiftAppDetailWeek,
             onRetry = viewModel::retryAppUsageDetail,
         )
+    }
+}
+
+@Composable
+private fun ChildSettingsScreen(
+    state: GuardianUiState,
+    viewModel: GuardianViewModel,
+    batteryExempt: Boolean,
+    section: ChildSettingsSection,
+    onSectionChange: (ChildSettingsSection) -> Unit,
+) {
+    when (section) {
+        ChildSettingsSection.MENU -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Text(
+                    "Settings",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            item {
+                StudyHubRowCard(
+                    icon = Icons.Default.PrivacyTip,
+                    title = "Privacy & Consent",
+                    subtitle = "Choose what is shared with your parent",
+                    onClick = { onSectionChange(ChildSettingsSection.PRIVACY) },
+                )
+            }
+            item {
+                StudyHubRowCard(
+                    icon = Icons.Default.Settings,
+                    title = "Setup & Permissions",
+                    subtitle = "Review device access and protection setup",
+                    onClick = { onSectionChange(ChildSettingsSection.SETUP) },
+                )
+            }
+            item {
+                StudyHubRowCard(
+                    icon = Icons.Default.History,
+                    title = "Access Logs",
+                    subtitle = "Review parent access activity",
+                    onClick = { onSectionChange(ChildSettingsSection.LOGS) },
+                )
+            }
+        }
+        ChildSettingsSection.PRIVACY -> Column(modifier = Modifier.fillMaxSize()) {
+            StudyHubBackHeader("Privacy & Consent") {
+                onSectionChange(ChildSettingsSection.MENU)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                PrivacyConsentScreen(state, viewModel, batteryExempt)
+            }
+        }
+        ChildSettingsSection.SETUP -> Column(modifier = Modifier.fillMaxSize()) {
+            StudyHubBackHeader("Setup & Permissions") {
+                onSectionChange(ChildSettingsSection.MENU)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                PermissionsOnboardingScreen(state, viewModel, batteryExempt)
+            }
+        }
+        ChildSettingsSection.LOGS -> Column(modifier = Modifier.fillMaxSize()) {
+            StudyHubBackHeader("Access Logs") {
+                onSectionChange(ChildSettingsSection.MENU)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                AuditHistoryScreen(state, batteryExempt)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChildMapScreen(state: GuardianUiState) {
+    val childId = state.session
+        ?.takeIf { it.role == UserRole.CHILD }
+        ?.userId
+    val ownLocation = if (state.locationPausedByConsent) {
+        null
+    } else {
+        state.childLocation?.takeIf { it.child_user_id == childId }
+    }
+    val ownDeviceId = state.session?.deviceId
+    val ownDevices = ownLocation?.devices.orEmpty().filter { device ->
+        ownDeviceId == null || device.device_id == ownDeviceId
+    }
+    val ownZones = state.selectedChildGeofences.filter { zone ->
+        zone.child_user_id == childId && zone.is_active
+    }
+    val hasMapData = ownDevices.any { it.latest_lat != null && it.latest_lng != null } ||
+        ownZones.isNotEmpty()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text(
+                "Your Map",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        item {
+            Text(
+                "This map shows only your own location and saved zones. Parent live sharing isn't available yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (hasMapData) {
+            item {
+                GuardianMapCard(
+                    liveDevices = ownDevices,
+                    geofences = ownZones,
+                    historyEntries = emptyList(),
+                    historyPaused = false,
+                    childName = state.session?.name ?: "Child",
+                )
+            }
+        } else {
+            item {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Your location or saved zones aren't available in this view yet.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

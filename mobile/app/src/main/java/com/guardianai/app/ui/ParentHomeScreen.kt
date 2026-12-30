@@ -2387,14 +2387,17 @@ private fun ParentDashboard(
                         ) {
                             ParentQuickAccessCard(
                                 label = "App Activity",
+                                icon = Icons.Default.Apps,
                                 modifier = Modifier.weight(1f),
                             ) { activeSection = ParentHomeSection.APP_ACTIVITY }
                             ParentQuickAccessCard(
                                 label = "7-Day Forecast",
+                                icon = Icons.Default.Schedule,
                                 modifier = Modifier.weight(1f),
                             ) { activeSection = ParentHomeSection.FORECAST }
                             ParentQuickAccessCard(
                                 label = "Weekly Report",
+                                icon = Icons.Default.Flag,
                                 modifier = Modifier.weight(1f),
                             ) { activeSection = ParentHomeSection.WEEKLY_REPORT }
                         }
@@ -2917,6 +2920,7 @@ private fun ParentUsageDonutLegend(slices: List<ParentUsageDonutSlice>) {
 @Composable
 private fun ParentQuickAccessCard(
     label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -2924,20 +2928,37 @@ private fun ParentQuickAccessCard(
         modifier = modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 2.dp,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, GuardianPalette.Teal.copy(alpha = 0.18f)),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
+                .padding(horizontal = 10.dp, vertical = 11.dp),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            Surface(
+                shape = CircleShape,
+                color = GuardianPalette.Teal.copy(alpha = 0.12f),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = GuardianPalette.Teal,
+                    modifier = Modifier
+                        .padding(7.dp)
+                        .size(18.dp),
+                )
+            }
             Text(
                 label,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                softWrap = false,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
     }
@@ -3168,22 +3189,83 @@ private fun ParentForecastContent(
     state: GuardianUiState,
     viewModel: GuardianViewModel,
 ) {
+    val childId = state.selectedChild?.id
+    var selectedTab by rememberSaveable(childId) { mutableStateOf("FORECAST") }
+    var dismissedRecommendationIds by rememberSaveable(childId) { mutableStateOf("") }
+    val dismissedIds = remember(dismissedRecommendationIds) {
+        dismissedRecommendationIds
+            .split('\u001E')
+            .filter(String::isNotEmpty)
+            .toSet()
+    }
+    val visibleRecommendations = state.parentAiRecommendations.filterNot {
+        recommendationDismissalKey(it) in dismissedIds
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.parentHabitForecast != null) {
-            HabitForecastCard(state)
-        } else {
-            GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Forecast is available when usage sharing is enabled for your child.",
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                modifier = Modifier.weight(1f),
+                selected = selectedTab == "FORECAST",
+                onClick = { selectedTab = "FORECAST" },
+                label = {
+                    Text(
+                        "Forecast",
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                },
+            )
+            FilterChip(
+                modifier = Modifier.weight(1f),
+                selected = selectedTab == "SUGGESTIONS",
+                onClick = { selectedTab = "SUGGESTIONS" },
+                label = {
+                    Text(
+                        "Suggestions",
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                },
+            )
+        }
+        when (selectedTab) {
+            "SUGGESTIONS" -> ParentAiRecommendationsCard(
+                state = state,
+                viewModel = viewModel,
+                recommendations = visibleRecommendations,
+                showAllRecommendations = true,
+                onClearAll = {
+                    val cleared = (dismissedIds + visibleRecommendations.map(::recommendationDismissalKey))
+                    dismissedRecommendationIds = cleared.joinToString("\u001E")
+                },
+            )
+            else -> if (state.parentHabitForecast != null) {
+                HabitForecastCard(state)
+            } else {
+                GuardianCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Forecast is available when usage sharing is enabled for your child.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
-        ParentAiDetailedSummarySection(state, viewModel)
     }
 }
+
+private fun recommendationDismissalKey(recommendation: AiRecommendationDto): String =
+    listOf(
+        recommendation.action_type,
+        recommendation.label,
+        recommendation.reason,
+        recommendation.parameters.toString(),
+    ).joinToString("\u001F")
 
 @Composable
 private fun ParentAiAssistantCard(
@@ -3529,6 +3611,9 @@ private data class PendingAiRecommendation(
 private fun ParentAiRecommendationsCard(
     state: GuardianUiState,
     viewModel: GuardianViewModel,
+    recommendations: List<AiRecommendationDto> = state.parentAiRecommendations,
+    showAllRecommendations: Boolean = false,
+    onClearAll: (() -> Unit)? = null,
 ) {
     var pending by remember { mutableStateOf<PendingAiRecommendation?>(null) }
     var showUnsupported by remember { mutableStateOf(false) }
@@ -3544,7 +3629,25 @@ private fun ParentAiRecommendationsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("One-Tap AI Suggestions", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "One-Tap AI Suggestions",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                onClearAll?.let { clear ->
+                    TextButton(
+                        onClick = clear,
+                        enabled = recommendations.isNotEmpty(),
+                    ) {
+                        Text("Clear all")
+                    }
+                }
+            }
             when {
                 state.selectedChild == null -> Text(
                     "Select a child to view suggestions.",
@@ -3561,15 +3664,15 @@ private fun ParentAiRecommendationsCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                state.parentAiRecommendations.isEmpty() -> Text(
+                recommendations.isEmpty() -> Text(
                     "No suggestions are available right now.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                else -> (if (recommendationsExpanded) {
-                    state.parentAiRecommendations
+                else -> (if (recommendationsExpanded || showAllRecommendations) {
+                    recommendations
                 } else {
-                    state.parentAiRecommendations.take(1)
+                    recommendations.take(1)
                 }).forEach { recommendation ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -3601,7 +3704,8 @@ private fun ParentAiRecommendationsCard(
                 }
             }
             if (
-                state.parentAiRecommendations.size > 1 &&
+                !showAllRecommendations &&
+                recommendations.size > 1 &&
                 state.selectedChild != null &&
                 !state.parentHabitPausedByConsent &&
                 !state.parentAiDisabled
@@ -3613,7 +3717,7 @@ private fun ParentAiRecommendationsCard(
                         if (recommendationsExpanded) {
                             "Show fewer suggestions"
                         } else {
-                            "Show all suggestions (${state.parentAiRecommendations.size})"
+                            "Show all suggestions (${recommendations.size})"
                         },
                     )
                 }

@@ -51,6 +51,14 @@ def _csv_safe(value: object) -> str:
     return text
 
 
+def _top_app_totals(rows: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    totals: dict[str, int] = {}
+    for app_name, duration_mins in rows:
+        if duration_mins > 0:
+            totals[app_name] = totals.get(app_name, 0) + duration_mins
+    return sorted(totals.items(), key=lambda item: (-item[1], item[0].casefold()))[:3]
+
+
 def _has_consent(
     session: Session,
     child_user_id: int,
@@ -244,7 +252,11 @@ def get_weekly_report(
         ]
         usage_rows = (
             session.exec(
-                select(UsageLog.category, UsageLog.duration_mins).where(
+                select(
+                    UsageLog.category,
+                    UsageLog.duration_mins,
+                    UsageLog.app_name,
+                ).where(
                     UsageLog.device_id.in_(device_ids),  # type: ignore[attr-defined]
                     UsageLog.recorded_at >= window_start,
                 )
@@ -252,7 +264,9 @@ def get_weekly_report(
             if device_ids
             else []
         )
-        study, ent, other, focus_score = habit_breakdown(usage_rows)
+        study, ent, other, focus_score = habit_breakdown(
+            [(category, duration) for category, duration, _ in usage_rows]
+        )
         total = study + ent + other
         rows.extend(
             [
@@ -262,6 +276,13 @@ def get_weekly_report(
                 ("Usage", "Other time", f"{other} min"),
                 ("Usage", "Focus score", f"{focus_score}/100"),
             ]
+        )
+        top_apps = _top_app_totals(
+            [(app_name, duration) for _, duration, app_name in usage_rows]
+        )
+        rows.extend(
+            ("Top apps", app_name, f"{duration} min")
+            for app_name, duration in top_apps
         )
         anon_metrics.update(
             {
