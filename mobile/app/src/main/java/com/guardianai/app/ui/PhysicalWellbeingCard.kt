@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -14,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.guardianai.app.data.PhysicalWellbeingGuard
 import com.guardianai.app.sync.PhysicalWellbeingMonitor
@@ -54,18 +56,21 @@ fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
             )
             PhysicalWellbeingToggle(
                 "Charging / overheat",
+                "Notifies if the battery gets too hot while charging.",
                 state.enabledGuards.contains(PhysicalWellbeingGuard.CHARGING_OVERHEAT),
             ) {
                 monitor.setEnabled(PhysicalWellbeingGuard.CHARGING_OVERHEAT, it)
             }
             PhysicalWellbeingToggle(
                 "Walking detection",
+                "Notifies after sustained walking is detected.",
                 state.enabledGuards.contains(PhysicalWellbeingGuard.WALKING),
             ) {
                 monitor.setEnabled(PhysicalWellbeingGuard.WALKING, it)
             }
             PhysicalWellbeingToggle(
                 "Dark-room light",
+                "Checks for low light while the screen is in use.",
                 state.enabledGuards.contains(PhysicalWellbeingGuard.DARK_ROOM),
             ) {
                 monitor.setEnabled(PhysicalWellbeingGuard.DARK_ROOM, it)
@@ -73,6 +78,7 @@ fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
             val remindersEnabled = REMINDER_GUARDS.all(state.enabledGuards::contains)
             PhysicalWellbeingToggle(
                 "Eye-rest + water breaks",
+                "Gentle screen-rest and hydration reminders.",
                 remindersEnabled,
                 monitor::setReminderGroupEnabled,
             )
@@ -99,6 +105,7 @@ fun PhysicalWellbeingCard(monitor: PhysicalWellbeingMonitor?) {
 @Composable
 private fun PhysicalWellbeingToggle(
     label: String,
+    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -107,8 +114,27 @@ private fun PhysicalWellbeingToggle(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Column(
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF0F766E),
+                checkedBorderColor = Color(0xFF0F766E),
+            ),
+        )
     }
 }
 

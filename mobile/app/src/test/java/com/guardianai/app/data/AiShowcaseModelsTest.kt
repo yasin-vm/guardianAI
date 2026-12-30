@@ -118,7 +118,7 @@ class AiShowcaseModelsTest {
         assertEquals("keyword_rules", notificationWithoutLayer.screening_layer)
         assertEquals("ML (IsolationForest)", detectionMethodLabel("isolation_forest"))
         assertEquals("14-day baseline", detectionMethodLabel("statistical_baseline"))
-        assertEquals("Gemini Flash", studyPlanSourceLabel("gemini"))
+        assertEquals("AI Plan", studyPlanSourceLabel("gemini"))
         assertEquals("Built-in planner", studyPlanSourceLabel("rule_fallback"))
     }
 

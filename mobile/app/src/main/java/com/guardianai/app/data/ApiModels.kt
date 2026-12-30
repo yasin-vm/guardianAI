@@ -899,7 +899,7 @@ fun detectionMethodLabel(method: String): String =
     if (method == "isolation_forest") "ML (IsolationForest)" else "14-day baseline"
 
 fun studyPlanSourceLabel(source: String): String =
-    if (source == "gemini") "Gemini Flash" else "Built-in planner"
+    if (source == "gemini") "AI Plan" else "Built-in planner"
 
 @Serializable
 data class FlaggedNotificationDto(

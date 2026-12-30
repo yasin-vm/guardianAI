@@ -46,7 +46,7 @@ object InstalledAppCatalog {
                 InstalledAppDto(
                     package_name = it.packageName,
                     app_name = it.appName.trim(),
-                    category = categoryFor(it.categoryCode),
+                    category = categoryFor(it.packageName, it.categoryCode),
                 )
             }
             .sortedWith(
@@ -64,4 +64,23 @@ object InstalledAppCatalog {
         ApplicationInfo.CATEGORY_VIDEO -> "entertainment"
         else -> "other"
     }
+
+    internal fun categoryFor(packageName: String, category: Int): String =
+        if (packageName.lowercase() in BROWSER_PACKAGES) {
+            "browser"
+        } else {
+            categoryFor(category)
+        }
+
+    private val BROWSER_PACKAGES = setOf(
+        "com.android.chrome",
+        "com.google.android.chrome",
+        "org.mozilla.firefox",
+        "com.microsoft.emmx",
+        "com.brave.browser",
+        "com.sec.android.app.sbrowser",
+        "com.opera.browser",
+        "com.opera.mini.native",
+        "com.duckduckgo.mobile.android",
+    )
 }

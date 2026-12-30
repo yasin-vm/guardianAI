@@ -109,6 +109,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
 import java.io.IOException
+import kotlin.math.roundToInt
 import com.guardianai.app.data.AlertRefreshSignal
 import com.guardianai.app.sync.GuardianMessagingService
 import com.guardianai.app.sync.SosAlarmPlayer
@@ -2243,7 +2244,7 @@ private fun ParentDashboard(
                         id = "p-a-${item.generatedAt}",
                         isUser = false,
                         text = item.answer,
-                        badge = if (item.source == "gemini") "Gemini AI" else "Fallback",
+                        badge = if (item.source == "gemini") "AI Assistant" else "Fallback",
                         rulePlanChildUserId = item.childUserId,
                         proposedRules = item.proposedRules,
                         rulePlanStatus = item.rulePlanStatus,
@@ -2685,6 +2686,39 @@ private fun ParentAppUsageHeroCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
+            }
+            if (usage != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Unlocks today",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            usage.unlock_count_today?.toString() ?: "—",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    usage.unlock_count_avg_14d?.let { average ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "14-day avg",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "avg ${average.roundToInt()}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
             val activeAppLabel = activeApp?.app_name?.ifBlank { activeApp.package_name }
             val currentAppStatus = when {
@@ -3276,7 +3310,7 @@ private fun ParentAiAssistantCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             StatusPill(
-                                label = if (response.source == "gemini") "Gemini AI" else "Fallback",
+                                label = if (response.source == "gemini") "AI Assistant" else "Fallback",
                                 active = response.source == "gemini",
                             )
                         }
@@ -4294,6 +4328,7 @@ private fun LocationDashboardCard(
             GuardianMapCard(
                 liveDevices = devices,
                 geofences = state.selectedChildGeofences,
+                childName = state.selectedChild?.name ?: "Child",
                 historyEntries = if (!state.locationPausedByConsent && showHistory) {
                     state.locationHistory?.entries.orEmpty()
                 } else {

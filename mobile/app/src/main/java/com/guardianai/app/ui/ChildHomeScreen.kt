@@ -335,7 +335,7 @@ fun ChildHomeScreen(
                     Column {
                         Text(if (isKidsTier) "Kids Mode" else "Child wellbeing")
                         Text(
-                            state.session?.name.orEmpty(),
+                            "Child mode · ${state.session?.name?.takeIf(String::isNotBlank) ?: "Family"}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1038,7 +1038,7 @@ private fun StudyHubScreen(
                 isUser = msg.role.equals("user", ignoreCase = true),
                 text = msg.text,
                 badge = if (msg.role.equals("assistant", ignoreCase = true)) {
-                    if (msg.aiSource == "gemini") "Gemini AI" else "Study Buddy"
+                    if (msg.aiSource == "gemini") "AI Assistant" else "Study Buddy"
                 } else {
                     null
                 },
@@ -1938,6 +1938,13 @@ private fun PrivateStudyPlanCard(state: GuardianUiState) {
                         note,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (plan.blocks.isNotEmpty()) {
+                    Text(
+                        "Tomorrow's suggested blocks:",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
                 plan.blocks.forEach { block ->

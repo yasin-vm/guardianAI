@@ -133,7 +133,7 @@ fun HabitForecastCard(state: GuardianUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 StatusPill(
-                    label = if (forecast.ai_source == "gemini") "Gemini AI" else "Trend Model",
+                    label = if (forecast.ai_source == "gemini") "AI Assistant" else "Trend Model",
                     active = forecast.ai_source == "gemini",
                 )
             }

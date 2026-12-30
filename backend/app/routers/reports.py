@@ -178,7 +178,7 @@ def _render_pdf(
     elements.append(Spacer(1, 16))
     elements.append(
         Paragraph(
-            f"AI Executive Summary ({'Gemini AI' if summary_source == 'gemini' else 'Built-in summary'})",
+            f"AI Executive Summary ({'AI Assistant' if summary_source == 'gemini' else 'Built-in summary'})",
             styles["Heading2"],
         )
     )

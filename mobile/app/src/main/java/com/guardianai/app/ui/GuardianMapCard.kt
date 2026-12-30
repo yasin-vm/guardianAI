@@ -1,6 +1,10 @@
 package com.guardianai.app.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.view.MotionEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,6 +87,41 @@ private fun zoneTargetPoint(zone: GeofenceDto): GeoPoint {
     return GeoPoint(zone.latitude, zone.longitude)
 }
 
+private fun childInitialBadge(context: android.content.Context, initial: Char): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = (42f * density).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val center = size / 2f
+    val radius = size * 0.46f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF0F766E.toInt()
+    }
+    canvas.drawCircle(center, center, radius, paint)
+    paint.apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    canvas.drawCircle(center, center, radius, paint)
+    paint.apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+        textAlign = Paint.Align.CENTER
+        textSize = 20f * density
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    canvas.drawText(
+        initial.toString(),
+        center,
+        center - (paint.ascent() + paint.descent()) / 2f,
+        paint,
+    )
+    return BitmapDrawable(context.resources, bitmap).apply {
+        setBounds(0, 0, size, size)
+    }
+}
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 fun GuardianMapCard(
@@ -90,9 +129,14 @@ fun GuardianMapCard(
     geofences: List<GeofenceDto>,
     historyEntries: List<LocationHistoryEntryDto>,
     historyPaused: Boolean,
+    childName: String = "Child",
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val childInitial = childName.trim().firstOrNull()?.uppercaseChar() ?: 'C'
+    val childMarkerIcon = remember(context, childInitial) {
+        childInitialBadge(context, childInitial)
+    }
     var initializedCenter by remember { mutableStateOf(false) }
     var activeZoneIndex by remember(geofences.size) { mutableIntStateOf(0) }
     val livePoint = liveDevices.firstNotNullOfOrNull { device ->
@@ -150,8 +194,10 @@ fun GuardianMapCard(
                         view.overlays.add(
                             Marker(view).apply {
                                 position = point
-                                title = "Child"
+                                title = childName.ifBlank { "Child" }
                                 snippet = "Live child location"
+                                setIcon(childMarkerIcon)
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                             },
                         )
                     }

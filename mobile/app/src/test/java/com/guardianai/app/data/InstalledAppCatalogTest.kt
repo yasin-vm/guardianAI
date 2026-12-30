@@ -53,4 +53,23 @@ class InstalledAppCatalogTest {
         )
         assertEquals("other", InstalledAppCatalog.categoryFor(ApplicationInfo.CATEGORY_UNDEFINED))
     }
+
+    @Test
+    fun browsersStayInBrowserCategoryEvenWhenAndroidMarksThemSocial() {
+        listOf(
+            "com.android.chrome",
+            "org.mozilla.firefox",
+            "com.microsoft.emmx",
+            "com.brave.browser",
+        ).forEach { packageName ->
+            assertEquals(
+                packageName,
+                "browser",
+                InstalledAppCatalog.categoryFor(
+                    packageName,
+                    ApplicationInfo.CATEGORY_SOCIAL,
+                ),
+            )
+        }
+    }
 }

@@ -24,6 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -262,6 +269,7 @@ private val appIconBitmapCache =
 fun AppIconAvatar(
     packageName: String,
     appName: String,
+    category: String = "other",
     size: androidx.compose.ui.unit.Dp = 36.dp,
 ) {
     val context = LocalContext.current.applicationContext
@@ -318,13 +326,35 @@ fun AppIconAvatar(
                 contentScale = ContentScale.Fit,
             )
         } ?: run {
-            Text(
-                appName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                color = fallbackTone,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+            Icon(
+                imageVector = fallbackAppIcon(packageName, appName, category),
+                contentDescription = "$appName app icon",
+                tint = fallbackTone,
             )
         }
+    }
+}
+
+private fun fallbackAppIcon(
+    packageName: String,
+    appName: String,
+    category: String,
+): ImageVector {
+    val identity = "$packageName $appName".lowercase(Locale.ROOT)
+    return when {
+        category.equals("game", ignoreCase = true) ||
+            "game" in identity -> Icons.Default.SportsEsports
+        category.equals("browser", ignoreCase = true) ||
+            listOf("chrome", "firefox", "edge", "brave", "browser", "opera")
+                .any(identity::contains) -> Icons.Default.Language
+        category.equals("social", ignoreCase = true) ||
+            listOf("whatsapp", "instagram", "telegram", "facebook", "snapchat", "tiktok")
+                .any(identity::contains) -> Icons.Default.People
+        category.equals("productivity", ignoreCase = true) ||
+            category.equals("study", ignoreCase = true) -> Icons.Default.School
+        "phone" in identity || "dialer" in identity || "incallui" in identity ->
+            Icons.Default.PhoneAndroid
+        else -> Icons.Default.WorkOutline
     }
 }
 
@@ -371,6 +401,7 @@ fun AppActivityRowCard(
                 AppIconAvatar(
                     packageName = packageName,
                     appName = displayAppName,
+                    category = category,
                     size = 40.dp,
                 )
                 Column(
