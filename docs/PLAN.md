@@ -402,14 +402,14 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * Update `THIRD_PARTY_NOTICES.md`; any dependency license not verified from
   package metadata is marked as unverified.
 
-### Planned Next
+### Conversational Ask AI Multi-Rule Proposals — Implemented; device test pending
 
-* Conversational `Ask AI` Multi-Rule Proposals: an inline chat card reads the
-  Parent's intent and consent-appropriate child app/usage context, then suggests
-  a reviewable bundle (for example, block entertainment while keeping Calculator
-  and WhatsApp available, plus Focus, Bedtime, and app-limit rules). Show
-  checkboxes and explicit `Approve & Apply` / `Dismiss` actions. Never change
-  rules automatically; every application requires explicit Parent approval.
+* Inline `Ask AI` proposals use the child's tracked apps, current policies, and
+  consent-available usage summary. The Parent can review checked-by-default
+  app blocks, allow rules, daily limits, and schedules, then explicitly choose
+  `Approve & Apply` or `Dismiss`. The ask endpoint never changes policies;
+  Android calls existing Parent APIs only after approval. Child-only Focus
+  Mode is not changed. Device validation remains pending.
 
 ### Future Work (Post-Submission)
 
@@ -424,6 +424,32 @@ Milestone 6: Uninstall Protection & On-Device Web Filter
 * LAST, rotate all 4 exposed secrets (Neon database password, Render
   `SECRET_KEY`, `GEMINI_API_KEY`, Firebase Admin key) and update strong
   passwords.
+
+### Live Device Test Matrix
+
+| Test | Status |
+|---|---|
+| Dark-room reminder | Tested |
+| `Preview reminder` | Tested |
+| Charging / ≥39°C overheat | Untested |
+| Walking while scrolling | Untested |
+| Eye-rest reminder | Untested |
+| Water break reminder | Untested |
+| SOS at home | Untested |
+| PaymentGuard return-to-app | Untested |
+| Study Buddy Gallery / Camera / Mic / TTS Stop | Untested |
+| Watchdog notification tap | Untested |
+| `Mark all read` | Untested |
+| Focus / Bedtime | Untested |
+| Web Filter / DNS | Untested |
+| Search Safety | Untested |
+| Geofence entry / exit | Untested |
+| Ask AI rule proposal approval | Untested |
+
+### Check / Optional
+
+* Today's location path/route trail on map: inspect whether consented history
+  is available for today and render an understandable trail when requested.
 
 #### Optional Milestone 13 Candidates — Not Implemented
 

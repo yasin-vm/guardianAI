@@ -45,6 +45,9 @@ import com.guardianai.app.data.PaymentDecisionRequest
 import com.guardianai.app.data.ParentAiAskRequest
 import com.guardianai.app.data.ParentAiAskResponse
 import com.guardianai.app.data.ParentAiHistoryItem
+import com.guardianai.app.data.ParentProposedRuleDto
+import com.guardianai.app.data.PolicyWriteRequest
+import com.guardianai.app.data.ScheduleWriteRequest
 import com.guardianai.app.data.HabitForecastDto
 import com.guardianai.app.data.PaymentGuardStore
 import com.guardianai.app.data.PaymentRuleUpdateRequest
@@ -78,7 +81,6 @@ import com.guardianai.app.data.LoginRequest
 import com.guardianai.app.data.PairDeviceRequest
 import com.guardianai.app.data.PairingCodeDto
 import com.guardianai.app.data.ParentInstalledAppDto
-import com.guardianai.app.data.PolicyWriteRequest
 import com.guardianai.app.data.AgeTierPolicyPresets
 import com.guardianai.app.data.RegisterRequest
 import com.guardianai.app.data.UsageAccess
@@ -1011,6 +1013,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                     answer = response.answer,
                     source = response.source,
                     generatedAt = response.generated_at,
+                    proposedRules = response.proposed_rules,
                 )
                 _state.update {
                     it.copy(
@@ -1028,6 +1031,171 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             }
+        }
+    }
+
+    fun applyParentAiRulePlan(
+        messageId: String,
+        childUserId: Int,
+        selectedRules: List<ParentProposedRuleDto>,
+    ) {
+        if (selectedRules.isEmpty()) return
+        val historyItem = _state.value.parentAiHistory.firstOrNull {
+            it.childUserId == childUserId && "p-a-${it.generatedAt}" == messageId
+        } ?: return
+        if (historyItem.rulePlanStatus in setOf("APPLYING", "APPLIED", "DISMISSED", "PARTIAL")) {
+            return
+        }
+        updateParentAiRulePlan(messageId, childUserId, "APPLYING", null)
+        viewModelScope.launch {
+            var appliedCount = 0
+            try {
+                val installedApps = container.api.getChildApps(childUserId)
+                val appsByPackage = installedApps.associateBy { it.package_name }
+                selectedRules.filter { it.action != "ADD_SCHEDULE" }.forEach { rule ->
+                    val packageName = rule.package_name
+                        ?: throw IllegalArgumentException("A proposed app rule is missing its package.")
+                    if (appsByPackage[packageName] == null) {
+                        throw IllegalStateException(
+                            "${rule.app_name ?: "An app"} is no longer in the child's installed app list.",
+                        )
+                    }
+                }
+
+                selectedRules.forEach { rule ->
+                    when (rule.action) {
+                        "BLOCK_APP", "ALLOW_APP", "SET_DAILY_LIMIT" -> {
+                            val packageName = rule.package_name
+                                ?: throw IllegalArgumentException("A proposed app rule is missing its package.")
+                            val app = appsByPackage[packageName]
+                                ?: throw IllegalStateException("A proposed app is no longer installed.")
+                            val blocked = when (rule.action) {
+                                "BLOCK_APP" -> true
+                                "ALLOW_APP" -> false
+                                else -> app.is_blocked
+                            }
+                            val limit = when (rule.action) {
+                                "BLOCK_APP", "ALLOW_APP" -> null
+                                else -> rule.time_limit_mins
+                                    ?: throw IllegalArgumentException("A daily limit value is missing.")
+                            }
+                            container.api.upsertPolicy(
+                                childUserId,
+                                PolicyWriteRequest(
+                                    package_name = packageName,
+                                    app_name = app.app_name,
+                                    time_limit_mins = limit,
+                                    is_blocked = blocked,
+                                ),
+                            )
+                        }
+                        "ADD_SCHEDULE" -> {
+                            container.api.createSchedule(
+                                childUserId,
+                                ScheduleWriteRequest(
+                                    schedule_type = rule.schedule_type
+                                        ?: throw IllegalArgumentException("A schedule type is missing."),
+                                    days_of_week = rule.days_of_week
+                                        ?: throw IllegalArgumentException("Schedule days are missing."),
+                                    start_time = rule.start_time
+                                        ?.take(5)
+                                        ?: throw IllegalArgumentException("Schedule start time is missing."),
+                                    end_time = rule.end_time
+                                        ?.take(5)
+                                        ?: throw IllegalArgumentException("Schedule end time is missing."),
+                                ),
+                            )
+                        }
+                        else -> throw IllegalArgumentException(
+                            "Unsupported proposed rule action: ${rule.action}",
+                        )
+                    }
+                    appliedCount += 1
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val failureStatus = if (appliedCount > 0) "PARTIAL" else "ERROR"
+                val detail = error.message?.take(180) ?: "The request failed."
+                updateParentAiRulePlan(
+                    messageId,
+                    childUserId,
+                    failureStatus,
+                    if (appliedCount > 0) {
+                        "$appliedCount of ${selectedRules.size} approved rules applied before failure: $detail"
+                    } else {
+                        "Nothing was applied. $detail"
+                    },
+                )
+                if (appliedCount > 0) {
+                    refreshRulesAfterAiProposal(childUserId, messageId, "PARTIAL")
+                }
+                return@launch
+            }
+
+            updateParentAiRulePlan(messageId, childUserId, "APPLIED", null)
+            refreshRulesAfterAiProposal(childUserId, messageId, "APPLIED")
+        }
+    }
+
+    fun dismissParentAiRulePlan(messageId: String) {
+        val item = _state.value.parentAiHistory.firstOrNull {
+            "p-a-${it.generatedAt}" == messageId
+        } ?: return
+        if (item.rulePlanStatus == "APPLYING" || item.rulePlanStatus == "APPLIED") return
+        updateParentAiRulePlan(messageId, item.childUserId, "DISMISSED", null)
+    }
+
+    private fun updateParentAiRulePlan(
+        messageId: String,
+        childUserId: Int,
+        status: String,
+        error: String?,
+    ) {
+        _state.update { current ->
+            current.copy(
+                parentAiHistory = current.parentAiHistory.map { item ->
+                    if (item.childUserId == childUserId && "p-a-${item.generatedAt}" == messageId) {
+                        item.copy(rulePlanStatus = status, rulePlanError = error)
+                    } else {
+                        item
+                    }
+                },
+            )
+        }
+    }
+
+    private suspend fun refreshRulesAfterAiProposal(
+        childUserId: Int,
+        messageId: String,
+        currentStatus: String,
+    ) {
+        try {
+            val policies = container.api.getChildPolicies(childUserId)
+            val schedules = container.api.getSchedules(childUserId)
+            val apps = container.api.getChildApps(childUserId)
+            _state.update { current ->
+                if (current.selectedChild?.id == childUserId) {
+                    current.copy(policies = policies, childSchedules = schedules, childApps = apps)
+                } else {
+                    current
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val detail = error.message?.take(160) ?: "refresh failed."
+            val prefix = if (currentStatus == "PARTIAL") {
+                "Some rules were applied."
+            } else {
+                "Rules were applied."
+            }
+            updateParentAiRulePlan(
+                messageId,
+                childUserId,
+                currentStatus,
+                "$prefix The latest rule list could not be refreshed: $detail",
+            )
         }
     }
 

@@ -2090,18 +2090,22 @@ private fun ParentDashboard(
             state.parentAiHistory
                 .filter { it.childUserId == selectedChild.id }
                 .reversed()
-                .flatMapIndexed { index, item ->
+                .flatMap { item ->
                     listOf(
                         ChatUiMessage(
-                            id = "p-u-$index-${item.generatedAt}",
+                            id = "p-u-${item.generatedAt}",
                             isUser = true,
                             text = item.question,
                         ),
                         ChatUiMessage(
-                            id = "p-a-$index-${item.generatedAt}",
+                            id = "p-a-${item.generatedAt}",
                             isUser = false,
                             text = item.answer.replace("**", ""),
                             badge = if (item.source == "gemini") "Gemini AI" else "Fallback",
+                            rulePlanChildUserId = selectedChild.id,
+                            proposedRules = item.proposedRules,
+                            rulePlanStatus = item.rulePlanStatus,
+                            rulePlanError = item.rulePlanError,
                         ),
                     )
                 }
@@ -2169,6 +2173,8 @@ private fun ParentDashboard(
                 },
                 quickPrompts = quickPrompts,
                 errorText = state.parentAiError,
+                onApproveRulePlan = viewModel::applyParentAiRulePlan,
+                onDismissRulePlan = viewModel::dismissParentAiRulePlan,
                 modifier = Modifier.weight(1f),
             )
         }

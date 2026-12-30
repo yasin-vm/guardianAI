@@ -1195,6 +1195,22 @@ data class ParentAiAskResponse(
     val mode: String,
     val source: String = "fallback",
     val generated_at: String = "",
+    val proposed_rules: List<ParentProposedRuleDto> = emptyList(),
+)
+
+@Serializable
+data class ParentProposedRuleDto(
+    val action: String,
+    val label: String,
+    val reason: String,
+    val package_name: String? = null,
+    val app_name: String? = null,
+    val time_limit_mins: Int? = null,
+    val name: String? = null,
+    val schedule_type: String? = null,
+    val start_time: String? = null,
+    val end_time: String? = null,
+    val days_of_week: List<Int>? = null,
 )
 
 data class ParentAiHistoryItem(
@@ -1204,6 +1220,9 @@ data class ParentAiHistoryItem(
     val answer: String,
     val source: String,
     val generatedAt: String,
+    val proposedRules: List<ParentProposedRuleDto> = emptyList(),
+    val rulePlanStatus: String = "PENDING",
+    val rulePlanError: String? = null,
 )
 
 @Serializable

@@ -1,6 +1,7 @@
 package com.guardianai.app.ui
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,27 +32,37 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.guardianai.app.data.ParentProposedRuleDto
 
 data class ChatUiMessage(
     val id: String,
     val isUser: Boolean,
     val text: String,
     val badge: String? = null,
+    val rulePlanChildUserId: Int? = null,
+    val proposedRules: List<ParentProposedRuleDto> = emptyList(),
+    val rulePlanStatus: String? = null,
+    val rulePlanError: String? = null,
 )
 
 /**
@@ -77,6 +88,8 @@ fun GuardianChatView(
     speakingMessageId: String? = null,
     onReadAloud: ((String, String) -> Unit)? = null,
     onStopReadAloud: (() -> Unit)? = null,
+    onApproveRulePlan: ((String, Int, List<ParentProposedRuleDto>) -> Unit)? = null,
+    onDismissRulePlan: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -154,6 +167,8 @@ fun GuardianChatView(
                             speakingMessageId = speakingMessageId,
                             onReadAloud = onReadAloud,
                             onStopReadAloud = onStopReadAloud,
+                            onApproveRulePlan = onApproveRulePlan,
+                            onDismissRulePlan = onDismissRulePlan,
                         )
                     }
                     if (loading) {
@@ -330,6 +345,8 @@ private fun ChatMessageBubble(
     speakingMessageId: String?,
     onReadAloud: ((String, String) -> Unit)?,
     onStopReadAloud: (() -> Unit)?,
+    onApproveRulePlan: ((String, Int, List<ParentProposedRuleDto>) -> Unit)?,
+    onDismissRulePlan: ((String) -> Unit)?,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -396,6 +413,123 @@ private fun ChatMessageBubble(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 6.dp),
                 )
+            }
+            if (message.proposedRules.isNotEmpty() &&
+                message.rulePlanChildUserId != null &&
+                onApproveRulePlan != null &&
+                onDismissRulePlan != null
+            ) {
+                ProposedRulePlanCard(
+                    message = message,
+                    onApprove = onApproveRulePlan,
+                    onDismiss = onDismissRulePlan,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProposedRulePlanCard(
+    message: ChatUiMessage,
+    onApprove: (String, Int, List<ParentProposedRuleDto>) -> Unit,
+    onDismiss: (String) -> Unit,
+) {
+    val selected = remember(message.id) {
+        mutableStateOf(message.proposedRules.indices.toSet())
+    }
+    val status = message.rulePlanStatus ?: "PENDING"
+    val finished = status in setOf("APPLIED", "DISMISSED", "PARTIAL")
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, top = 6.dp, end = 8.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "Proposed Rule Plan",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            message.proposedRules.forEachIndexed { index, rule ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (!finished && status != "APPLYING") {
+                                Modifier.clickable {
+                                    selected.value = if (index in selected.value) {
+                                        selected.value - index
+                                    } else {
+                                        selected.value + index
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = index in selected.value,
+                        onCheckedChange = null,
+                        enabled = !finished && status != "APPLYING",
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(rule.label, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            rule.reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (status == "APPLYING") {
+                Text("Applying approved rules…", style = MaterialTheme.typography.labelMedium)
+            } else if (status == "APPLIED") {
+                Text("Applied", style = MaterialTheme.typography.labelMedium)
+            } else if (status == "DISMISSED") {
+                Text("Dismissed", style = MaterialTheme.typography.labelMedium)
+            } else if (status == "PARTIAL") {
+                Text("Partially applied. Review current rules before making further changes.")
+            }
+            message.rulePlanError?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (!finished) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            onApprove(
+                                message.id,
+                                requireNotNull(message.rulePlanChildUserId),
+                                message.proposedRules.filterIndexed { index, _ ->
+                                    index in selected.value
+                                },
+                            )
+                        },
+                        enabled = selected.value.isNotEmpty() && status != "APPLYING",
+                    ) {
+                        Text("Approve & Apply (${selected.value.size})")
+                    }
+                    OutlinedButton(
+                        onClick = { onDismiss(message.id) },
+                        enabled = status != "APPLYING",
+                    ) {
+                        Text("Dismiss")
+                    }
+                }
             }
         }
     }

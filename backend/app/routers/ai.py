@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlmodel import Session, select
 
 from app.core.security import get_current_user, require_roles
@@ -20,7 +20,9 @@ from app.db.models import (
     Alert,
     AlertSeverity,
     AgeGroup,
+    AppRestrictionPolicy,
     AuditResult,
+    ChildInstalledApp,
     ConsentPermission,
     ConsentStatus,
     Device,
@@ -43,6 +45,8 @@ from app.services.ai_engine import (
     _gemini_notification_layer2,
     _gemini_study_chat_text,
     _gemini_study_plan,
+    _parent_ai_rule_proposals,
+    _parent_ai_rule_fallback,
     _log_gemini_payload,
     _minutes_bucket,
     analyze_habit_summary,
@@ -1264,6 +1268,53 @@ class ParentAiAskResponse(BaseModel):
     mode: str
     source: Literal["gemini", "fallback"]
     generated_at: str
+    proposed_rules: list["ParentProposedRule"] = Field(default_factory=list)
+
+
+class ParentProposedRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["BLOCK_APP", "ALLOW_APP", "SET_DAILY_LIMIT", "ADD_SCHEDULE"]
+    label: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=200)
+    package_name: str | None = None
+    app_name: str | None = None
+    time_limit_mins: int | None = Field(default=None, ge=0, le=1440)
+    name: str | None = Field(default=None, max_length=80)
+    schedule_type: Literal["BEDTIME", "SCHOOL", "CUSTOM"] | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    days_of_week: list[int] | None = Field(default=None, min_length=1, max_length=7)
+
+    @model_validator(mode="after")
+    def validate_action_fields(self) -> "ParentProposedRule":
+        if self.action in {"BLOCK_APP", "ALLOW_APP", "SET_DAILY_LIMIT"}:
+            if not self.package_name or not self.app_name:
+                raise ValueError("app actions require package_name and app_name")
+        if self.action == "SET_DAILY_LIMIT" and self.time_limit_mins is None:
+            raise ValueError("daily limit action requires time_limit_mins")
+        if self.action == "ADD_SCHEDULE":
+            if not all(
+                (
+                    self.name,
+                    self.schedule_type,
+                    self.start_time,
+                    self.end_time,
+                    self.days_of_week,
+                )
+            ):
+                raise ValueError("schedule action requires its schedule fields")
+            try:
+                start = time.fromisoformat(self.start_time or "")
+                end = time.fromisoformat(self.end_time or "")
+            except ValueError as error:
+                raise ValueError("schedule times must be valid") from error
+            if start == end:
+                raise ValueError("schedule start and end times must differ")
+            days = self.days_of_week or []
+            if any(day < 0 or day > 6 for day in days) or len(set(days)) != len(days):
+                raise ValueError("schedule days must be unique weekdays from 0 to 6")
+        return self
 
 
 def _has_child_consent(
@@ -1329,6 +1380,40 @@ def _parent_ai_fallback(
     )
 
 
+def _validated_parent_proposals(
+    raw_proposals: list[Any],
+    app_catalog: list[dict[str, Any]],
+    family_names: tuple[str, ...] = (),
+) -> list[ParentProposedRule]:
+    apps_by_package = {
+        app["package_name"]: app
+        for app in app_catalog
+        if isinstance(app.get("package_name"), str)
+    }
+    validated: list[ParentProposedRule] = []
+    for raw in raw_proposals:
+        try:
+            proposal = ParentProposedRule.model_validate(raw)
+        except ValidationError:
+            continue
+        if proposal.action != "ADD_SCHEDULE":
+            app = apps_by_package.get(proposal.package_name or "")
+            if app is None:
+                continue
+            updates = {"app_name": app["app_name"]}
+        else:
+            updates = {}
+        for field_name in ("label", "reason", "name"):
+            field_value = getattr(proposal, field_name)
+            if field_value:
+                updates[field_name] = scrub_pii(field_value, names=family_names)
+        proposal = proposal.model_copy(update=updates)
+        validated.append(proposal)
+        if len(validated) >= 12:
+            break
+    return validated
+
+
 @router.post("/parent/ask", response_model=ParentAiAskResponse)
 def ask_parent_ai(
     payload: ParentAiAskRequest,
@@ -1386,6 +1471,21 @@ def ask_parent_ai(
         "flagged_notifications_consent_granted": notif_ok,
     }
 
+    installed_apps = session.exec(
+        select(ChildInstalledApp).where(
+            ChildInstalledApp.family_id == current_user.family_id,
+            ChildInstalledApp.child_user_id == child.id,
+        )
+    ).all()
+    app_policies = session.exec(
+        select(AppRestrictionPolicy).where(
+            AppRestrictionPolicy.family_id == current_user.family_id,
+            AppRestrictionPolicy.child_user_id == child.id,
+        )
+    ).all()
+    policies_by_package = {policy.package_name: policy for policy in app_policies}
+    app_minutes_today: dict[str, int] = {}
+
     if usage_ok:
         today = habit_summary_date(0)
         device_ids = session.exec(
@@ -1396,13 +1496,24 @@ def ask_parent_ai(
             day_start = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
             day_end = day_start + timedelta(days=1)
             usage_rows = session.exec(
-                select(UsageLog.category, UsageLog.duration_mins).where(
+                select(
+                    UsageLog.package_name,
+                    UsageLog.category,
+                    UsageLog.duration_mins,
+                )
+                .where(
                     UsageLog.device_id.in_(valid_device_ids),  # type: ignore[attr-defined]
                     UsageLog.recorded_at >= day_start,
                     UsageLog.recorded_at < day_end,
                 )
             ).all()
-            study, ent, other, focus_score = habit_breakdown(usage_rows)
+            study, ent, other, focus_score = habit_breakdown(
+                [(row.category, row.duration_mins) for row in usage_rows]
+            )
+            for row in usage_rows:
+                app_minutes_today[row.package_name] = (
+                    app_minutes_today.get(row.package_name, 0) + row.duration_mins
+                )
             summary.update(
                 {
                     "study_mins": study,
@@ -1421,6 +1532,28 @@ def ask_parent_ai(
                     "anomaly_detected": bool(bio.get("anomaly_detected", False)),
                 }
             )
+
+    app_catalog: list[dict[str, Any]] = []
+    for app in sorted(
+        installed_apps,
+        key=lambda item: (item.app_name.casefold(), item.package_name),
+    )[:100]:
+        policy = policies_by_package.get(app.package_name)
+        app_summary: dict[str, Any] = {
+            "package_name": app.package_name,
+            "app_name": app.app_name,
+            "category": app.category,
+            "is_blocked": policy.is_blocked if policy is not None else False,
+            "time_limit_mins": (
+                policy.time_limit_mins if policy is not None else None
+            ),
+        }
+        if usage_ok:
+            app_summary["usage_today_mins"] = app_minutes_today.get(
+                app.package_name, 0
+            )
+        app_catalog.append(app_summary)
+    summary["tracked_apps"] = app_catalog
 
     if notif_ok:
         unacked_count = len(
@@ -1461,57 +1594,23 @@ def ask_parent_ai(
 
     generated_at = utcnow().isoformat()
     if is_ai_engine_enabled(session) and settings.gemini_api_key.strip():
-        _log_gemini_payload(
+        generated = _parent_ai_rule_proposals(
             session,
-            {
-                "task": "parent_ai_ask",
-                "mode": payload.mode,
-                "pii_scrubbed": True,
-                "model": settings.gemini_model,
-            },
+            question=prompt_text,
+            app_catalog=app_catalog,
+            context_summary=summary,
             child_user_id=child.id,
         )
-        system_prompt = (
-            "You are GuardianAI's calm, privacy-respecting parenting coach. "
-            "Use ONLY the anonymized consent-bounded summary below. "
-            "Never invent personal details, never reference GPS locations or phone numbers, "
-            "Reply concisely in 2–4 short sentences unless the user explicitly asks "
-            "for detailed steps. Answer off-topic or short follow-ups casually and briefly; "
-            "cite screen-time or alert numbers only when relevant to the parent's question."
-        )
-        envelope = {
-            "contents": [
-                {
-                    "parts": [
-                        {
-                            "text": (
-                                f"{system_prompt}\n"
-                                f"Mode: {payload.mode}\n"
-                                f"Summary: {json.dumps(summary)}\n"
-                                f"Parent question: {prompt_text}"
-                            )
-                        }
-                    ]
-                }
-            ],
-            "generationConfig": {"maxOutputTokens": 260, "temperature": 0.4},
-        }
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{settings.gemini_model}:generateContent"
-        )
-        try:
-            with httpx.Client(timeout=15.0) as client:
-                response = client.post(
-                    url,
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json=envelope,
-                )
-                response.raise_for_status()
-                answer = scrub_pii(
-                    _gemini_study_chat_text(response.json()),
-                    names=(child.name, current_user.name),
-                )
+        if generated is not None:
+            answer = scrub_pii(
+                generated["answer"],
+                names=(child.name, current_user.name),
+            )
+            proposals = _validated_parent_proposals(
+                generated["proposed_rules"],
+                app_catalog,
+                (child.name, current_user.name),
+            )
             record_audit_event(
                 session,
                 family_id=current_user.family_id,
@@ -1526,16 +1625,26 @@ def ask_parent_ai(
                 mode=payload.mode,
                 source="gemini",
                 generated_at=generated_at,
+                proposed_rules=proposals,
             )
-        except Exception:
-            pass
 
-    fallback = _parent_ai_fallback(payload.mode, summary)
+    generated_fallback = _parent_ai_rule_fallback(prompt_text, app_catalog)
+    proposals = _validated_parent_proposals(
+        generated_fallback["proposed_rules"],
+        app_catalog,
+        (child.name, current_user.name),
+    )
+    fallback = (
+        generated_fallback["answer"]
+        if proposals or payload.mode == "CUSTOM"
+        else _parent_ai_fallback(payload.mode, summary)
+    )
     return ParentAiAskResponse(
         answer=fallback,
         mode=payload.mode,
         source="fallback",
         generated_at=generated_at,
+        proposed_rules=proposals,
     )
 
 

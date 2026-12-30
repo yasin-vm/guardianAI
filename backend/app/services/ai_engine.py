@@ -873,6 +873,183 @@ def _gemini_parent_insight(
     return _strip_latex_and_markdown(scrub_pii(generated))[:500]
 
 
+def _parent_ai_rule_fallback(
+    question: str,
+    app_catalog: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Create conservative, deterministic proposals from explicit parent intent."""
+    normalized = question.casefold()
+    proposals: list[dict[str, Any]] = []
+    apps = app_catalog[:100]
+
+    if any(term in normalized for term in ("block", "restrict", "stop")) and any(
+        term in normalized for term in ("entertainment", "games", "gaming")
+    ):
+        for app in apps:
+            category = str(app.get("category", "")).casefold()
+            if any(term in category for term in ("entertainment", "game", "video")):
+                proposals.append(
+                    {
+                        "action": "BLOCK_APP",
+                        "package_name": app["package_name"],
+                        "app_name": app["app_name"],
+                        "label": f"Block {app['app_name']}",
+                        "reason": "Matches the requested entertainment restriction.",
+                    }
+                )
+
+    if any(term in normalized for term in ("keep", "allow", "leave available")):
+        for app in apps:
+            app_name = str(app.get("app_name", ""))
+            if app_name and app_name.casefold() in normalized:
+                proposals.append(
+                    {
+                        "action": "ALLOW_APP",
+                        "package_name": app["package_name"],
+                        "app_name": app_name,
+                        "label": f"Keep {app_name}",
+                        "reason": "Matches the app you asked to keep available.",
+                    }
+                )
+
+    limit_match = re.search(
+        r"\b(?:limit|cap)\b.{0,30}?\b(\d{1,4})\s*(?:minutes?|mins?)\b"
+        r"|\b(\d{1,4})\s*(?:minutes?|mins?)\s*(?:per|a)\s*day\b",
+        normalized,
+    )
+    if limit_match:
+        minutes = int(limit_match.group(1) or limit_match.group(2))
+        mentioned = [
+            app
+            for app in apps
+            if str(app.get("app_name", "")).casefold() in normalized
+        ]
+        for app in mentioned:
+            proposals.append(
+                {
+                    "action": "SET_DAILY_LIMIT",
+                    "package_name": app["package_name"],
+                    "app_name": app["app_name"],
+                    "time_limit_mins": minutes,
+                    "label": f"Limit {app['app_name']} · {minutes} min/day",
+                    "reason": "Matches the daily limit in your request.",
+                }
+            )
+
+    if "bedtime" in normalized:
+        proposals.append(
+            {
+                "action": "ADD_SCHEDULE",
+                "name": "Bedtime schedule",
+                "schedule_type": "BEDTIME",
+                "start_time": "21:00",
+                "end_time": "07:00",
+                "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+                "label": "Bedtime schedule · 9:00 PM–7:00 AM",
+                "reason": "Suggested default hours; review before applying.",
+            }
+        )
+
+    return {
+        "answer": (
+            "I prepared a deterministic draft from the apps and details you "
+            "mentioned. Review each item; nothing changes until you approve it."
+            if proposals
+            else "I can help plan app limits, blocks, and schedules. Tell me which "
+            "apps or routine you want to change; nothing changes without your approval."
+        ),
+        "proposed_rules": proposals[:12],
+    }
+
+
+def _parent_ai_rule_proposals(
+    session: Session,
+    *,
+    question: str,
+    app_catalog: list[dict[str, Any]],
+    context_summary: dict[str, Any],
+    child_user_id: int,
+) -> dict[str, Any] | None:
+    """Ask Gemini for a structured draft; never applies the proposed rules."""
+    metadata = {
+        "task": "parent_ai_rule_proposals",
+        "pii_scrubbed": True,
+        "app_count": len(app_catalog),
+        "model": settings.gemini_model,
+    }
+    _log_gemini_payload(session, metadata, child_user_id=child_user_id)
+    prompt = (
+        "You are GuardianAI's calm, privacy-respecting parenting coach. Reply as "
+        "JSON with exactly answer and proposed_rules keys. Honor the parent's "
+        "explicit conversational intent. Suggest only changes justified by that "
+        "request; never assume approval or say changes have been applied. Use only "
+        "the listed package names for BLOCK_APP, ALLOW_APP, and SET_DAILY_LIMIT. "
+        "Allowed action names are BLOCK_APP, ALLOW_APP, SET_DAILY_LIMIT, and "
+        "ADD_SCHEDULE. Use ADD_SCHEDULE only when a schedule is requested; fields are name, "
+        "schedule_type (BEDTIME|SCHOOL|CUSTOM), start_time, end_time, and "
+        "days_of_week (0=Monday through 6=Sunday). Action-specific fields also "
+        "include app_name, time_limit_mins, label, and a short reason. Do not "
+        "invent packages or include raw messages/chats. Example structure: "
+        '{"answer":"Draft for your review.","proposed_rules":['
+        '{"action":"BLOCK_APP","package_name":"com.example.video",'
+        '"app_name":"Video","label":"Block Video","reason":"Requested focus"}]}. '
+        f"Parent request: {question}\n"
+        f"Consent-bounded wellbeing and app summary: "
+        f"{json.dumps(context_summary, sort_keys=True)}\n"
+        f"Installed app catalog and current rule state: "
+        f"{json.dumps(app_catalog, sort_keys=True)}"
+    )
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent"
+    )
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                url,
+                headers={"x-goog-api-key": settings.gemini_api_key},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "maxOutputTokens": 700,
+                        "temperature": 0.2,
+                        "responseMimeType": "application/json",
+                    },
+                },
+            )
+            response.raise_for_status()
+            parts = response.json().get("candidates", [{}])[0].get(
+                "content", {}
+            ).get("parts", [])
+        generated = " ".join(
+            str(part.get("text", "")) for part in parts
+        ).strip()
+        if generated.startswith("```"):
+            generated = re.sub(r"^```(?:json)?\s*", "", generated, flags=re.I)
+            generated = re.sub(r"\s*```$", "", generated)
+        parsed = json.loads(generated)
+        if not isinstance(parsed, dict) or not isinstance(
+            parsed.get("proposed_rules", []), list
+        ):
+            return None
+        answer = str(parsed.get("answer", "")).strip()
+        if not answer:
+            return None
+        return {
+            "answer": answer[:1_000],
+            "proposed_rules": parsed.get("proposed_rules", [])[:20],
+        }
+    except (
+        httpx.HTTPError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        json.JSONDecodeError,
+    ):
+        return None
+
+
 def _habit_insight_is_fresh(insight: HabitInsight, now: datetime) -> bool:
     generated_at = insight.generated_at
     if generated_at.tzinfo is None:
