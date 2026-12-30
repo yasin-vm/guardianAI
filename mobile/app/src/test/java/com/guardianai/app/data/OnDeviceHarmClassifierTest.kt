@@ -46,6 +46,30 @@ class OnDeviceHarmClassifierTest {
     }
 
     @Test
+    fun uiChromeAndNonLatinBroadcastAreSafeForScreening() {
+        val nonMessageTexts = listOf(
+            "8:55 am",
+            "105 unread messages",
+            "Only admins can send messages",
+            "Today, 3:59 pm",
+            "ഇന്ന് രാത്രി മലയാളം റേഡിയോ വാർത്താ സംപ്രേഷണം കേൾക്കാം",
+        )
+
+        nonMessageTexts.forEach { text ->
+            val result = InScreenMlGuard.classifyForScreening(modelForRisk(0.99f), text)
+            assertEquals("$text should be treated as safe", HarmRiskTier.SAFE, result.riskTier)
+            assertFalse(result.shouldEscalate)
+        }
+
+        val oneMatchedToken = OnDeviceHarmClassifier.classifyWithModel(
+            modelForRisk(0.99f),
+            "hello",
+        )
+        assertEquals(HarmRiskTier.SAFE, oneMatchedToken.riskTier)
+        assertFalse(oneMatchedToken.shouldEscalate)
+    }
+
+    @Test
     fun classifiesAllFourHarmfulClasses() {
         val threat = OnDeviceHarmClassifier.classifyWithModel(
             model,
@@ -80,7 +104,7 @@ class OnDeviceHarmClassifierTest {
     fun routesByAggregateNonSafeProbability() {
         val safeDominantButBorderline = OnDeviceHarmClassifier.classifyWithModel(
             modelForRisk(0.40f),
-            "hello",
+            "hello friend",
         )
         assertEquals("safe", safeDominantButBorderline.label)
         assertEquals(HarmRiskTier.GRAY_ZONE, safeDominantButBorderline.riskTier)
@@ -103,8 +127,14 @@ class OnDeviceHarmClassifierTest {
             OnDeviceHarmClassifier.riskTierForProbability(0.55f),
         )
 
-        val safe = OnDeviceHarmClassifier.classifyWithModel(modelForRisk(0.34f), "hello")
-        val highRisk = OnDeviceHarmClassifier.classifyWithModel(modelForRisk(0.56f), "hello")
+        val safe = OnDeviceHarmClassifier.classifyWithModel(
+            modelForRisk(0.34f),
+            "hello friend",
+        )
+        val highRisk = OnDeviceHarmClassifier.classifyWithModel(
+            modelForRisk(0.56f),
+            "hello friend",
+        )
         assertEquals(HarmRiskTier.SAFE, safe.riskTier)
         assertFalse(safe.shouldEscalate)
         assertEquals(HarmRiskTier.HIGH_RISK, highRisk.riskTier)
@@ -120,9 +150,9 @@ class OnDeviceHarmClassifierTest {
         val probabilities = listOf(1.0 - risk, risk * 0.6, risk * 0.4)
         return HarmTextModel(
             classes = listOf("safe", "harassment", "grooming_pressure"),
-            vocab = mapOf("hello" to 0),
-            idf = listOf(1.0),
-            coef = listOf(listOf(0.0), listOf(0.0), listOf(0.0)),
+            vocab = mapOf("hello" to 0, "friend" to 1),
+            idf = listOf(1.0, 1.0),
+            coef = listOf(listOf(0.0, 0.0), listOf(0.0, 0.0), listOf(0.0, 0.0)),
             intercept = probabilities.map { ln(it) },
         )
     }

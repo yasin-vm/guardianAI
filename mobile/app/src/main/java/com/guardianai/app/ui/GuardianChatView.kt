@@ -2,6 +2,7 @@ package com.guardianai.app.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -49,6 +51,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -85,6 +90,8 @@ fun GuardianChatView(
     onVoiceInput: (() -> Unit)? = null,
     onPickImage: (() -> Unit)? = null,
     onTakePhoto: (() -> Unit)? = null,
+    pendingPhotoPreview: ImageBitmap? = null,
+    onRemovePendingPhoto: (() -> Unit)? = null,
     speakingMessageId: String? = null,
     onReadAloud: ((String, String) -> Unit)? = null,
     onStopReadAloud: (() -> Unit)? = null,
@@ -285,6 +292,42 @@ fun GuardianChatView(
                         }
                     }
                 }
+                pendingPhotoPreview?.let { preview ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Image(
+                                bitmap = preview,
+                                contentDescription = "Pending photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                            Text(
+                                "Photo attached · Add a question or tap Send",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (onRemovePendingPhoto != null) {
+                                IconButton(onClick = onRemovePendingPhoto) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Remove photo",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Bottom,
@@ -301,7 +344,7 @@ fun GuardianChatView(
                     )
                     IconButton(
                         onClick = onSend,
-                        enabled = draft.isNotBlank() && !loading,
+                        enabled = (draft.isNotBlank() || pendingPhotoPreview != null) && !loading,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,

@@ -4,3 +4,6 @@
 -keep class com.guardianai.app.**$$serializer { *; }
 
 -keep class com.guardianai.app.sync.GuardianMessagingService { *; }
+
+-keep,includedescriptorclasses class net.sqlcipher.** { *; }
+-keep,includedescriptorclasses interface net.sqlcipher.** { *; }

@@ -97,7 +97,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -151,7 +154,7 @@ private val childDestinations = listOf(
     ChildDestination("Usage", Icons.Default.BarChart),
     ChildDestination("Study", Icons.AutoMirrored.Filled.MenuBook),
     ChildDestination("Privacy", Icons.Default.PrivacyTip),
-    ChildDestination("Access Log", Icons.Default.History),
+    ChildDestination("Logs", Icons.Default.History),
     ChildDestination("Setup", Icons.Default.Settings),
 )
 
@@ -372,7 +375,14 @@ fun ChildHomeScreen(
                         selected = activeTab == index,
                         onClick = { selectedTab = index },
                         icon = { Icon(destination.icon, contentDescription = null) },
-                        label = { Text(destination.label) },
+                        label = {
+                            Text(
+                                destination.label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -453,6 +463,11 @@ fun ChildHomeScreen(
 
 private const val MAX_HOMEWORK_IMAGE_BYTES = 2 * 1024 * 1024
 private const val MAX_HOMEWORK_IMAGE_EDGE = 1024
+
+private data class PendingStudyPhoto(
+    val base64: String,
+    val thumbnail: ImageBitmap,
+)
 
 private fun compressHomeworkImage(
     contentResolver: ContentResolver,
@@ -898,6 +913,7 @@ private fun StudyHubScreen(
         var textToSpeech by remember { mutableStateOf<TextToSpeech?>(null) }
         var speakingMessageId by remember { mutableStateOf<String?>(null) }
         var requestedSpeechId by remember { mutableStateOf<String?>(null) }
+        var pendingStudyPhoto by remember { mutableStateOf<PendingStudyPhoto?>(null) }
         var cameraTempPath by rememberSaveable { mutableStateOf<String?>(null) }
         var cameraTempUri by rememberSaveable { mutableStateOf<String?>(null) }
         val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -959,10 +975,18 @@ private fun StudyHubScreen(
         fun uploadHomeworkPhoto(uri: Uri, temporaryFile: File? = null) {
             scope.launch {
                 try {
-                    val encodedImage = withContext(Dispatchers.IO) {
-                        compressHomeworkImage(context.contentResolver, uri)
+                    val pendingPhoto = withContext(Dispatchers.IO) {
+                        val encodedImage = compressHomeworkImage(context.contentResolver, uri)
+                        val jpeg = Base64.decode(encodedImage, Base64.NO_WRAP)
+                        val thumbnail = BitmapFactory.decodeByteArray(
+                            jpeg,
+                            0,
+                            jpeg.size,
+                            BitmapFactory.Options().apply { inSampleSize = 4 },
+                        ) ?: throw IOException("Couldn't preview that image.")
+                        PendingStudyPhoto(encodedImage, thumbnail.asImageBitmap())
                     }
-                    viewModel.sendStudyBuddyImage(encodedImage)
+                    pendingStudyPhoto = pendingPhoto
                 } catch (error: IOException) {
                     viewModel.reportStudyChatError(
                         error.message ?: "Couldn't read that image.",
@@ -1048,6 +1072,7 @@ private fun StudyHubScreen(
                             speakingMessageId = null
                             viewModel.clearStudyChat()
                             studyDraft = ""
+                            pendingStudyPhoto = null
                         },
                     ) {
                         Text("New topic")
@@ -1060,11 +1085,21 @@ private fun StudyHubScreen(
                 onDraftChange = { studyDraft = it.take(500) },
                 onSend = {
                     val trimmed = studyDraft.trim()
-                    if (trimmed.isNotEmpty()) {
+                    val pendingPhoto = pendingStudyPhoto
+                    if (pendingPhoto != null) {
+                        viewModel.sendStudyBuddyImage(
+                            pendingPhoto.base64,
+                            trimmed.takeIf(String::isNotEmpty),
+                        )
+                        pendingStudyPhoto = null
+                        studyDraft = ""
+                    } else if (trimmed.isNotEmpty()) {
                         viewModel.sendStudyChatMessage(trimmed)
                         studyDraft = ""
                     }
                 },
+                pendingPhotoPreview = pendingStudyPhoto?.thumbnail,
+                onRemovePendingPhoto = { pendingStudyPhoto = null },
                 loading = state.studyChatLoading,
                 placeholder = "Ask a question or write your try...",
                 emptyTitle = "Private Study Buddy",

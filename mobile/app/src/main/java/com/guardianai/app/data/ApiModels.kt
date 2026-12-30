@@ -852,6 +852,7 @@ data class StudyChatResponse(
 data class StudyBuddyImageRequest(
     val mime_type: String,
     val image_base64: String,
+    val prompt: String? = null,
 )
 
 @Serializable

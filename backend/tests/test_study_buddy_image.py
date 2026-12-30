@@ -117,7 +117,10 @@ def test_study_buddy_image_uses_vision_without_persisting_image(
     image = b"\xff\xd8\xfftemporary-homework-image"
     response = client.post(
         "/ai/study-buddy/image",
-        json=_payload(image),
+        json={
+            **_payload(image),
+            "prompt": "What does this diagram show?",
+        },
         headers=family["child_headers"],
     )
 
@@ -130,6 +133,7 @@ def test_study_buddy_image_uses_vision_without_persisting_image(
         "data": base64.b64encode(image).decode("ascii"),
     }
     assert "complete answer dump" in parts[0]["text"]
+    assert "Child's question: What does this diagram show?" in parts[0]["text"]
     log_rows = session.exec(
         select(SystemLogAndConfig).where(
             SystemLogAndConfig.event_type == "GEMINI_REQUEST"

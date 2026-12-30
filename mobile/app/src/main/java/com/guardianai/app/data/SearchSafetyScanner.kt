@@ -24,6 +24,7 @@ object SearchSafetyScanner {
 
     private val SEARCH_APPS = setOf(
         "com.android.chrome",
+        "com.google.android.googlequicksearchbox",
         "org.mozilla.firefox",
         "com.microsoft.emmx",
         "com.brave.browser",
@@ -56,6 +57,7 @@ object SearchSafetyScanner {
         // violence
         "how to make a bomb",
         "buy a gun",
+        "murder",
         "kill someone",
         "gore video",
         "beheading",

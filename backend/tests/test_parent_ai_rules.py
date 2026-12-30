@@ -249,3 +249,43 @@ def test_parent_ask_has_deterministic_rule_fallback_without_gemini(
         "WhatsApp",
     ]
     assert session.exec(select(AppRestrictionPolicy)).all() == []
+
+
+def test_parent_ask_fallback_blocks_catalog_game_for_singular_game_intent(
+    client: TestClient,
+    session: Session,
+    monkeypatch,
+) -> None:
+    family = _create_family(client, "askgamefallback")
+    child = session.get(User, family["child_id"])
+    assert child is not None and child.family_id is not None
+    session.add(
+        ChildInstalledApp(
+            family_id=child.family_id,
+            child_user_id=child.id,
+            package_name="com.example.puzzle",
+            app_name="Puzzle Game",
+            category="game",
+        )
+    )
+    session.commit()
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    response = client.post(
+        "/ai/parent/ask",
+        json={
+            "child_user_id": family["child_id"],
+            "question": "he is playing game, block those app",
+            "mode": "CUSTOM",
+        },
+        headers=family["parent_headers"],
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["source"] == "fallback"
+    assert [
+        (rule["action"], rule["package_name"])
+        for rule in body["proposed_rules"]
+    ] == [("BLOCK_APP", "com.example.puzzle")]
+    assert session.exec(select(AppRestrictionPolicy)).all() == []

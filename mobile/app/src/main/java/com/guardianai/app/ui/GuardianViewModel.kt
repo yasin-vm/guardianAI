@@ -2602,7 +2602,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun sendStudyBuddyImage(imageBase64: String) {
+    fun sendStudyBuddyImage(imageBase64: String, prompt: String? = null) {
             val current = _state.value
             val session = current.session?.takeIf { it.role == UserRole.CHILD } ?: return
             if (current.studyChatLoading) return
@@ -2616,7 +2616,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             val userMessage = StudyChatMessage(
                 id = nextStudyChatMessageId++,
                 role = "user",
-                text = "Photo",
+                text = prompt?.trim()?.takeIf(String::isNotEmpty)?.let { "Photo: $it" } ?: "Photo",
             )
             _state.update {
                 it.copy(
@@ -2633,6 +2633,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                         StudyBuddyImageRequest(
                             mime_type = "image/jpeg",
                             image_base64 = imageBase64,
+                            prompt = prompt?.trim()?.takeIf(String::isNotEmpty),
                         ),
                     )
                     val assistantMessage = StudyChatMessage(

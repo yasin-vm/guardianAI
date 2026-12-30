@@ -100,9 +100,11 @@ object OnDeviceHarmClassifier {
 
         // Build unigram + bigram term counts matching sklearn ngram_range=(1, 2)
         val counts = HashMap<Int, Int>(tokens.size * 2)
+        val matchedUnigramTokens = HashSet<Int>()
         for (i in tokens.indices) {
             model.vocab[tokens[i]]?.let { idx ->
                 counts[idx] = (counts[idx] ?: 0) + 1
+                matchedUnigramTokens.add(idx)
             }
             if (i + 1 < tokens.size) {
                 val bigram = "${tokens[i]} ${tokens[i + 1]}"
@@ -112,7 +114,7 @@ object OnDeviceHarmClassifier {
             }
         }
 
-        if (counts.isEmpty()) {
+        if (counts.isEmpty() || matchedUnigramTokens.size < 2) {
             return safeClassification()
         }
 
@@ -191,7 +193,7 @@ object OnDeviceHarmClassifier {
         return SUBTLE_HARASSMENT_CUES.any(normalized::contains)
     }
 
-    private fun safeClassification() = MlClassification(
+    internal fun safeClassification() = MlClassification(
         label = "safe",
         confidence = 1f,
         riskProbability = 0f,

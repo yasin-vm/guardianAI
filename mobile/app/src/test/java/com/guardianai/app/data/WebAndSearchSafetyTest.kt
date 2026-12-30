@@ -24,6 +24,9 @@ class WebAndSearchSafetyTest {
     @Test
     fun searchScannerAllowlistAndQueryMatching() {
         assertTrue(SearchSafetyScanner.isAllowlistedSearchApp("com.android.chrome"))
+        assertTrue(
+            SearchSafetyScanner.isAllowlistedSearchApp("com.google.android.googlequicksearchbox"),
+        )
         assertTrue(SearchSafetyScanner.isAllowlistedSearchApp("com.google.android.youtube"))
         assertFalse(SearchSafetyScanner.isAllowlistedSearchApp("com.example.notes"))
 
@@ -36,5 +39,7 @@ class WebAndSearchSafetyTest {
         assertNotNull(
             SearchSafetyScanner.matchRiskQuery(listOf("want to die")),
         )
+        assertNotNull(SearchSafetyScanner.matchRiskQuery(listOf("murder")))
+        assertNull(SearchSafetyScanner.matchRiskQuery(listOf("math homework")))
     }
 }

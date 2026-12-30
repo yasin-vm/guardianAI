@@ -218,6 +218,21 @@ def screen_notification_preview(
     return False, None, None, 0.0, scrubbed_excerpt
 
 
+_NOTIFICATION_UI_CHROME_PATTERNS = (
+    re.compile(r"(?:today,\s*)?\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?", re.IGNORECASE),
+    re.compile(r"\d+\s+unread\s+messages?", re.IGNORECASE),
+    re.compile(r"only admins can send messages", re.IGNORECASE),
+    re.compile(r"typing(?:\.{1,3}|…)?", re.IGNORECASE),
+    re.compile(r"you,\s*\d+\s+others", re.IGNORECASE),
+    re.compile(r"count down your group(?:'|’)s top", re.IGNORECASE),
+)
+
+
+def is_notification_ui_chrome(text: str) -> bool:
+    normalized = re.sub(r"\s+", " ", text).strip()
+    return any(pattern.fullmatch(normalized) for pattern in _NOTIFICATION_UI_CHROME_PATTERNS)
+
+
 def is_ai_engine_enabled(session: Session) -> bool:
     config = session.get(SystemConfig, "ai_engine_enabled")
     config_enabled = config is None or config.value.strip().casefold() in {"true", "1", "yes", "on"}
@@ -533,7 +548,7 @@ def _gemini_study_chat(
             )
             response.raise_for_status()
             generated = _gemini_study_chat_text(response.json())
-        reply = _strip_latex_and_markdown(scrub_pii(generated, family_names))
+        reply = _strip_latex_and_markdown(scrub_pii(generated, names))
         if not reply:
             raise ValueError("Gemini returned no usable study-chat text")
         return " ".join(reply.split()[:150])
@@ -647,12 +662,15 @@ def study_buddy_image_reply(
     age_group: AgeGroup,
     image_bytes: bytes,
     mime_type: str,
+    prompt: str | None = None,
     family_names: Iterable[str] = (),
 ) -> str:
     """Ask Gemini for safe learning and general information about an image."""
     api_key = settings.gemini_api_key.strip()
     if not api_key or not is_ai_engine_enabled(session):
         raise ValueError("AI is disabled")
+    names = tuple(family_names)
+    child_question = scrub_pii((prompt or "").strip(), names=names)[:500]
     image_base64 = base64.b64encode(image_bytes).decode("ascii")
     _log_gemini_payload(
         session,
@@ -676,8 +694,12 @@ def study_buddy_image_reply(
         "If text is unclear, ask one short clarifying question. For medical or "
         "health-related images, provide general educational information only, "
         "clearly state that this is not a diagnosis, and recommend consulting a "
-        "parent or qualified doctor. Do not identify people or infer personal details."
+        "parent or qualified doctor. Do not identify people or infer personal details. "
+        "If the child gives a specific question, answer it in context; if no question "
+        "is supplied, briefly describe the image and offer one helpful observation."
     )
+    if child_question:
+        prompt += f"\nChild's question: {child_question}"
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"{settings.gemini_model}:generateContent"
@@ -883,7 +905,7 @@ def _parent_ai_rule_fallback(
     apps = app_catalog[:100]
 
     if any(term in normalized for term in ("block", "restrict", "stop")) and any(
-        term in normalized for term in ("entertainment", "games", "gaming")
+        term in normalized for term in ("entertainment", "game", "games", "gaming")
     ):
         for app in apps:
             category = str(app.get("category", "")).casefold()
@@ -1305,6 +1327,8 @@ def screen_and_store_notification(
     names = tuple(family_names)
     on_device_tier = ml_tier.casefold() if ml_tier else None
     excerpt = scrub_pii(raw_text, names)[:500]
+    if is_notification_ui_chrome(excerpt):
+        return None, "ui_chrome", False
     if child.id is not None:
         existing = _find_recent_notification_alert(session, child.id, excerpt)
         if existing is not None:
@@ -1314,18 +1338,42 @@ def screen_and_store_notification(
         source_app, raw_text, names
     )
     screening_layer = "keyword_rules"
-    if on_device_tier == "high":
-        flagged = True
-        severity = NotificationSeverity.HIGH
-        category = category or "on_device_ml_high_risk"
-        confidence = max(confidence, 0.55)
-        screening_layer = "on_device_ml_high_risk"
+    high_tier_needs_verification = on_device_tier == "high" and not (
+        flagged
+        and severity in {NotificationSeverity.MEDIUM, NotificationSeverity.HIGH}
+    )
+    if high_tier_needs_verification:
+        layer2 = None
+        if (
+            child.id is not None
+            and allow_gemini
+            and is_ai_engine_enabled(session)
+            and settings.gemini_api_key.strip()
+        ):
+            layer2 = _gemini_notification_layer2(
+                session,
+                child_user_id=child.id,
+                scrubbed_preview=excerpt,
+            )
+        if layer2 is not None:
+            severity, category, confidence = layer2
+            if severity == NotificationSeverity.LOW and category == "safe":
+                return None, "gemini_layer2", False
+            flagged = True
+            screening_layer = "gemini_layer2"
+        elif not flagged:
+            return None, "on_device_ml_unverified", False
     ambiguous_keyword = (
         flagged
         and severity == NotificationSeverity.LOW
         and category == "cyberbullying"
     )
-    if (not flagged or ambiguous_keyword) and child.id is not None and allow_gemini:
+    if (
+        on_device_tier != "high"
+        and (not flagged or ambiguous_keyword)
+        and child.id is not None
+        and allow_gemini
+    ):
         if (
             is_ai_engine_enabled(session)
             and settings.gemini_api_key.strip()

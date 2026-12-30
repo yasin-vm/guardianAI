@@ -42,6 +42,18 @@ object InScreenMlGuard {
     private val EMAIL_RE = Regex("[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+")
     private val PHONE_RE = Regex("\\b(?:\\+?91[\\s.-]?)?[6-9]\\d{9}\\b|\\b\\d{10,}\\b")
     private val URL_RE = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+    private val ALPHA_WORD_RE = Regex("[A-Za-z]+")
+    private val TIMESTAMP_RE = Regex(
+        "^(?:today,\\s*)?\\d{1,2}:\\d{2}(?:\\s*[ap]m)?$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val UI_CHROME_PATTERNS = listOf(
+        Regex("^\\d+\\s+unread\\s+messages?$", RegexOption.IGNORE_CASE),
+        Regex("^only admins can send messages\\.?$", RegexOption.IGNORE_CASE),
+        Regex("^typing(?:\\.{1,3}|…)?$", RegexOption.IGNORE_CASE),
+        Regex("^you,\\s*\\d+\\s+others$", RegexOption.IGNORE_CASE),
+        Regex("^count down your group(?:'|’)s top$", RegexOption.IGNORE_CASE),
+    )
 
     private val lastScanByPackage = ConcurrentHashMap<String, Long>()
     private val recentHashes = ConcurrentHashMap<String, Long>()
@@ -102,14 +114,14 @@ object InScreenMlGuard {
 
         val texts = extractVisibleTextSafely(rootNodeProvider())
         if (texts.isEmpty()) return
+        val model = OnDeviceHarmClassifier.ensureLoaded(context)
 
         var bestCleaned: String? = null
         var bestResult: MlClassification? = null
         var bestRank = -1
         for (raw in texts) {
             val cleaned = raw.trim()
-            if (cleaned.length < 4) continue
-            val result = OnDeviceHarmClassifier.classify(context, cleaned)
+            val result = classifyForScreening(model, cleaned)
             val hasSubtleCue = OnDeviceHarmClassifier.hasSubtleHarassmentCue(cleaned)
             if (result.riskTier == HarmRiskTier.SAFE && !hasSubtleCue) continue
 
@@ -161,6 +173,32 @@ object InScreenMlGuard {
                 Log.w(TAG, "ML escalation failed: ${it.javaClass.simpleName}")
             }
         }
+    }
+
+    internal fun classifyForScreening(
+        model: HarmTextModel?,
+        text: String,
+    ): MlClassification {
+        if (!isLikelyMessageText(text)) return OnDeviceHarmClassifier.safeClassification()
+        return model?.let { OnDeviceHarmClassifier.classifyWithModel(it, text) }
+            ?: OnDeviceHarmClassifier.safeClassification()
+    }
+
+    internal fun isLikelyMessageText(text: String): Boolean {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty() || TIMESTAMP_RE.matches(cleaned)) return false
+        if (UI_CHROME_PATTERNS.any { it.matches(cleaned) }) return false
+
+        val letters = cleaned.filter(Char::isLetter)
+        if (letters.length < 10 || ALPHA_WORD_RE.findAll(cleaned).count() < 3) return false
+
+        val latinLetters = letters.count {
+            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN
+        }
+        if (latinLetters < letters.length * 0.7) return false
+
+        val nonWhitespaceChars = cleaned.count { !it.isWhitespace() }
+        return nonWhitespaceChars > 0 && latinLetters >= nonWhitespaceChars * 0.4
     }
 
     private fun extractVisibleTextSafely(root: AccessibilityNodeInfo?): List<String> {

@@ -1784,7 +1784,11 @@ private fun FlaggedNotificationCard(
                     )
                 }
                 Text(
-                    "${alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase)} · " +
+                    "${if (alert.category.equals("on_device_ml_high_risk", ignoreCase = true)) {
+                        "Possible harmful message"
+                    } else {
+                        alert.category.replace('_', ' ').replaceFirstChar(Char::uppercase)
+                    }} · " +
                         "$confidencePercent% confidence",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -2371,6 +2375,12 @@ private fun ParentFocusSummaryCard(
             }?.name
         }
     }
+    val locationStatus = when {
+        locationDevice?.latest_lat == null || locationDevice.latest_lng == null -> ""
+        currentZone != null -> " · In $currentZone"
+        state.selectedChildGeofences.isEmpty() -> " · No zones set"
+        else -> " · Outside zones"
+    }
     val unreviewedCount = if (
         state.flaggedNotificationsPausedByConsent || state.selectedChild == null
     ) {
@@ -2456,8 +2466,7 @@ private fun ParentFocusSummaryCard(
                     val lastSeen = device.last_seen_at?.let(::formatLocalTimestamp)
                         ?: "not available"
                     Text(
-                        "$battery · Last seen $lastSeen" +
-                            (currentZone?.let { " · In $it" } ?: ""),
+                        "$battery · Last seen $lastSeen$locationStatus",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

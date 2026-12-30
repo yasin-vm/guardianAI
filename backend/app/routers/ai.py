@@ -213,6 +213,7 @@ class StudyBuddyImageWrite(BaseModel):
 
     mime_type: Literal["image/jpeg"]
     image_base64: str = Field(min_length=1, max_length=2_800_000)
+    prompt: str | None = Field(default=None, max_length=500)
 
 
 class StudyBuddyImageRead(BaseModel):
@@ -658,6 +659,7 @@ def post_study_buddy_image(
             age_group=current_user.age_group,
             image_bytes=image_bytes,
             mime_type=payload.mime_type,
+            prompt=payload.prompt,
             family_names=_family_names(session, current_user),
         )
     except ValueError as error:
@@ -1107,6 +1109,7 @@ _SEARCH_RISK_RULES: tuple[tuple[str, NotificationSeverity, tuple[str, ...]], ...
         "violence",
         NotificationSeverity.HIGH,
         (
+            "murder",
             "how to make a bomb",
             "buy a gun",
             "kill someone",
