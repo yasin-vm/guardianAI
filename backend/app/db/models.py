@@ -177,6 +177,12 @@ class User(SQLModel, table=True):
     setup_lock_enabled: bool = Field(
         default=False, sa_column_kwargs={"server_default": sa.false()}
     )
+    parent_share_location: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
+    parent_last_lat: float | None = Field(default=None)
+    parent_last_lng: float | None = Field(default=None)
+    parent_location_updated_at: datetime | None = Field(default=None, sa_type=DateTimeTZ)
     fcm_token: str | None = Field(default=None, max_length=4096)
     created_at: datetime = Field(default_factory=utcnow, sa_type=DateTimeTZ)
 

@@ -436,6 +436,26 @@ data class ChildMapDto(
     val child_user_id: Int,
     val devices: List<LocationDeviceDto> = emptyList(),
     val geofences: List<GeofenceDto> = emptyList(),
+    val parent_location: ParentLocationDto? = null,
+)
+
+@Serializable
+data class ParentLocationDto(
+    val lat: Double,
+    val lng: Double,
+    val updated_at: String,
+    val display_name: String,
+)
+
+@Serializable
+data class ParentLocationSharingDto(
+    val enabled: Boolean,
+)
+
+@Serializable
+data class ParentLocationReportRequest(
+    val lat: Double,
+    val lng: Double,
 )
 
 @Serializable

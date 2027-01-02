@@ -40,6 +40,9 @@ import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceUpdate
+import com.guardianai.app.data.ParentLocationDto
+import com.guardianai.app.data.ParentLocationReportRequest
+import com.guardianai.app.data.ParentLocationSharingDto
 import com.guardianai.app.data.FlaggedSearchesConsentStore
 import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.PaymentDecisionRequest
@@ -223,6 +226,8 @@ data class GuardianUiState(
     val childLocation: LiveLocationDto? = null,
     val childOwnMapLocation: LiveLocationDto? = null,
     val childOwnMapGeofences: List<GeofenceDto> = emptyList(),
+    val childOwnParentLocation: ParentLocationDto? = null,
+    val parentLocationSharing: Boolean = false,
     val policies: List<AppPolicyDto> = emptyList(),
     val ageGroup: String = "PRETEEN_11_14",
     val instantLocked: Boolean = false,
@@ -616,6 +621,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     ) {
         _state.update { it.copy(parentDashboardStale = it.childUsage != null) }
         val family = container.api.getFamily()
+        val parentLocationSharing = container.api.getParentLocationSharing().enabled
         val children = family.members.filter { it.role == UserRole.CHILD }
         val selected = _state.value.selectedChild
             ?.let { current -> children.firstOrNull { it.id == current.id } }
@@ -628,6 +634,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update {
             it.copy(
                 family = family,
+                parentLocationSharing = parentLocationSharing,
                 selectedChild = selected,
                 parentDashboardStale = it.parentDashboardStale && !selectedChildChanged,
                 selectedChildAgeGroup = selected?.age_group ?: "PRETEEN_11_14",
@@ -1796,7 +1803,48 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 childOwnMapLocation = LiveLocationDto(map.child_user_id, map.devices),
                 childOwnMapGeofences = map.geofences,
+                childOwnParentLocation = map.parent_location,
             )
+        }
+    }
+
+    fun setParentLocationSharing(enabled: Boolean) = runAction {
+        val response = container.api.setParentLocationSharing(
+            ParentLocationSharingDto(enabled = enabled),
+        )
+        _state.update {
+            it.copy(
+                parentLocationSharing = response.enabled,
+                message = if (response.enabled) {
+                    "Parent location sharing enabled."
+                } else {
+                    "Parent location sharing turned off."
+                },
+            )
+        }
+    }
+
+    fun reportParentLocationIfEnabled() {
+        if (!_state.value.parentLocationSharing ||
+            _state.value.session?.role != UserRole.PARENT
+        ) {
+            return
+        }
+        captureParentLocation { location ->
+            viewModelScope.launch {
+                runAction {
+                    if (!_state.value.parentLocationSharing) return@runAction
+                    container.api.reportParentLocation(
+                        ParentLocationReportRequest(
+                            lat = location.latitude,
+                            lng = location.longitude,
+                        ),
+                    )
+                    _state.update {
+                        it.copy(message = "Your location was shared with your paired child.")
+                    }
+                }
+            }
         }
     }
 

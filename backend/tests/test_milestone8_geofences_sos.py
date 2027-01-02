@@ -249,6 +249,74 @@ def test_child_map_read_is_limited_to_own_location_and_active_zones(
     ).status_code == 403
 
 
+def test_parent_location_sharing_is_opt_in_and_family_scoped(
+    client: TestClient,
+) -> None:
+    family = _family(client, "parentshare")
+    other_family = _family(client, "parentshareother")
+    own_map_url = f"/location/{family['child_id']}/map"
+
+    sharing = client.get(
+        "/location/parent/sharing",
+        headers=family["parent_headers"],
+    )
+    assert sharing.status_code == 200
+    assert sharing.json() == {"enabled": False}
+    assert client.get(
+        own_map_url,
+        headers=family["child_headers"],
+    ).json()["parent_location"] is None
+    assert client.post(
+        "/location/parent/report",
+        json={"lat": 37.4, "lng": -122.1},
+        headers=family["parent_headers"],
+    ).status_code == 403
+
+    assert client.put(
+        "/location/parent/sharing",
+        json={"enabled": True},
+        headers=family["parent_headers"],
+    ).json() == {"enabled": True}
+    report = client.post(
+        "/location/parent/report",
+        json={"lat": 37.4, "lng": -122.1},
+        headers=family["parent_headers"],
+    )
+    assert report.status_code == 200, report.text
+
+    own_map = client.get(own_map_url, headers=family["child_headers"])
+    assert own_map.status_code == 200, own_map.text
+    assert own_map.json()["parent_location"]["display_name"] == "Parent parentshare"
+    assert own_map.json()["parent_location"]["lat"] == 37.4
+    assert own_map.json()["parent_location"]["lng"] == -122.1
+    other_map = client.get(
+        f"/location/{other_family['child_id']}/map",
+        headers=other_family["child_headers"],
+    )
+    assert other_map.status_code == 200, other_map.text
+    assert other_map.json()["parent_location"] is None
+
+    assert client.put(
+        "/location/parent/sharing",
+        json={"enabled": False},
+        headers=family["parent_headers"],
+    ).json() == {"enabled": False}
+    assert client.get(
+        own_map_url,
+        headers=family["child_headers"],
+    ).json()["parent_location"] is None
+    assert client.put(
+        "/location/parent/sharing",
+        json={"enabled": True},
+        headers=family["child_headers"],
+    ).status_code == 403
+    assert client.post(
+        "/location/parent/report",
+        json={"lat": 37.4, "lng": -122.1},
+        headers=family["child_headers"],
+    ).status_code == 403
+
+
 def session_geofences(
     client: TestClient, headers: dict[str, str], child_user_id: int
 ) -> list[Any]:

@@ -574,7 +574,11 @@ private fun ChildMapScreen(state: GuardianUiState) {
         }
         item {
             Text(
-                "This map shows only your own location and saved zones. Parent live sharing isn't available yet.",
+                if (state.childOwnParentLocation != null) {
+                    "Your map shows your own location and zones, plus your parent's shared location."
+                } else {
+                    "This map shows your own location and saved zones. Parent location isn't available yet."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -587,6 +591,8 @@ private fun ChildMapScreen(state: GuardianUiState) {
                 historyPaused = false,
                 childName = state.session?.name ?: "Child",
                 emptyMessage = "No location has synced yet. Your saved zones are shown below when available.",
+                parentLocation = state.childOwnParentLocation,
+                showParentSharingStatus = true,
             )
         }
     }

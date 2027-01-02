@@ -32,6 +32,9 @@ import com.guardianai.app.data.SosPinSetRequest
 import com.guardianai.app.data.SosResolveRequest
 import com.guardianai.app.data.LiveLocationDto
 import com.guardianai.app.data.ChildMapDto
+import com.guardianai.app.data.ParentLocationDto
+import com.guardianai.app.data.ParentLocationReportRequest
+import com.guardianai.app.data.ParentLocationSharingDto
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceUpdate
@@ -245,6 +248,19 @@ interface ApiService {
 
     @GET("location/{childUserId}/map")
     suspend fun getChildMap(@Path("childUserId") childUserId: Int): ChildMapDto
+
+    @GET("location/parent/sharing")
+    suspend fun getParentLocationSharing(): ParentLocationSharingDto
+
+    @PUT("location/parent/sharing")
+    suspend fun setParentLocationSharing(
+        @Body request: ParentLocationSharingDto,
+    ): ParentLocationSharingDto
+
+    @POST("location/parent/report")
+    suspend fun reportParentLocation(
+        @Body request: ParentLocationReportRequest,
+    ): ParentLocationDto
 
     @POST("usage/sync")
     suspend fun syncUsage(@Body request: UsageSyncRequest): UsageSyncResponse

@@ -93,6 +93,30 @@ class LocationUpdateResponse(BaseModel):
     mock_gps_detected: bool = False
 
 
+class ParentLocationSharingWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
+
+
+class ParentLocationSharingResponse(BaseModel):
+    enabled: bool
+
+
+class ParentLocationRead(BaseModel):
+    lat: float
+    lng: float
+    updated_at: datetime
+    display_name: str
+
+
+class ParentLocationReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
 class GeofenceWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
 
@@ -154,6 +178,7 @@ class GeofenceRead(BaseModel):
 
 class ChildMapResponse(LiveLocationResponse):
     geofences: list[GeofenceRead]
+    parent_location: ParentLocationRead | None = None
 
 
 def _geofence_to_read(geofence: Geofence) -> GeofenceRead:
@@ -379,6 +404,27 @@ def get_child_own_map(
         )
         .order_by(Geofence.created_at.desc(), Geofence.id.desc())
     ).all()
+    parent_location = None
+    if current_user.family_id is not None:
+        parent = session.exec(
+            select(User)
+            .where(
+                User.family_id == current_user.family_id,
+                User.role == UserRole.PARENT,
+                User.parent_share_location.is_(True),
+                User.parent_last_lat.is_not(None),
+                User.parent_last_lng.is_not(None),
+                User.parent_location_updated_at.is_not(None),
+            )
+            .order_by(User.parent_location_updated_at.desc())
+        ).first()
+        if parent is not None:
+            parent_location = ParentLocationRead(
+                lat=parent.parent_last_lat,  # type: ignore[arg-type]
+                lng=parent.parent_last_lng,  # type: ignore[arg-type]
+                updated_at=parent.parent_location_updated_at,  # type: ignore[arg-type]
+                display_name=parent.name,
+            )
     return ChildMapResponse(
         child_user_id=current_user.id,
         devices=[
@@ -394,6 +440,65 @@ def get_child_own_map(
             if device.id is not None
         ],
         geofences=[_geofence_to_read(zone) for zone in geofences],
+        parent_location=parent_location,
+    )
+
+
+@router.get(
+    "/parent/sharing",
+    response_model=ParentLocationSharingResponse,
+)
+def get_parent_location_sharing(
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+) -> ParentLocationSharingResponse:
+    return ParentLocationSharingResponse(enabled=current_user.parent_share_location)
+
+
+@router.put(
+    "/parent/sharing",
+    response_model=ParentLocationSharingResponse,
+)
+def set_parent_location_sharing(
+    payload: ParentLocationSharingWrite,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> ParentLocationSharingResponse:
+    current_user.parent_share_location = payload.enabled
+    if not payload.enabled:
+        current_user.parent_last_lat = None
+        current_user.parent_last_lng = None
+        current_user.parent_location_updated_at = None
+    session.add(current_user)
+    session.commit()
+    session.refresh(current_user)
+    return ParentLocationSharingResponse(enabled=current_user.parent_share_location)
+
+
+@router.post(
+    "/parent/report",
+    response_model=ParentLocationRead,
+)
+def report_parent_location(
+    payload: ParentLocationReport,
+    current_user: User = Depends(require_roles(UserRole.PARENT)),
+    session: Session = Depends(get_session),
+) -> ParentLocationRead:
+    if not current_user.parent_share_location:
+        raise HTTPException(
+            status_code=403,
+            detail="Enable parent location sharing before reporting location",
+        )
+    current_user.parent_last_lat = payload.lat
+    current_user.parent_last_lng = payload.lng
+    current_user.parent_location_updated_at = utcnow()
+    session.add(current_user)
+    session.commit()
+    session.refresh(current_user)
+    return ParentLocationRead(
+        lat=payload.lat,
+        lng=payload.lng,
+        updated_at=current_user.parent_location_updated_at,  # type: ignore[arg-type]
+        display_name=current_user.name,
     )
 
 

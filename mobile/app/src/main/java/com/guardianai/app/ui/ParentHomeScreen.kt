@@ -1,11 +1,15 @@
 package com.guardianai.app.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.location.Geocoder
 import android.location.Location
 import android.net.Uri
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
@@ -100,6 +104,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,6 +148,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -2258,7 +2264,7 @@ private fun ParentSafetyTab(state: GuardianUiState, viewModel: GuardianViewModel
                 }
             }
             item {
-                LocationDashboardCard(state = state)
+                LocationDashboardCard(state = state, viewModel = viewModel)
             }
             item {
                 SafetyNetDashboardCard(
@@ -4596,8 +4602,30 @@ private fun UsageDashboardCard(
 @Composable
 private fun LocationDashboardCard(
     state: GuardianUiState,
+    viewModel: GuardianViewModel,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissions ->
+        if (permissions.values.any { it }) {
+            viewModel.setParentLocationSharing(true)
+        } else {
+            viewModel.showMessage("Location permission is needed to share your location.")
+        }
+    }
+    LaunchedEffect(lifecycleOwner, state.parentLocationSharing) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (state.parentLocationSharing) {
+                viewModel.reportParentLocationIfEnabled()
+                while (true) {
+                    delay(15 * 60 * 1000L)
+                    viewModel.reportParentLocationIfEnabled()
+                }
+            }
+        }
+    }
     var showHistory by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     var directionsError by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val devices = if (state.locationPausedByConsent) {
@@ -4650,6 +4678,69 @@ private fun LocationDashboardCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Share my location with child",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        if (state.parentLocationSharing) {
+                            "Your paired child can see your latest shared location."
+                        } else {
+                            "Off by default. Turn on only when you want to share."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = state.parentLocationSharing,
+                    onCheckedChange = { enabled ->
+                        if (!enabled) {
+                            viewModel.setParentLocationSharing(false)
+                        } else {
+                            val hasLocationPermission =
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                            if (hasLocationPermission) {
+                                viewModel.setParentLocationSharing(true)
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+            if (state.parentLocationSharing) {
+                TextButton(
+                    onClick = viewModel::reportParentLocationIfEnabled,
+                ) {
+                    Text("Refresh shared location")
+                }
+            }
+            state.geofenceLocationError?.let { error ->
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             GuardianMapCard(
                 liveDevices = devices,

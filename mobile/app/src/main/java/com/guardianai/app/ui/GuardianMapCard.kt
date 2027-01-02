@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -45,6 +46,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.LocationDeviceDto
 import com.guardianai.app.data.LocationHistoryEntryDto
+import com.guardianai.app.data.ParentLocationDto
 import com.guardianai.app.data.PolygonGeofenceHelper
 import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.ui.theme.GuardianCard
@@ -129,6 +131,41 @@ private fun childInitialBadge(context: android.content.Context, initial: Char): 
     }
 }
 
+private fun parentLocationBadge(context: android.content.Context): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val size = (42f * density).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val center = size / 2f
+    val radius = size * 0.46f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF3949AB.toInt()
+    }
+    canvas.drawCircle(center, center, radius, paint)
+    paint.apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    canvas.drawCircle(center, center, radius, paint)
+    paint.apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.FILL
+        textAlign = Paint.Align.CENTER
+        textSize = 20f * density
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    canvas.drawText(
+        "P",
+        center,
+        center - (paint.ascent() + paint.descent()) / 2f,
+        paint,
+    )
+    return BitmapDrawable(context.resources, bitmap).apply {
+        setBounds(0, 0, size, size)
+    }
+}
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 fun GuardianMapCard(
@@ -138,6 +175,8 @@ fun GuardianMapCard(
     historyPaused: Boolean,
     childName: String = "Child",
     emptyMessage: String? = null,
+    parentLocation: ParentLocationDto? = null,
+    showParentSharingStatus: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -145,6 +184,7 @@ fun GuardianMapCard(
     val childMarkerIcon = remember(context, childInitial) {
         childInitialBadge(context, childInitial)
     }
+    val parentMarkerIcon = remember(context) { parentLocationBadge(context) }
     var initializedCenter by remember { mutableStateOf(false) }
     var activeZoneIndex by remember(geofences.size) { mutableIntStateOf(0) }
     val locationDevice = liveDevices.firstOrNull { device ->
@@ -236,6 +276,10 @@ fun GuardianMapCard(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                border = BorderStroke(
+                    1.dp,
+                    GuardianPalette.Teal.copy(alpha = 0.18f),
+                ),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -262,6 +306,17 @@ fun GuardianMapCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (showParentSharingStatus) {
+                            Text(
+                                parentLocation?.let {
+                                    "Parent · updated ${formatLocalTimestamp(it.updated_at)}"
+                                } ?: "Parent location isn't available yet",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -284,10 +339,29 @@ fun GuardianMapCard(
                             },
                         )
                     }
+                    parentLocation
+                        ?.takeIf {
+                            it.lat.isFinite() && it.lat in -90.0..90.0 &&
+                                it.lng.isFinite() && it.lng in -180.0..180.0
+                        }
+                        ?.let { parent ->
+                            view.overlays.add(
+                                Marker(view).apply {
+                                    position = GeoPoint(parent.lat, parent.lng)
+                                    title = "Parent: ${parent.display_name}"
+                                    snippet = "Updated ${formatLocalTimestamp(parent.updated_at)}"
+                                    setIcon(parentMarkerIcon)
+                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                },
+                            )
+                        }
 
                     if (!initializedCenter) {
                         val initialPoint = livePoint
                             ?: geofences.firstOrNull()?.let(::zoneTargetPoint)
+                            ?: parentLocation?.let {
+                                GeoPoint(it.lat, it.lng)
+                            }
                         if (initialPoint != null) {
                             view.controller.setCenter(initialPoint)
                             initializedCenter = true
