@@ -9,7 +9,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlmodel import Session, select
 
-from app.core.security import ensure_utc, hash_password, require_roles, verify_password
+from app.core.security import (
+    ensure_utc,
+    get_current_user,
+    hash_password,
+    require_roles,
+    verify_password,
+)
 from app.db.models import (
     Alert,
     AlertSeverity,
@@ -144,6 +150,10 @@ class GeofenceRead(BaseModel):
     zone_type: Literal["SAFE", "RESTRICTED"] = "SAFE"
     polygon_points: list[list[float]] | None = None
     created_at: datetime
+
+
+class ChildMapResponse(LiveLocationResponse):
+    geofences: list[GeofenceRead]
 
 
 def _geofence_to_read(geofence: Geofence) -> GeofenceRead:
@@ -321,25 +331,70 @@ def update_geofence(
     ).first()
     if geofence is None:
         raise HTTPException(status_code=404, detail="Geofence not found")
+    raw_updates = payload.model_dump(exclude_unset=True)
     updates = {
         key: value
-        for key, value in payload.model_dump(exclude_unset=True).items()
+        for key, value in raw_updates.items()
         if value is not None
     }
-    if not updates:
+    if not updates and "polygon_points" not in raw_updates:
         raise HTTPException(status_code=422, detail="At least one field is required")
-    if "polygon_points" in updates:
-        polygon_points = updates.pop("polygon_points")
-        centroid_lat, centroid_lon = polygon_centroid(polygon_points)
-        geofence.latitude = centroid_lat
-        geofence.longitude = centroid_lon
-        geofence.polygon_points_json = json.dumps(polygon_points)
+    if "polygon_points" in raw_updates:
+        polygon_points = raw_updates["polygon_points"]
+        if polygon_points is None:
+            geofence.polygon_points_json = None
+        else:
+            centroid_lat, centroid_lon = polygon_centroid(polygon_points)
+            geofence.latitude = centroid_lat
+            geofence.longitude = centroid_lon
+            geofence.polygon_points_json = json.dumps(polygon_points)
+        updates.pop("polygon_points", None)
     for key, value in updates.items():
         setattr(geofence, key, value)
     session.add(geofence)
     session.commit()
     session.refresh(geofence)
     return _geofence_to_read(geofence)
+
+
+@router.get("/{child_user_id}/map", response_model=ChildMapResponse)
+def get_child_own_map(
+    child_user_id: int,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> ChildMapResponse:
+    if current_user.role != UserRole.CHILD or current_user.id != child_user_id:
+        raise HTTPException(status_code=403, detail="Only your own map is available")
+    assert current_user.id is not None
+    devices = session.exec(
+        select(Device)
+        .where(Device.child_user_id == current_user.id)
+        .order_by(Device.last_seen_at.desc().nulls_last())
+    ).all()
+    geofences = session.exec(
+        select(Geofence)
+        .where(
+            Geofence.child_user_id == current_user.id,
+            Geofence.is_active.is_(True),
+        )
+        .order_by(Geofence.created_at.desc(), Geofence.id.desc())
+    ).all()
+    return ChildMapResponse(
+        child_user_id=current_user.id,
+        devices=[
+            DeviceLocationRead(
+                device_id=device.id,
+                device_name=device.device_name,
+                latest_lat=device.latest_lat,
+                latest_lng=device.latest_lng,
+                battery_level=device.battery_level,
+                last_seen_at=device.last_seen_at,
+            )
+            for device in devices
+            if device.id is not None
+        ],
+        geofences=[_geofence_to_read(zone) for zone in geofences],
+    )
 
 
 @router.delete("/geofences/{geofence_id}", status_code=status.HTTP_204_NO_CONTENT)

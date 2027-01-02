@@ -121,6 +121,7 @@ import com.guardianai.app.data.isDuplicateSchedule
 import com.guardianai.app.data.scheduleDaysLabel
 import com.guardianai.app.data.GeofenceWrite
 import com.guardianai.app.data.GeofenceLocation
+import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.data.ParentInstalledAppDto
@@ -714,11 +715,15 @@ private enum class RuleEditorChoice {
 private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
+    var editingScheduleId by rememberSaveable(state.selectedChild?.id) {
+        mutableStateOf<Int?>(null)
+    }
     var scheduleType by rememberSaveable { mutableStateOf("BEDTIME") }
     var start by rememberSaveable { mutableStateOf("21:00") }
     var end by rememberSaveable { mutableStateOf("07:00") }
     var selectedDays by rememberSaveable { mutableStateOf(setOf(0, 1, 2, 3, 4)) }
     var allowed by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var scheduleEnabled by rememberSaveable { mutableStateOf(true) }
     val days = listOf("M", "T", "W", "T", "F", "S", "S")
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -728,7 +733,16 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                     Text("${state.childSchedules.count { it.enabled }} active schedule(s)", style = MaterialTheme.typography.bodySmall)
                 }
                 IconButton(onClick = { showInfo = true }) { Icon(Icons.Default.HelpOutline, contentDescription = "Schedule information") }
-                IconButton(onClick = { expanded = !expanded }) {
+                IconButton(onClick = {
+                    if (expanded) {
+                        expanded = false
+                        editingScheduleId = null
+                    } else {
+                        expanded = true
+                        editingScheduleId = null
+                        scheduleEnabled = true
+                    }
+                }) {
                     Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = if (expanded) "Collapse schedules" else "Expand schedules")
                 }
             }
@@ -772,6 +786,19 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                         label = { Text(if (schedule.enabled) "ON" else "OFF") },
                     )
                     TextButton(
+                        onClick = {
+                            editingScheduleId = schedule.id
+                            scheduleType = schedule.schedule_type
+                            start = schedule.start_time.take(5)
+                            end = schedule.end_time.take(5)
+                            selectedDays = schedule.days_of_week.toSet()
+                            allowed = schedule.allowed_packages.toSet()
+                            scheduleEnabled = schedule.enabled
+                            expanded = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Edit") }
+                    TextButton(
                         onClick = { viewModel.deleteChildSchedule(schedule) },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     ) { Text("Delete") }
@@ -782,7 +809,9 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
             val normalizedStart = if (start.length == 5) "$start:00" else start
             val normalizedEnd = if (end.length == 5) "$end:00" else end
             val isDuplicate = isDuplicateSchedule(
-                schedules = state.childSchedules,
+                schedules = state.childSchedules.filterNot {
+                    it.id == editingScheduleId
+                },
                 scheduleType = scheduleType,
                 daysOfWeek = selectedDays.toList(),
                 startTime = normalizedStart,
@@ -804,7 +833,9 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                         )
                     }
                 },
-                title = { Text("Create a schedule") },
+                title = {
+                    Text(if (editingScheduleId == null) "Create a schedule" else "Edit schedule")
+                },
                 text = {
                     Column(
                         modifier = Modifier
@@ -881,22 +912,40 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                                 Text(app.app_name)
                             }
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Schedule enabled", style = MaterialTheme.typography.labelMedium)
+                            Switch(
+                                checked = scheduleEnabled,
+                                onCheckedChange = { scheduleEnabled = it },
+                                colors = androidx.compose.material3.SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF0F766E),
+                                    checkedBorderColor = Color(0xFF0F766E),
+                                ),
+                            )
+                        }
                     }
                 },
                 confirmButton = {
                     Button(
                         onClick = {
-                            viewModel.createChildSchedule(
-                                com.guardianai.app.data.ScheduleWriteRequest(
-                                    schedule_type = scheduleType,
-                                    days_of_week = selectedDays.sorted(),
-                                    start_time = normalizedStart,
-                                    end_time = normalizedEnd,
-                                    enabled = true,
-                                    allowed_packages = allowed.toList(),
-                                ),
+                            val request = com.guardianai.app.data.ScheduleWriteRequest(
+                                schedule_type = scheduleType,
+                                days_of_week = selectedDays.sorted(),
+                                start_time = normalizedStart,
+                                end_time = normalizedEnd,
+                                enabled = scheduleEnabled,
+                                allowed_packages = allowed.toList(),
                             )
+                            editingScheduleId?.let { scheduleId ->
+                                viewModel.updateChildSchedule(scheduleId, request)
+                            } ?: viewModel.createChildSchedule(request)
                             expanded = false
+                            editingScheduleId = null
                         },
                         enabled = state.selectedChild != null &&
                             selectedDays.isNotEmpty() &&
@@ -907,7 +956,7 @@ private fun ScheduleManagerCard(state: GuardianUiState, viewModel: GuardianViewM
                             containerColor = Color(0xFF0F766E),
                         ),
                     ) {
-                        Text("Create schedule")
+                        Text(if (editingScheduleId == null) "Create schedule" else "Save schedule")
                     }
                 },
                 dismissButton = {
@@ -1300,11 +1349,16 @@ private fun ParentRulesScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                IconButton(onClick = openEditor) {
+                                TextButton(
+                                    onClick = openEditor,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
                                     Icon(
                                         Icons.Default.Tune,
-                                        contentDescription = "Edit ${app.app_name} rule",
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
                                     )
+                                    Text("Edit")
                                 }
                             }
                         }
@@ -2286,10 +2340,11 @@ private enum class ParentHomeSection {
     FORECAST,
     WEEKLY_REPORT,
     ASK_AI,
-    AI_INSIGHTS,
     FOCUS_SESSIONS,
     WEEKLY_GOALS,
 }
+
+internal const val FORECAST_AND_AI_TILE_LABEL = "Forecast & AI"
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2315,16 +2370,13 @@ private fun ParentDashboard(
         }
     }
 
-    var selectedAiTab by rememberSaveable(state.selectedChild?.id) { mutableStateOf("ASK") }
     var parentAiDraft by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var hiddenParentAiHistoryIds by remember(state.selectedChild?.id) {
         mutableStateOf(emptySet<String>())
     }
 
     val standaloneAskAi = activeSection == ParentHomeSection.ASK_AI
-    if (standaloneAskAi ||
-        (activeSection == ParentHomeSection.AI_INSIGHTS && selectedAiTab == "ASK")
-    ) {
+    if (standaloneAskAi) {
         val selectedChild = state.selectedChild
         val childHistory = if (selectedChild != null) {
             state.parentAiHistory.filter { it.childUserId == selectedChild.id }
@@ -2393,24 +2445,6 @@ private fun ParentDashboard(
                             },
                         ) {
                             Text("New chat")
-                        }
-                    }
-                }
-                if (!standaloneAskAi) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            "ASK" to "Ask AI",
-                            "FORECAST" to "7-Day Forecast",
-                            "REPORT" to "Weekly Report",
-                        ).forEach { (key, label) ->
-                            FilterChip(
-                                selected = selectedAiTab == key,
-                                onClick = { selectedAiTab = key },
-                                label = { Text(label) },
-                            )
                         }
                     }
                 }
@@ -2492,7 +2526,7 @@ private fun ParentDashboard(
                                 modifier = Modifier.weight(1f),
                             ) { activeSection = ParentHomeSection.APP_ACTIVITY }
                             ParentQuickAccessCard(
-                                label = "7-Day Forecast",
+                                label = FORECAST_AND_AI_TILE_LABEL,
                                 icon = Icons.Default.Schedule,
                                 modifier = Modifier.weight(1f),
                             ) { activeSection = ParentHomeSection.FORECAST }
@@ -2523,19 +2557,6 @@ private fun ParentDashboard(
                             onClick = { activeSection = ParentHomeSection.ASK_AI },
                         )
                     }
-                    val aiSubtitle = when {
-                        state.parentHabitPausedByConsent -> "Paused by child's privacy setting"
-                        state.parentAiDisabled -> "AI insights currently disabled"
-                        state.parentHabitInsight != null -> {
-                            val recs = state.parentAiRecommendations.size
-                            if (recs > 0) {
-                                "Focus score ${state.parentHabitInsight.focus_score}/100 · $recs suggestion${if (recs == 1) "" else "s"}"
-                            } else {
-                                "Focus score ${state.parentHabitInsight.focus_score}/100 · habits & biomarkers"
-                            }
-                        }
-                        else -> "Habits, biomarkers & suggested actions"
-                    }
                     val focusSummary = state.parentFocusSummary
                     val focusSubtitle = when {
                         focusSummary?.active_session != null -> "Active ${focusSummary.active_session.duration_mins} min focus session"
@@ -2546,15 +2567,6 @@ private fun ParentDashboard(
                     val goalsCount = state.weeklyGoals.size
                     val rulesCount = state.contractRules.size
                     val goalsSubtitle = "$goalsCount goal${if (goalsCount == 1) "" else "s"} · $rulesCount rule${if (rulesCount == 1) "" else "s"}"
-                    item {
-                        StudyHubRowCard(
-                            icon = Icons.Default.AutoAwesome,
-                            title = "AI Habits & Insights",
-                            subtitle = aiSubtitle,
-                            highlighted = true,
-                            onClick = { activeSection = ParentHomeSection.AI_INSIGHTS },
-                        )
-                    }
                     item {
                         StudyHubRowCard(
                             icon = Icons.Default.Timer,
@@ -2572,22 +2584,6 @@ private fun ParentDashboard(
                         )
                     }
                 }
-                ParentHomeSection.AI_INSIGHTS -> {
-                    item {
-                        StudyHubBackHeader("AI Habits & Insights") {
-                            activeSection = ParentHomeSection.OVERVIEW
-                        }
-                    }
-                    item { ParentFocusScoreCard(state) }
-                    item {
-                        ParentAiInsightsTabs(
-                            state = state,
-                            viewModel = viewModel,
-                            selectedAiTab = selectedAiTab,
-                            onSelectTab = { selectedAiTab = it },
-                        )
-                    }
-                }
                 ParentHomeSection.APP_ACTIVITY -> {
                     item {
                         StudyHubBackHeader("App Activity") {
@@ -2598,7 +2594,7 @@ private fun ParentDashboard(
                 }
                 ParentHomeSection.FORECAST -> {
                     item {
-                        StudyHubBackHeader("7-Day Forecast") {
+                        StudyHubBackHeader(FORECAST_AND_AI_TILE_LABEL) {
                             activeSection = ParentHomeSection.OVERVIEW
                         }
                     }
@@ -3056,9 +3052,9 @@ private fun ParentQuickAccessCard(
             }
             Text(
                 label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -3097,7 +3093,7 @@ private fun ParentFocusScoreCard(state: GuardianUiState) {
 }
 
 @Suppress("DEPRECATION")
-private fun resolveShortPlaceName(
+internal fun resolveShortPlaceName(
     context: android.content.Context,
     latitude: Double,
     longitude: Double,
@@ -3306,32 +3302,28 @@ private fun ParentForecastContent(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            FilterChip(
-                modifier = Modifier.weight(1f),
-                selected = selectedTab == "FORECAST",
-                onClick = { selectedTab = "FORECAST" },
-                label = {
-                    Text(
-                        "Forecast",
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                },
-            )
-            FilterChip(
-                modifier = Modifier.weight(1f),
-                selected = selectedTab == "SUGGESTIONS",
-                onClick = { selectedTab = "SUGGESTIONS" },
-                label = {
-                    Text(
-                        "Suggestions",
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                },
-            )
+            listOf(
+                "FORECAST" to "Forecast",
+                "HABITS" to "Habits",
+                "SUGGESTIONS" to "Suggestions",
+            ).forEach { (key, label) ->
+                FilterChip(
+                    modifier = Modifier.weight(1f),
+                    selected = selectedTab == key,
+                    onClick = { selectedTab = key },
+                    label = {
+                        Text(
+                            label,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                )
+            }
         }
         when (selectedTab) {
             "SUGGESTIONS" -> ParentAiRecommendationsCard(
@@ -3344,6 +3336,11 @@ private fun ParentForecastContent(
                     dismissedRecommendationIds = cleared.joinToString("\u001E")
                 },
             )
+            "HABITS" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ParentFocusScoreCard(state)
+                ParentAiInsightsCard(state)
+                ParentDigitalBiomarkersCard(state)
+            }
             else -> if (state.parentHabitForecast != null) {
                 HabitForecastCard(state)
             } else {
@@ -3966,10 +3963,12 @@ private fun SafetyNetDashboardCard(
     onValidationErrorChange: (String?) -> Unit,
 ) {
     var name by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
+    var editingZone by remember(state.selectedChild?.id) { mutableStateOf<GeofenceDto?>(null) }
     var latitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var longitude by rememberSaveable(state.selectedChild?.id) { mutableStateOf("") }
     var advancedCoordinates by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     var notifyOnExit by rememberSaveable(state.selectedChild?.id) { mutableStateOf(true) }
+    var notifyOnEntry by rememberSaveable(state.selectedChild?.id) { mutableStateOf(true) }
     var draftPolygonPoints by remember(state.selectedChild?.id) { mutableStateOf<List<List<Double>>?>(null) }
     var showZoneMapPicker by rememberSaveable(state.selectedChild?.id) { mutableStateOf(false) }
     val childLastLocation = if (state.locationPausedByConsent) {
@@ -4000,6 +3999,8 @@ private fun SafetyNetDashboardCard(
         longitude = ""
         advancedCoordinates = false
         notifyOnExit = true
+        notifyOnEntry = true
+        editingZone = null
         draftPolygonPoints = null
         onZoneTypeChange("SAFE")
         onDiameterTextChange("400")
@@ -4109,17 +4110,48 @@ private fun SafetyNetDashboardCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(
-                                onClick = { viewModel.deleteGeofence(zone.id) },
-                                enabled = !state.busy,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) { Text("Remove") }
+                            Column(horizontalAlignment = Alignment.End) {
+                                TextButton(
+                                    onClick = {
+                                        editingZone = zone
+                                        name = zone.name
+                                        latitude = String.format(Locale.US, "%.6f", zone.latitude)
+                                        longitude = String.format(Locale.US, "%.6f", zone.longitude)
+                                        onZoneTypeChange(zone.zone_type.uppercase())
+                                        notifyOnExit = zone.notify_on_exit
+                                        notifyOnEntry = zone.notify_on_entry
+                                        onDiameterTextChange((zone.radius_meters * 2).toString())
+                                        draftPolygonPoints = zone.polygon_points
+                                        viewModel.selectGeofenceLocation(
+                                            GeofenceLocation(
+                                                zone.name,
+                                                zone.latitude,
+                                                zone.longitude,
+                                            ),
+                                        )
+                                        onValidationErrorChange(null)
+                                        onAddingZoneChange(true)
+                                    },
+                                    enabled = !state.busy,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) { Text("Edit") }
+                                TextButton(
+                                    onClick = { viewModel.deleteGeofence(zone.id) },
+                                    enabled = !state.busy,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) { Text("Remove") }
+                            }
                         }
                     }
                 }
                 if (!addingZone) {
                     Button(
                         onClick = {
+                            editingZone = null
+                            name = ""
+                            notifyOnExit = true
+                            notifyOnEntry = true
+                            draftPolygonPoints = null
                             onValidationErrorChange(null)
                             onAddingZoneChange(true)
                         },
@@ -4128,9 +4160,14 @@ private fun SafetyNetDashboardCard(
                         Text("+ Add Zone")
                     }
                 } else {
-                    Dialog(onDismissRequest = resetDraftAndClose) {
+                    Dialog(
+                        onDismissRequest = resetDraftAndClose,
+                        properties = DialogProperties(usePlatformDefaultWidth = false),
+                    ) {
                         Surface(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth(0.95f)
+                                .heightIn(max = 680.dp),
                             shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 6.dp,
@@ -4159,7 +4196,11 @@ private fun SafetyNetDashboardCard(
                                         )
                                     }
                                     Text(
-                                        "Create a Safe or Restricted Zone",
+                                        if (editingZone == null) {
+                                            "Create a Safe or Restricted Zone"
+                                        } else {
+                                            "Edit ${editingZone?.name ?: "Zone"}"
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -4351,7 +4392,8 @@ private fun SafetyNetDashboardCard(
                         latitude = state.selectedGeofenceLocation?.latitude ?: Double.NaN,
                         longitude = state.selectedGeofenceLocation?.longitude ?: Double.NaN,
                         radius_meters = radiusMeters,
-                        notify_on_exit = if (zoneType == "SAFE") notifyOnExit else true,
+                        notify_on_entry = notifyOnEntry,
+                        notify_on_exit = notifyOnExit,
                         zone_type = zoneType,
                         polygon_points = draftPolygonPoints,
                     )
@@ -4367,7 +4409,9 @@ private fun SafetyNetDashboardCard(
                                     diameterText,
                                 )
                                 if (error == null && isValidGeofence(request)) {
-                                    viewModel.createGeofence(request)
+                                    editingZone?.let { zone ->
+                                        viewModel.updateGeofence(zone.id, request)
+                                    } ?: viewModel.createGeofence(request)
                                     resetDraftAndClose()
                                 } else {
                                     onValidationErrorChange(error)
@@ -4378,7 +4422,7 @@ private fun SafetyNetDashboardCard(
                                 containerColor = Color(0xFF0F766E),
                             ),
                         ) {
-                            Text("Save Zone")
+                            Text(if (editingZone == null) "Save Zone" else "Update Zone")
                         }
                         OutlinedButton(
                             onClick = resetDraftAndClose,

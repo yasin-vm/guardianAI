@@ -7,6 +7,11 @@ import org.junit.Test
 
 class ParentHomeScreenTest {
     @Test
+    fun parentHomeForecastTileUsesMergedForecastAndAiLabel() {
+        assertEquals("Forecast & AI", FORECAST_AND_AI_TILE_LABEL)
+    }
+
+    @Test
     fun notificationPackageIdsUseFriendlyAppNames() {
         assertEquals("WhatsApp", friendlyNotificationAppName("com.whatsapp"))
         assertEquals("Instagram", friendlyNotificationAppName("com.instagram.android"))

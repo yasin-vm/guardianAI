@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.location.Location
 import android.view.MotionEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,13 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,8 +46,11 @@ import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.LocationDeviceDto
 import com.guardianai.app.data.LocationHistoryEntryDto
 import com.guardianai.app.data.PolygonGeofenceHelper
+import com.guardianai.app.data.formatLocalTimestamp
 import com.guardianai.app.ui.theme.GuardianCard
 import com.guardianai.app.ui.theme.GuardianPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -130,6 +137,7 @@ fun GuardianMapCard(
     historyEntries: List<LocationHistoryEntryDto>,
     historyPaused: Boolean,
     childName: String = "Child",
+    emptyMessage: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -139,10 +147,52 @@ fun GuardianMapCard(
     }
     var initializedCenter by remember { mutableStateOf(false) }
     var activeZoneIndex by remember(geofences.size) { mutableIntStateOf(0) }
-    val livePoint = liveDevices.firstNotNullOfOrNull { device ->
+    val locationDevice = liveDevices.firstOrNull { device ->
         val lat = device.latest_lat
         val lng = device.latest_lng
-        if (lat != null && lng != null) GeoPoint(lat, lng) else null
+        lat != null && lng != null && lat.isFinite() && lng.isFinite() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0
+    }
+    val livePoint = locationDevice?.let {
+        GeoPoint(it.latest_lat!!, it.latest_lng!!)
+    }
+    var resolvedPlaceName by remember { mutableStateOf<String?>(null) }
+    var lastGeocodedPoint by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    LaunchedEffect(locationDevice?.latest_lat, locationDevice?.latest_lng) {
+        val latitude = locationDevice?.latest_lat
+        val longitude = locationDevice?.latest_lng
+        if (latitude == null || longitude == null) {
+            resolvedPlaceName = null
+            lastGeocodedPoint = null
+        } else {
+            val previous = lastGeocodedPoint
+            if (previous != null) {
+                val distance = FloatArray(1)
+                Location.distanceBetween(
+                    previous.first,
+                    previous.second,
+                    latitude,
+                    longitude,
+                    distance,
+                )
+                if (distance[0] < 200f) return@LaunchedEffect
+            }
+            resolvedPlaceName = withContext(Dispatchers.IO) {
+                resolveShortPlaceName(context.applicationContext, latitude, longitude)
+            }
+            lastGeocodedPoint = latitude to longitude
+        }
+    }
+    val currentZone = livePoint?.let { point ->
+        geofences.firstOrNull {
+            PolygonGeofenceHelper.containsPoint(point.latitude, point.longitude, it)
+        }
+    }
+    val locationLabel = when {
+        livePoint == null -> "Location unavailable"
+        !resolvedPlaceName.isNullOrBlank() -> resolvedPlaceName!!
+        currentZone != null -> "In ${currentZone.name}"
+        else -> "Outside zones"
     }
 
     val mapView = remember(context) {
@@ -182,10 +232,43 @@ fun GuardianMapCard(
 
     GuardianCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = GuardianPalette.Teal,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            locationLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        locationDevice?.last_seen_at?.let { lastSeen ->
+                            Text(
+                                "Last seen ${formatLocalTimestamp(lastSeen)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(240.dp),
+                    .height(320.dp),
                 factory = { mapView },
                 update = { view ->
                     view.overlays.clear()
@@ -271,6 +354,14 @@ fun GuardianMapCard(
                     view.invalidate()
                 },
             )
+            if (livePoint == null && !emptyMessage.isNullOrBlank()) {
+                Text(
+                    emptyMessage,
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (geofences.isNotEmpty()) {
                 val safeIndex = activeZoneIndex.coerceIn(0, geofences.lastIndex)
                 val currentZone = geofences[safeIndex]

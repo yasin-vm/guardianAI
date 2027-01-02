@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -364,6 +365,7 @@ fun ZoneLocationPickerDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .heightIn(min = 280.dp)
                         .clipToBounds()
                         .zIndex(0f),
                 ) {

@@ -432,6 +432,13 @@ data class LiveLocationDto(
 )
 
 @Serializable
+data class ChildMapDto(
+    val child_user_id: Int,
+    val devices: List<LocationDeviceDto> = emptyList(),
+    val geofences: List<GeofenceDto> = emptyList(),
+)
+
+@Serializable
 data class AppPolicyDto(
     val id: Int,
     val family_id: Int,

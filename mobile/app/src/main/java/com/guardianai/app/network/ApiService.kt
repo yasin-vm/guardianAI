@@ -31,8 +31,10 @@ import com.guardianai.app.data.SosPinStatusDto
 import com.guardianai.app.data.SosPinSetRequest
 import com.guardianai.app.data.SosResolveRequest
 import com.guardianai.app.data.LiveLocationDto
+import com.guardianai.app.data.ChildMapDto
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceWrite
+import com.guardianai.app.data.GeofenceUpdate
 import com.guardianai.app.data.SosEventDto
 import com.guardianai.app.data.SosEventWrite
 import com.guardianai.app.data.LoginRequest
@@ -241,6 +243,9 @@ interface ApiService {
     @GET("location/{childUserId}/live")
     suspend fun getLiveLocation(@Path("childUserId") childUserId: Int): LiveLocationDto
 
+    @GET("location/{childUserId}/map")
+    suspend fun getChildMap(@Path("childUserId") childUserId: Int): ChildMapDto
+
     @POST("usage/sync")
     suspend fun syncUsage(@Body request: UsageSyncRequest): UsageSyncResponse
 
@@ -276,6 +281,12 @@ interface ApiService {
     suspend fun createGeofence(
         @Path("childUserId") childUserId: Int,
         @Body request: GeofenceWrite,
+    ): GeofenceDto
+
+    @PATCH("location/geofences/{geofenceId}")
+    suspend fun updateGeofence(
+        @Path("geofenceId") geofenceId: Int,
+        @Body request: GeofenceUpdate,
     ): GeofenceDto
 
     @GET("location/geofences/{childUserId}")
@@ -328,6 +339,13 @@ interface ApiService {
 
     @POST("policies/schedules/{childUserId}")
     suspend fun createSchedule(@Path("childUserId") childUserId: Int, @Body request: ScheduleWriteRequest): ScheduleDto
+
+    @PUT("policies/schedules/{childUserId}/{scheduleId}")
+    suspend fun updateSchedule(
+        @Path("childUserId") childUserId: Int,
+        @Path("scheduleId") scheduleId: Int,
+        @Body request: ScheduleWriteRequest,
+    ): ScheduleDto
 
     @DELETE("policies/schedules/{childUserId}/{scheduleId}")
     suspend fun deleteSchedule(@Path("childUserId") childUserId: Int, @Path("scheduleId") scheduleId: Int)

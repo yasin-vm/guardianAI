@@ -221,6 +221,9 @@ fun ChildHomeScreen(
     LaunchedEffect(activeTab) {
         if (activeTab != 1) isInStudyBuddy = false
         if (activeTab != 3) childSettingsSection = ChildSettingsSection.MENU
+        if (activeTab == 2 && state.session?.role == UserRole.CHILD) {
+            viewModel.refreshChildOwnMap()
+        }
     }
     val checkUsageAccessRevoked = {
         val usageAccessGranted = UsageAccess.isGranted(context)
@@ -548,20 +551,14 @@ private fun ChildMapScreen(state: GuardianUiState) {
     val childId = state.session
         ?.takeIf { it.role == UserRole.CHILD }
         ?.userId
-    val ownLocation = if (state.locationPausedByConsent) {
-        null
-    } else {
-        state.childLocation?.takeIf { it.child_user_id == childId }
-    }
+    val ownLocation = state.childOwnMapLocation?.takeIf { it.child_user_id == childId }
     val ownDeviceId = state.session?.deviceId
     val ownDevices = ownLocation?.devices.orEmpty().filter { device ->
         ownDeviceId == null || device.device_id == ownDeviceId
     }
-    val ownZones = state.selectedChildGeofences.filter { zone ->
+    val ownZones = state.childOwnMapGeofences.filter { zone ->
         zone.child_user_id == childId && zone.is_active
     }
-    val hasMapData = ownDevices.any { it.latest_lat != null && it.latest_lng != null } ||
-        ownZones.isNotEmpty()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -582,27 +579,15 @@ private fun ChildMapScreen(state: GuardianUiState) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (hasMapData) {
-            item {
-                GuardianMapCard(
-                    liveDevices = ownDevices,
-                    geofences = ownZones,
-                    historyEntries = emptyList(),
-                    historyPaused = false,
-                    childName = state.session?.name ?: "Child",
-                )
-            }
-        } else {
-            item {
-                GuardianCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "Your location or saved zones aren't available in this view yet.",
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        item {
+            GuardianMapCard(
+                liveDevices = ownDevices,
+                geofences = ownZones,
+                historyEntries = emptyList(),
+                historyPaused = false,
+                childName = state.session?.name ?: "Child",
+                emptyMessage = "No location has synced yet. Your saved zones are shown below when available.",
+            )
         }
     }
 }

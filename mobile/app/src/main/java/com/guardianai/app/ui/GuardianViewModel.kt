@@ -39,6 +39,7 @@ import com.guardianai.app.data.GlassboxRequestDto
 import com.guardianai.app.data.GeofenceDto
 import com.guardianai.app.data.GeofenceLocation
 import com.guardianai.app.data.GeofenceWrite
+import com.guardianai.app.data.GeofenceUpdate
 import com.guardianai.app.data.FlaggedSearchesConsentStore
 import com.guardianai.app.data.NotificationConsentStore
 import com.guardianai.app.data.PaymentDecisionRequest
@@ -220,6 +221,8 @@ data class GuardianUiState(
     val parentDashboardStale: Boolean = false,
     val appDetailState: AppUsageDetailState? = null,
     val childLocation: LiveLocationDto? = null,
+    val childOwnMapLocation: LiveLocationDto? = null,
+    val childOwnMapGeofences: List<GeofenceDto> = emptyList(),
     val policies: List<AppPolicyDto> = emptyList(),
     val ageGroup: String = "PRETEEN_11_14",
     val instantLocked: Boolean = false,
@@ -1676,6 +1679,16 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(childSchedules = schedules, message = "Schedule created.") }
     }
 
+    fun updateChildSchedule(
+        scheduleId: Int,
+        request: com.guardianai.app.data.ScheduleWriteRequest,
+    ) = runAction {
+        val childId = _state.value.selectedChild?.id ?: return@runAction
+        container.api.updateSchedule(childId, scheduleId, request)
+        val schedules = container.api.getSchedules(childId)
+        _state.update { it.copy(childSchedules = schedules, message = "Schedule updated.") }
+    }
+
     fun toggleChildSchedule(schedule: com.guardianai.app.data.ScheduleDto, enabled: Boolean) = runAction {
         val childId = _state.value.selectedChild?.id ?: return@runAction
         container.api.toggleSchedule(childId, schedule.id, com.guardianai.app.data.ScheduleEnabledUpdate(enabled))
@@ -1740,6 +1753,49 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 selectedChildGeofences = it.selectedChildGeofences + geofence,
                 message = "Safe zone created.",
+            )
+        }
+    }
+
+    fun updateGeofence(geofenceId: Int, request: GeofenceWrite) = runAction {
+        if (!isValidGeofence(request)) {
+            _state.update {
+                it.copy(message = "Enter a name, valid coordinates, and a radius from 100 to 1,000 metres.")
+            }
+            return@runAction
+        }
+        val updated = container.api.updateGeofence(
+            geofenceId,
+            GeofenceUpdate(
+                name = request.name.trim(),
+                latitude = request.latitude,
+                longitude = request.longitude,
+                radius_meters = request.radius_meters,
+                notify_on_entry = request.notify_on_entry,
+                notify_on_exit = request.notify_on_exit,
+                zone_type = request.zone_type,
+                polygon_points = request.polygon_points,
+            ),
+        )
+        _state.update { current ->
+            current.copy(
+                selectedChildGeofences = current.selectedChildGeofences.map {
+                    if (it.id == geofenceId) updated else it
+                },
+                message = "Zone updated.",
+            )
+        }
+    }
+
+    fun refreshChildOwnMap() = runAction {
+        val session = _state.value.session
+            ?.takeIf { it.role == UserRole.CHILD }
+            ?: return@runAction
+        val map = container.api.getChildMap(session.userId)
+        _state.update {
+            it.copy(
+                childOwnMapLocation = LiveLocationDto(map.child_user_id, map.devices),
+                childOwnMapGeofences = map.geofences,
             )
         }
     }

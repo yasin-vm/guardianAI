@@ -178,6 +178,77 @@ def test_parent_geofence_crud_is_family_scoped_and_child_filterable(
     ) == []
 
 
+def test_child_map_read_is_limited_to_own_location_and_active_zones(
+    client: TestClient,
+) -> None:
+    family = _family(client, "childmap")
+    other_family = _family(client, "childmapother")
+    child_id = family["child_id"]
+    created = client.post(
+        f"/location/geofences/{child_id}",
+        json={
+            "name": "Home",
+            "latitude": 37.4,
+            "longitude": -122.1,
+            "radius_meters": 250,
+        },
+        headers=family["parent_headers"],
+    )
+    assert created.status_code == 201, created.text
+    inactive = client.patch(
+        f"/location/geofences/{created.json()['id']}",
+        json={"is_active": False},
+        headers=family["parent_headers"],
+    )
+    assert inactive.status_code == 200
+    active = client.post(
+        f"/location/geofences/{child_id}",
+        json={
+            "name": "School",
+            "latitude": 37.5,
+            "longitude": -122.2,
+            "radius_meters": 300,
+            "zone_type": "SAFE",
+        },
+        headers=family["parent_headers"],
+    )
+    assert active.status_code == 201, active.text
+    _grant_location(client, family)
+    assert _location_update(client, family, 37.4, -122.1).status_code == 200
+
+    own_map = client.get(
+        f"/location/{child_id}/map",
+        headers=family["child_headers"],
+    )
+    assert own_map.status_code == 200, own_map.text
+    assert own_map.json()["child_user_id"] == child_id
+    assert own_map.json()["devices"][0]["latest_lat"] == 37.4
+    assert [zone["name"] for zone in own_map.json()["geofences"]] == ["School"]
+
+    assert client.get(
+        f"/location/{child_id}/map",
+        headers=other_family["child_headers"],
+    ).status_code == 403
+    assert client.get(
+        f"/location/{other_family['child_id']}/map",
+        headers=family["child_headers"],
+    ).status_code == 403
+    assert client.get(
+        f"/location/{child_id}/map",
+        headers=family["parent_headers"],
+    ).status_code == 403
+    assert client.post(
+        f"/location/geofences/{child_id}",
+        json={
+            "name": "Child write",
+            "latitude": 0,
+            "longitude": 0,
+            "radius_meters": 100,
+        },
+        headers=family["child_headers"],
+    ).status_code == 403
+
+
 def session_geofences(
     client: TestClient, headers: dict[str, str], child_user_id: int
 ) -> list[Any]:
